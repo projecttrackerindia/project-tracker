@@ -6,7 +6,7 @@ Browser (phone or desktop)
   ▼
 Google Cloud HTTPS load balancer ── Cloud Armor (edge rate limits)
   ├── /api/*, /hubs/*, /health ──▶ Cloud Run "pt-api"  (.NET 10)
-  │                                   ├── Cloud SQL PostgreSQL 16 (Mumbai, daily backups, point-in-time recovery)
+  │                                   ├── Cloud SQL PostgreSQL 16 (India region, daily backups, point-in-time recovery)
   │                                   ├── Cloud KMS (wraps per-workspace data keys)
   │                                   ├── Secret Manager (DB password, token keys, SMTP, WhatsApp)
   │                                   ├── SMTP provider (sign-in codes, reports)

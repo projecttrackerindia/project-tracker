@@ -1,6 +1,8 @@
 # Security
 
-This page explains how Project Tracker protects data, in plain words first and then in detail. Report a vulnerability to **[SECURITY EMAIL]**; please don't open a public issue.
+This page explains how Project Tracker protects data, in plain words first and then in detail. Report a vulnerability to **support@projecttracker.in** with the subject "Security"; please don't open a public issue.
+
+> We say "in India" publicly and don't name the exact cloud region, to give attackers less to aim at. The region is set in `infra/terraform` only.
 
 ## In plain words
 

@@ -12,7 +12,7 @@ const LAYERS: [string, string, string, string][] = [
   ['Your browser to our servers', 'TLS 1.3 with hybrid post-quantum key exchange (X25519 + ML-KEM-768), for browsers that support it', 'Quantum-safe', 'mint'],
   ['Messages, comments, leave reasons', 'AES-256-GCM with a separate key for each company, bound to that company', 'Quantum-safe', 'mint'],
   ['Company encryption keys', 'Locked by a master key in a hardware security module (Google Cloud KMS), rotated every 90 days', 'Quantum-safe', 'mint'],
-  ['Database and nightly backups', 'AES-256 disk encryption, kept in Mumbai for 7 days, restorable to any second', 'Quantum-safe', 'mint'],
+  ['Database and nightly backups', 'AES-256 disk encryption, kept in India for 7 days, restorable to any second', 'Quantum-safe', 'mint'],
   ['Sign-in sessions', 'One-time email codes, 15-minute tokens, refresh tokens that rotate on every use', 'Quantum-safe', 'mint'],
   ['Website certificate', 'RSA, the only kind browsers and Google support today. It can\'t be broken later from recorded traffic.', 'Upgrading when available', 'yellow'],
 ]
@@ -33,7 +33,7 @@ export default function Security() {
         <section className="block" style={{ paddingTop: 72 }}>
           <div className="wrap promise" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
             {[
-              ['pin', 'Stored in India', 'Database, backups, secrets and encryption keys stay in Google Cloud, Mumbai (asia-south1).', 'lavender'],
+              ['pin', 'Stored in India', 'Database, backups, secrets and encryption keys never leave India.', 'lavender'],
               ['users', 'Walled off per company', 'Every query is limited to your company inside the database itself, and our tests check it on every change.', 'mint'],
               ['eye', 'No surveillance', 'No screenshots, keystrokes, app tracking or location. Hours come only from the timer or what people type.', 'yellow'],
               ['key', 'No passwords to steal', 'Sign in with a one-time code by email. Codes lock after 5 wrong tries and expire in 10 minutes.', 'pink'],

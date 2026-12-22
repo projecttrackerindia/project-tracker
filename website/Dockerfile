@@ -7,7 +7,6 @@ COPY . .
 # Set these at build time, e.g. --build-arg NEXT_PUBLIC_APP_URL=https://app.yourcompany.in
 ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_SITE_URL
-ARG NEXT_PUBLIC_SALES_EMAIL
 ARG NEXT_PUBLIC_SUPPORT_EMAIL
 RUN npm run build
 

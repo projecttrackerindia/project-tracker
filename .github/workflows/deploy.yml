@@ -1,4 +1,4 @@
-name: Deploy to Google Cloud (Mumbai)
+name: Deploy to Google Cloud
 
 # Runs by hand from the Actions tab. One-time setup is in infra/README.md:
 # repository variables GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT.
@@ -34,7 +34,7 @@ jobs:
           if [ -n "${{ vars.SITE_DOMAIN }}" ]; then
             docker build -t $REPO/site:${{ github.sha }} \
               --build-arg NEXT_PUBLIC_APP_URL=https://${{ vars.APP_DOMAIN }} --build-arg NEXT_PUBLIC_SITE_URL=https://${{ vars.SITE_DOMAIN }} \
-              --build-arg NEXT_PUBLIC_SALES_EMAIL=${{ vars.SALES_EMAIL }} --build-arg NEXT_PUBLIC_SUPPORT_EMAIL=${{ vars.SUPPORT_EMAIL }} ./website
+              --build-arg NEXT_PUBLIC_SUPPORT_EMAIL=${{ vars.SUPPORT_EMAIL }} ./website
             docker push $REPO/site:${{ github.sha }}
           fi
       - name: Roll out

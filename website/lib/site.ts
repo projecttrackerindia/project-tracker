@@ -9,7 +9,7 @@ export const SITE = {
   tagline: "Know who's doing what, and who needs help.",
   description:
     'Projects, tasks, fair timesheets, team chat and a weekly report by email. Built for Indian teams, hosted in India, with privacy built in.',
-  salesEmail: process.env.NEXT_PUBLIC_SALES_EMAIL ?? 'sales@projecttracker.in',
+  /** The one contact address for sales, billing and help. */
   supportEmail: process.env.NEXT_PUBLIC_SUPPORT_EMAIL ?? 'support@projecttracker.in',
   signUp: `${APP_URL}/sign-up`,
   signIn: `${APP_URL}/sign-in`,
@@ -31,12 +31,12 @@ export const PLANS: Plan[] = [
   },
   {
     id: 'team', name: 'Team', for: 'Growing teams that track hours', yearly: 199, monthly: 249,
-    cta: 'Try free for 14 days', everythingIn: 'Free',
+    cta: 'Contact support', everythingIn: 'Free',
     features: ['Unlimited people', 'Timesheet approvals by manager', 'Leave and holiday calendar', 'Fair hours: targets adjust for leave and holidays', 'Festival themes by office state', 'Import tasks from Excel (CSV)', 'Email support'],
   },
   {
     id: 'business', name: 'Business', for: 'Companies with managers and offices', yearly: 399, monthly: 499, highlight: true,
-    cta: 'Try free for 14 days', everythingIn: 'Team',
+    cta: 'Contact support', everythingIn: 'Team',
     features: ['Org chart with backup approvers', 'Hours privacy controls', 'Multiple offices and teams', 'WhatsApp timesheet reminders', 'Admin activity log', 'Company-wide hours export', 'Priority support, same working day'],
   },
   {
@@ -47,4 +47,5 @@ export const PLANS: Plan[] = [
 ]
 
 export const GST = 0.18
-export const TRIAL_DAYS = 14
+/** Builds a mailto link to support with a subject line. */
+export const mailSupport = (subject: string) => `mailto:${SITE.supportEmail}?subject=${encodeURIComponent(subject)}`

@@ -258,7 +258,7 @@ function PrivacySection() {
   return <>
     <Section title="How we protect your data" white>
       {[
-        ['shield', 'Stored in India', 'Your data lives in Google Cloud Mumbai (asia-south1), with daily encrypted backups.'],
+        ['shield', 'Stored in India', 'Your data stays in secure data centres in India, with daily encrypted backups.'],
         ['lock', 'Encrypted, with quantum-safe connections', 'Messages, comments and leave reasons are encrypted with a key unique to your workspace. Connections use post-quantum key exchange where your browser supports it.'],
         ['user', 'No spying', 'We never record screens, keystrokes, apps or location. Hours come only from what people log or the timer they start.'],
         ['check', 'Your rights (DPDP Act 2023)', 'Download everything about you, correct it, or ask us to delete it. We never sell data or use it for ads.'],
@@ -269,7 +269,7 @@ function PrivacySection() {
         <button className="btn" disabled={busy} onClick={() => run(() => download('/me/export', 'my-data.json'), 'Your data is downloading.')}><Icon name="download" size={16} />Download my data</button>
         <button className="btn ghost" onClick={() => setConfirmDelete(true)}>Ask to delete my account</button>
       </div>
-      <p className="small muted" style={{ margin: 0 }}>To correct anything, edit it in <a href="/settings/profile">Your profile</a>, or ask an admin. For questions or complaints, contact the Grievance Officer listed in our <a href="/legal/privacy">Privacy policy</a>.</p>
+      <p className="small muted" style={{ margin: 0 }}>To correct anything, edit it in <a href="/settings/profile">Your profile</a>, or ask an admin. For questions or complaints, email <b>support@projecttracker.in</b> or contact the Grievance Officer listed in our <a href="/legal/privacy">Privacy policy</a>.</p>
     </Section>
     {isAdmin(me) && <Section title="Activity log" white action={<button className="link-btn small" onClick={() => get<typeof audit>('/audit').then(setAudit)}>Show</button>}>
       <p className="small muted" style={{ margin: 0 }}>Who invited, removed, exported or changed settings. Kept for one year.</p>

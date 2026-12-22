@@ -17,7 +17,7 @@ Plan projects, see who is doing what, track hours fairly and send a weekly repor
 | `backend/` | .NET 10 API (ASP.NET Core minimal APIs, EF Core, PostgreSQL, SignalR) and its tests |
 | `app/` | The signed-in web app: React 19 + Vite + TypeScript, works on phone browsers |
 | `website/` | Public website and pricing: Next.js static site with real product screenshots. Prices and contact emails live in `website/lib/site.ts` |
-| `infra/terraform/` | Google Cloud setup in Mumbai (asia-south1): Cloud Run, Cloud SQL, Cloud KMS, load balancer with post-quantum TLS, Cloud Armor, uptime alerts |
+| `infra/terraform/` | Google Cloud setup in an India region (see infra/README.md): Cloud Run, Cloud SQL, Cloud KMS, load balancer with post-quantum TLS, Cloud Armor, uptime alerts |
 | `.github/workflows/` | CI (build, tests against PostgreSQL, type-check, dependency audit) and a manual deploy |
 | `docs/` | Architecture, security, privacy and roadmap |
 

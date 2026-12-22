@@ -7,7 +7,7 @@ Everything in the approved mockups: sign up and sign in, invites, home dashboard
 ## Next
 
 1. **Billing** with Razorpay (UPI, cards, GST invoices) and plan limits in the product, matching the website's pricing (Free up to 5 people; Team ₹199; Business ₹399 per person a month, yearly). Until then, every workspace gets every feature.
-2. **Before launch:** legal review of `/legal/privacy` and `/legal/terms` (fill the `[brackets]`), set the support and security emails, set up SPF, DKIM and DMARC for the sending domain, and get the WhatsApp `timesheet_reminder` template approved by Meta.
+2. **Before launch:** legal review of `/legal/privacy` and `/legal/terms` (fill the `[brackets]`), confirm support@projecttracker.in is set up to receive mail, set up SPF, DKIM and DMARC for the sending domain, and get the WhatsApp `timesheet_reminder` template approved by Meta.
 3. **Google sign-in**, then company single sign-on (Google Workspace and Microsoft Entra ID, via OIDC/SAML).
 4. **Excel files directly** (`.xlsx` import as well as CSV), with size and zip-bomb limits.
 
@@ -15,7 +15,7 @@ Everything in the approved mockups: sign up and sign in, invites, home dashboard
 
 - **Scale beyond one API instance:** move the scheduler and retention jobs to Cloud Run Jobs triggered by Cloud Scheduler, turn on the Redis live-chat link (`Redis:ConnectionString` with Memorystore), then raise `max_instance_count`.
 - Installable app (PWA) with push notifications, then native Android and iOS apps.
-- Recurring tasks, task templates, file attachments (Cloud Storage in Mumbai, virus-scanned).
+- Recurring tasks, task templates, file attachments (Cloud Storage in India, virus-scanned).
 - Hindi and other Indian languages.
 - ML-DSA (post-quantum) HTTPS certificates when browsers and Google Cloud support them.
 - SOC 2 / ISO 27001 readiness.

@@ -1,7 +1,7 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { SITE } from '@/lib/site'
+import { mailSupport, SITE } from '@/lib/site'
 
 const P: Record<string, ReactNode> = {
   list: <path d="M5 7h14M5 12h9M5 17h5" />,
@@ -59,10 +59,11 @@ export function Footer() {
         <div className="cols">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <Brand />
-            <p className="muted small" style={{ maxWidth: 320 }}>Projects, fair timesheets, team chat and a weekly report, for Indian teams. Hosted in Mumbai.</p>
+            <p className="muted small" style={{ maxWidth: 320 }}>Projects, fair timesheets, team chat and a weekly report, for Indian teams. Your data stays in India.</p>
+            <a href={`mailto:${SITE.supportEmail}`} className="small" style={{ fontWeight: 600 }}>{SITE.supportEmail}</a>
           </div>
           <div><h4>Product</h4><ul><li><Link href="/#features">Features</Link></li><li><Link href="/pricing/">Pricing</Link></li><li><Link href="/security/">Security</Link></li><li><a href={SITE.signIn}>Sign in</a></li></ul></div>
-          <div><h4>Company</h4><ul><li><a href={`mailto:${SITE.salesEmail}`}>Talk to sales</a></li><li><a href={`mailto:${SITE.supportEmail}`}>Support</a></li></ul></div>
+          <div><h4>Contact</h4><ul><li><a href={mailSupport('Billing details')}>Billing and plans</a></li><li><a href={mailSupport('Help')}>Help and support</a></li><li><a href={`mailto:${SITE.supportEmail}`}>{SITE.supportEmail}</a></li></ul></div>
           <div><h4>Legal</h4><ul><li><a href={SITE.privacy}>Privacy policy</a></li><li><a href={SITE.terms}>Terms</a></li><li><Link href="/security/#dpdp">DPDP Act</Link></li></ul></div>
         </div>
         <div className="legal"><span>© {year} Project Tracker. Made in India.</span><span>Prices in INR, plus 18% GST.</span></div>
@@ -97,10 +98,10 @@ export function Cta() {
     <section className="block" style={{ paddingTop: 0 }}>
       <div className="cta">
         <h2>See your whole team's week in one place.</h2>
-        <p style={{ fontSize: 19, maxWidth: 560 }}>Free for up to 5 people. Paid plans start with a {14}-day trial, no card needed.</p>
+        <p style={{ fontSize: 19, maxWidth: 560 }}>Free for up to 5 people. For paid plans and billing details, write to us at <a href={mailSupport('Billing details')}><b>{SITE.supportEmail}</b></a>.</p>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
           <a className="btn btn-dark" href={SITE.signUp}>Start free <Icon name="arrow" /></a>
-          <a className="btn btn-ghost" href={`mailto:${SITE.salesEmail}?subject=Project%20Tracker%20demo`}>Book a demo</a>
+          <a className="btn btn-ghost" href={mailSupport('Project Tracker demo')}>Contact support</a>
         </div>
       </div>
     </section>

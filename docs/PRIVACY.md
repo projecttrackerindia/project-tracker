@@ -16,7 +16,7 @@ How the Digital Personal Data Protection Act maps to the product. Under the Act,
 | **Security safeguards** (Section 8(5)) | See [SECURITY.md](SECURITY.md): India-only hosting, encryption, isolation, audit log, least privilege. |
 | **Breach notification** | Alerts on downtime and server errors reach the on-call email. Runbook: inform affected customers and the Data Protection Board without delay, as the DPDP Rules require. |
 | **Grievance redressal** | Grievance Officer contact in the Privacy policy and the Help page. |
-| **Data localisation** | Everything is in Google Cloud asia-south1 (Mumbai): database, backups, secrets, encryption keys and containers. The one exception is WhatsApp messages, which go through Meta, and only for people who opt in. |
+| **Data localisation** | Everything is in one Google Cloud region in India: database, backups, secrets, encryption keys and containers. The one exception is WhatsApp messages, which go through Meta, and only for people who opt in. |
 | **Children's data** | The product is for workplaces. The Terms require users to be 18 or older. |
 
 ## Hours visibility
