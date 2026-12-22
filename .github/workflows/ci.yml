@@ -136,3 +136,14 @@ jobs:
       - run: docker build --target migrate -t pt-migrate ./backend
       - run: docker build -t pt-app ./app
       - run: docker build -t pt-site ./website
+      - name: Start the app and website containers and check they answer
+        run: |
+          docker run -d --name app --read-only --tmpfs /tmp -p 8081:8080 pt-app
+          docker run -d --name site --read-only --tmpfs /tmp -p 8082:8080 pt-site
+          sleep 5
+          check() { curl -fsS -D headers.txt -o body.txt --retry 5 --retry-connrefused "$1"; grep -qi "$2" headers.txt body.txt || { echo "$1 is missing: $2"; docker logs app; docker logs site; exit 1; }; }
+          check http://localhost:8081/ "content-security-policy"
+          check http://localhost:8081/my-work "Project Tracker"
+          check http://localhost:8082/ "content-security-policy"
+          check http://localhost:8082/pricing/ "Pricing"
+          check http://localhost:8082/screens/festivals.mp4 "video/mp4"

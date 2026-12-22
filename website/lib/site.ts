@@ -1,8 +1,8 @@
 // Everything you are likely to change lives here: prices, links and contact details.
 
 /** Where the product runs. Sign-up and sign-in buttons point here. Set NEXT_PUBLIC_APP_URL at build time. */
-export const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:5173'
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000'
+export const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:5173'
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'
 
 export const SITE = {
   name: 'Project Tracker',
@@ -10,7 +10,7 @@ export const SITE = {
   description:
     'Projects, tasks, fair timesheets, team chat and a weekly report by email. Built for Indian teams, hosted in India, with privacy built in.',
   /** The one contact address for sales, billing and help. */
-  supportEmail: process.env.NEXT_PUBLIC_SUPPORT_EMAIL ?? 'support@projecttracker.in',
+  supportEmail: process.env.NEXT_PUBLIC_SUPPORT_EMAIL || 'support@projecttracker.in',
   signUp: `${APP_URL}/sign-up`,
   signIn: `${APP_URL}/sign-in`,
   privacy: `${APP_URL}/legal/privacy`,
