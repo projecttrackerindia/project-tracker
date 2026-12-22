@@ -148,10 +148,26 @@ jobs:
           check http://localhost:8082/ "content-security-policy"
           check http://localhost:8082/pricing/ "Pricing"
           check http://localhost:8082/screens/festivals.mp4 "video/mp4"
-      - name: Run the migration container on an empty database, twice
+      - name: Migrate an empty database twice, then start the API in production mode
         run: |
+          # Throwaway keys, made fresh for this run and never used anywhere else.
+          cat > prod.env <<EOF
+          ConnectionStrings__Default=Host=db;Database=project_tracker;Username=postgres;Password=postgres
+          Auth__JwtKey=$(openssl rand -base64 64 | tr -d '\n')
+          Auth__CodePepper=$(openssl rand -base64 32)
+          Auth__SecureCookies=true
+          App__PublicUrl=https://app.example.com
+          App__AllowedOrigins=https://app.example.com
+          Encryption__Provider=Local
+          Encryption__LocalMasterKey=$(openssl rand -base64 32)
+          Email__Provider=Smtp
+          Smtp__Host=localhost
+          Database__AutoMigrate=false
+          Workers__Enabled=false
+          EOF
           docker network create pt
           docker run -d --name db --network pt -e POSTGRES_PASSWORD=postgres postgres:16-alpine
           for i in $(seq 1 30); do docker exec db pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
-          for i in 1 2; do docker run --rm --network pt --read-only --tmpfs /tmp:exec -e "ConnectionStrings__Default=Host=db;Database=project_tracker;Username=postgres;Password=postgres" pt-migrate; done
-          docker exec db psql -U postgres -d project_tracker -c '\dt' | grep -i members
+          for i in 1 2; do docker run --rm --network pt --read-only --tmpfs /tmp:exec --env-file prod.env pt-migrate; done
+          docker run -d --name api --network pt --read-only --tmpfs /tmp -p 8083:8080 --env-file prod.env pt-api
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8083/health || { docker logs api; exit 1; }
