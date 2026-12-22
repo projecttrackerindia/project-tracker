@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { api, patch } from '../api'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { api, patch, post, put } from '../api'
 import { Page } from '../Shell'
-import { dueLabel, hrs, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory } from '../lib'
+import { dueLabel, hrs, isAdmin, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Project, Task, TaskStatus } from '../types'
 import { Avatar, Empty, ErrorState, Field, Icon, Loading, Modal, Pill } from '../ui'
 
@@ -73,7 +73,7 @@ export default function Tasks() {
   const { me } = useAuth()
   const { byId } = useDirectory()
   const { data: tasks, setData, error, loading, reload } = useData<Task[]>(`/tasks?${query}`)
-  const { data: projects } = useData<Project[]>('/projects')
+  const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
   const { run } = useAction()
   const project = projects?.find(p => p.id === params.get('project'))
 
@@ -88,8 +88,12 @@ export default function Tasks() {
   return (
     <Page eyebrow={project ? project.key : 'Tasks'} title={project ? project.name : params.get('mine') ? 'Your tasks' : 'All tasks'}
       subtitle={tasks ? `${tasks.filter(t => t.status !== 'Done').length} open · ${late} late` : ' '}
-      actions={<Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn light"><Icon name="plus" />New task</Link>} compact>
+      actions={<>
+        <Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn light"><Icon name="plus" />New task</Link>
+        {project && (isAdmin(me) || project.leadMemberId === me?.memberId) && <ProjectActions project={project} onChanged={reloadProjects} />}
+      </>} compact>
       <FilterBar projects={projects ?? []} view="list" />
+      {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} mine={!!params.get('mine')} onAdded={t => setData(l => [t, ...(l ?? [])])} />}
       {loading && !tasks ? <Loading /> : error ? <ErrorState error={error} retry={reload} /> : tasks!.length === 0 ? (
         <Empty title={query ? 'No tasks match these filters' : 'No tasks yet'}
           action={<Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn"><Icon name="plus" />Add a task</Link>}>
@@ -123,6 +127,57 @@ export default function Tasks() {
 }
 
 export { STATUSES, STATUS_TONE }
+
+/** Type a title and press Enter: the fastest way to capture work. */
+function QuickAdd({ projects, projectId, mine, onAdded }: { projects: Project[]; projectId?: string; mine: boolean; onAdded: (t: Task) => void }) {
+  const { me } = useAuth()
+  const [title, setTitle] = useState('')
+  const [pid, setPid] = useState(projectId ?? projects[0]?.id ?? '')
+  const { run, busy } = useAction()
+  const target = projectId ?? pid
+  return (
+    <form className="card" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', border: '1px dashed #cfcfc8' }}
+      onSubmit={e => { e.preventDefault(); if (!title.trim()) return
+        run(async () => { onAdded(await post<Task>('/tasks', { projectId: target, title: title.trim(), assigneeMemberId: mine ? me?.memberId : null })); setTitle('') }, 'Task added.') }}>
+      <Icon name="plus" />
+      <input className="input" style={{ flex: '1 1 260px', border: 0, height: 40, paddingLeft: 0 }} value={title} onChange={e => setTitle(e.target.value)}
+        placeholder={mine ? 'Add a task for yourself and press Enter' : 'Add a task and press Enter'} aria-label="Quick add a task" maxLength={200} />
+      {!projectId && <select className="select" style={{ width: 200, height: 40 }} value={pid} onChange={e => setPid(e.target.value)} aria-label="Project for the new task">
+        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
+      <button className="btn small" disabled={busy || !title.trim()}>Add</button>
+    </form>
+  )
+}
+
+function ProjectActions({ project, onChanged }: { project: Project; onChanged: () => void }) {
+  const [open, setOpen] = useState(false)
+  const { run, busy } = useAction()
+  const nav = useNavigate()
+  const { members } = useDirectory()
+  const [v, setV] = useState({ name: project.name, goal: project.goal, startDate: project.startDate ?? '', endDate: project.endDate ?? '', hoursBudget: project.hoursBudget?.toString() ?? '', leadMemberId: project.leadMemberId ?? '' })
+  return <>
+    <button className="btn on-dark-ghost" onClick={() => setOpen(true)}>Edit project</button>
+    {open && <Modal title="Edit project" onClose={() => setOpen(false)} footer={<>
+      <button className="btn ghost" style={{ marginRight: 'auto' }} disabled={busy} onClick={() => {
+        if (confirm(`Archive “${project.name}”? It disappears from lists, but its tasks and hours are kept.`))
+          run(async () => { await post(`/projects/${project.id}/archive`); onChanged(); nav('/tasks') }, 'Project archived.')
+      }}>Archive</button>
+      <button className="btn ghost" onClick={() => setOpen(false)}>Cancel</button>
+      <button className="btn" disabled={busy || !v.name.trim()} onClick={() => run(async () => {
+        await put(`/projects/${project.id}`, { ...v, memberIds: project.memberIds, color: project.color, startDate: v.startDate || null, endDate: v.endDate || null, hoursBudget: v.hoursBudget ? Number(v.hoursBudget) : null, leadMemberId: v.leadMemberId || null })
+        onChanged(); setOpen(false)
+      }, 'Project saved.')}>Save</button></>}>
+      <Field label="Project name">{id => <input id={id} className="input" value={v.name} onChange={e => setV({ ...v, name: e.target.value })} maxLength={120} />}</Field>
+      <Field label="Goal">{id => <textarea id={id} className="textarea" value={v.goal} onChange={e => setV({ ...v, goal: e.target.value })} maxLength={300} />}</Field>
+      <div className="form-grid">
+        <Field label="Start">{id => <input id={id} type="date" className="input" value={v.startDate} onChange={e => setV({ ...v, startDate: e.target.value })} />}</Field>
+        <Field label="Finish by">{id => <input id={id} type="date" className="input" value={v.endDate} min={v.startDate || undefined} onChange={e => setV({ ...v, endDate: e.target.value })} />}</Field>
+        <Field label="Hours budget">{id => <input id={id} type="number" min="1" className="input" value={v.hoursBudget} onChange={e => setV({ ...v, hoursBudget: e.target.value })} />}</Field>
+        <Field label="Lead">{id => <select id={id} className="select" value={v.leadMemberId} onChange={e => setV({ ...v, leadMemberId: e.target.value })}>{members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}</Field>
+      </div>
+    </Modal>}
+  </>
+}
 
 export function TaskForm({ initial, projects, onSubmit, busy, submitLabel }: {
   initial: Partial<Task>; projects: Project[]; busy: boolean; submitLabel: string

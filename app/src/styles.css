@@ -37,9 +37,9 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.03em; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- Header ---------- */
-.hdr { background: var(--header-bg); color: #fff; border-radius: 0 0 36px 36px; padding: 24px 48px 44px; display: flex; flex-direction: column; gap: 32px; position: relative; overflow: hidden; }
+.hdr { background: var(--header-bg); color: #fff; border-radius: 0 0 36px 36px; padding: 24px 48px 44px; display: flex; flex-direction: column; gap: 32px; position: relative; z-index: 20; }
 .hdr.compact { padding-bottom: 28px; gap: 24px; }
-.hdr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; position: relative; z-index: 1; }
+.hdr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; position: relative; z-index: 3; }
 .brand { display: flex; align-items: center; gap: 10px; margin-right: 12px; color: #fff; text-decoration: none; }
 .brand:hover { color: #fff; }
 .brand-mark { width: 34px; height: 34px; border-radius: 10px; background: #fff; color: var(--ink); display: grid; place-items: center; }
@@ -66,8 +66,8 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.03em; }
 .hero h1 { font-size: clamp(34px, 5vw, 60px); font-weight: 800; letter-spacing: -0.045em; line-height: 1.02; }
 .hero p { margin: 0; font-size: 17px; color: var(--muted-on-dark); }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.festival-pattern { position: absolute; inset: 0; opacity: .5; pointer-events: none; }
-.garland { position: absolute; top: 0; left: 0; right: 0; height: 14px; display: flex; z-index: 2; pointer-events: none; }
+.festival-pattern { position: absolute; inset: 0; opacity: .5; pointer-events: none; border-radius: inherit; }
+.garland { position: absolute; top: 0; left: 0; right: 0; height: 14px; display: flex; z-index: 2; pointer-events: none; overflow: hidden; }
 .garland span { flex: 1; height: 14px; border-radius: 0 0 50% 50%; }
 .greeting { color: var(--accent); }
 
@@ -215,3 +215,5 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
 /* Panels in a vertical stack size to their content (the 360px basis is only for side-by-side rows). */
 .main > .panel, .main > section.panel, .stack > .panel { flex: none; }
 .grid-week th.num { text-align: right; }
+
+.count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--coral); color: var(--ink); font-size: 11px; font-weight: 700; }

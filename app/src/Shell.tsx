@@ -80,14 +80,21 @@ function Search() {
   )
 }
 
+/** Unread notifications and unread chat messages, refreshed every minute and when the tab comes back into view. */
 function useUnread() {
-  const [n, setN] = useState(0)
+  const [n, setN] = useState({ notes: 0, chats: 0 })
   useEffect(() => {
     let live = true
-    const load = () => get<{ unread: number }>('/notifications?kind=__count').then(r => live && setN(r.unread)).catch(() => {})
+    const load = () => Promise.all([
+      get<{ unread: number }>('/notifications?kind=__count').then(r => r.unread).catch(() => 0),
+      get<{ unread: number }[]>('/conversations').then(c => c.reduce((a, x) => a + x.unread, 0)).catch(() => 0),
+    ]).then(([notes, chats]) => { if (live) setN({ notes, chats }) })
     load()
     const t = setInterval(load, 60000)
-    return () => { live = false; clearInterval(t) }
+    const onVisible = () => { if (document.visibilityState === 'visible') load() }
+    document.addEventListener('visibilitychange', onVisible)
+    addEventListener('pt:unread', load)
+    return () => { live = false; clearInterval(t); document.removeEventListener('visibilitychange', onVisible); removeEventListener('pt:unread', load) }
   }, [])
   return n
 }
@@ -142,10 +149,11 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
         </>}
         <div className="hdr-row">
           <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-          <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}>{t.label}</NavLink>)}</nav>
+          <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}>
+            {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
           <div className="hdr-right">
             <Search />
-            <Link to="/notifications" className="icon-btn" aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'}><Icon name="bell" />{unread > 0 && <span className="dot" />}</Link>
+            <Link to="/notifications" className="icon-btn" aria-label={unread.notes ? `Notifications, ${unread.notes} new` : 'Notifications'}><Icon name="bell" />{unread.notes > 0 && <span className="dot" />}</Link>
             <MeMenu />
           </div>
         </div>
@@ -164,7 +172,8 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
       <main id="main" className="main">{children}</main>
       <nav className="tabbar" aria-label="Main">
         {TABS.filter(t => t.to !== '/report').map(t => (
-          <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}><Icon name={t.icon} size={20} />{t.label}</NavLink>
+          <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')} style={{ position: 'relative' }}><Icon name={t.icon} size={20} />{t.label}
+            {t.to === '/messages' && unread.chats > 0 && <span className="count" style={{ position: 'absolute', top: 0, right: 4 }} aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>
         ))}
       </nav>
     </>

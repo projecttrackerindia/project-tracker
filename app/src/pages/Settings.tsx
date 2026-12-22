@@ -10,12 +10,15 @@ const MENU = [
   ['', 'Workspace'], ['team', 'Team & hours'], ['offices', 'Teams & offices'], ['report', 'Weekly report & reminders'],
   ['profile', 'Your profile'], ['privacy', 'Privacy & your data'],
 ] as const
+/** Sections only admins can change; others go straight to their profile. */
+const ADMIN_ONLY = ['', 'offices', 'report']
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const STATES: [string, string][] = [['AN', 'Andaman & Nicobar'], ['AP', 'Andhra Pradesh'], ['AR', 'Arunachal Pradesh'], ['AS', 'Assam'], ['BR', 'Bihar'], ['CH', 'Chandigarh'], ['CT', 'Chhattisgarh'], ['DL', 'Delhi'], ['GA', 'Goa'], ['GJ', 'Gujarat'], ['HR', 'Haryana'], ['HP', 'Himachal Pradesh'], ['JK', 'Jammu & Kashmir'], ['JH', 'Jharkhand'], ['KA', 'Karnataka'], ['KL', 'Kerala'], ['LA', 'Ladakh'], ['MP', 'Madhya Pradesh'], ['MH', 'Maharashtra'], ['MN', 'Manipur'], ['ML', 'Meghalaya'], ['MZ', 'Mizoram'], ['NL', 'Nagaland'], ['OD', 'Odisha'], ['PY', 'Puducherry'], ['PB', 'Punjab'], ['RJ', 'Rajasthan'], ['SK', 'Sikkim'], ['TN', 'Tamil Nadu'], ['TS', 'Telangana'], ['TR', 'Tripura'], ['UP', 'Uttar Pradesh'], ['UK', 'Uttarakhand'], ['WB', 'West Bengal']]
 
 export default function Settings() {
-  const { section = '' } = useParams()
+  const { section: param } = useParams()
   const { me } = useAuth()
+  const section = param ?? (isAdmin(me) ? '' : 'profile')
   const title = MENU.find(m => m[0] === section)?.[1] ?? 'Settings'
   const body: Record<string, ReactNode> = {
     '': <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, profile: <ProfileSection />, privacy: <PrivacySection />,
@@ -24,7 +27,7 @@ export default function Settings() {
     <Page compact eyebrow="Settings" title={title} subtitle={me?.workspaceName}>
       <div className="row" style={{ alignItems: 'flex-start' }}>
         <nav aria-label="Settings sections" className="stack" style={{ flex: '1 1 220px', maxWidth: 280, gap: 4 }}>
-          {MENU.map(([k, l]) => <NavLink key={k} to={`/settings${k ? '/' + k : ''}`} end className={({ isActive }) => 'chip' + (isActive ? ' on' : '')} style={{ textDecoration: 'none', border: 0 }}>{l}</NavLink>)}
+          {MENU.filter(([k]) => isAdmin(me) || !ADMIN_ONLY.includes(k)).map(([k, l]) => <NavLink key={k} to={`/settings${k ? '/' + k : ''}`} end className={({ isActive }) => 'chip' + (isActive ? ' on' : '')} style={{ textDecoration: 'none', border: 0 }}>{l}</NavLink>)}
           <NavLink to="/org" className="chip" style={{ textDecoration: 'none', border: 0 }}>Org chart</NavLink>
           <NavLink to="/holidays" className="chip" style={{ textDecoration: 'none', border: 0 }}>Holidays & festivals</NavLink>
         </nav>
@@ -91,7 +94,7 @@ function TeamSection() {
   const { run } = useAction()
   return <>
     <Section title={`${members.length} people`} white action={isAdmin(me) && <button className="btn small" onClick={() => setInviteOpen(true)}><Icon name="plus" size={14} />Invite</button>}>
-      <div style={{ overflowX: 'auto' }}>
+      <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Team table, scrolls sideways">
         <table className="grid-week">
           <thead><tr><th>Person</th><th>Role</th><th>Reports to</th><th className="hide-phone">Team</th><th className="num">Hours/week</th><th /></tr></thead>
           <tbody>{members.map(m => (

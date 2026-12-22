@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { post } from '../api'
 import { Page } from '../Shell'
-import { fmtDate, iso, LEAVE_LABEL, parseDate, todayIso, useAction, useAuth, useData, useDirectory } from '../lib'
+import { fmtDate, iso, LEAVE_LABEL, parseDate, todayIso, useAction, useAuth, useData, useDirectory, fmtDay } from '../lib'
 import type { Holiday, Leave as LeaveT } from '../types'
 import { Avatar, Field, Icon, Modal, Pill, Section } from '../ui'
 
@@ -50,23 +50,23 @@ export default function Leave() {
       <div className="row">
         <Section title={`${MONTHS[ym.m - 1]} ${ym.y}`} white style={{ flex: '2 1 620px' }}
           action={<div className="chips"><button className="chip" onClick={() => shift(-1)} aria-label="Previous month">←</button><button className="chip" onClick={() => shift(1)} aria-label="Next month">→</button></div>}>
-          <div className="cal" role="grid" aria-label="Team leave calendar">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => <div key={d} className="small muted" style={{ fontWeight: 600, padding: '0 4px' }}>{d}</div>)}
+          <div className="cal" role="group" aria-label="Team leave calendar">
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => <div key={d} aria-hidden="true" className="small muted" style={{ fontWeight: 600, padding: '0 4px' }}>{d}</div>)}
             {cells.map((d, i) => {
               if (!d) return <div key={i} className="cal-day off" />
               const hol = (holidays ?? []).filter(h => h.date === d && h.isDayOff)
               const away = active.filter(l => l.startDate <= d && l.endDate >= d)
               const weekend = [0, 6].includes(parseDate(d).getDay())
               return (
-                <div key={d} className="cal-day" style={{ background: weekend ? 'var(--sand)' : undefined, outline: d === todayIso() ? '2px solid var(--ink)' : undefined }}>
+                <div key={d} className="cal-day" aria-label={`${fmtDay(d)}${hol.length ? `, ${hol.map(h => h.name).join(', ')}` : ''}${away.length ? `, away: ${away.map(l => `${byId(l.memberId)?.name}${l.status === 'Pending' ? ' (pending)' : ''}`).join(', ')}` : ''}`} style={{ background: weekend ? 'var(--sand)' : undefined, outline: d === todayIso() ? '2px solid var(--ink)' : undefined }}>
                   <span style={{ fontWeight: 700 }}>{parseDate(d).getDate()}</span>
                   {hol.map(h => <span key={h.id} className="tag mint" title={h.name}>{h.name}</span>)}
-                  {away.slice(0, 3).map(l => <span key={l.id} className={`tag ${TONE[l.type]}`} style={{ opacity: l.status === 'Pending' ? 0.55 : 1 }} title={`${byId(l.memberId)?.name}: ${LEAVE_LABEL[l.type]}${l.status === 'Pending' ? ' (pending)' : ''}`}>{byId(l.memberId)?.name.split(' ')[0]}</span>)}
+                  {away.slice(0, 3).map(l => <span key={l.id} className={`tag ${TONE[l.type]}`} style={l.status === 'Pending' ? { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px currentColor', borderStyle: 'dashed' } : undefined} title={`${byId(l.memberId)?.name}: ${LEAVE_LABEL[l.type]}${l.status === 'Pending' ? ' (pending)' : ''}`}>{byId(l.memberId)?.name.split(' ')[0]}</span>)}
                   {away.length > 3 && <span className="small muted">+{away.length - 3}</span>}
                 </div>)
             })}
           </div>
-          <div className="chips small"><Pill tone="pink">Leave</Pill><Pill tone="lavender">Work from home</Pill><Pill tone="mint">Holiday</Pill><span className="muted">Faded = waiting for approval</span></div>
+          <div className="chips small"><Pill tone="pink">Leave</Pill><Pill tone="lavender">Work from home</Pill><Pill tone="mint">Holiday</Pill><span className="muted">Outlined = waiting for approval</span></div>
         </Section>
         <Section title="Your requests" style={{ flex: '1 1 320px' }}>
           {mine.length === 0 && <p className="muted" style={{ margin: 0 }}>No requests this month.</p>}

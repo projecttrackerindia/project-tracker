@@ -149,11 +149,16 @@ public static class WorkEndpoints
             return Results.Ok((await ProjectDtosAsync(db, db.Projects.Where(x => x.Id == p.Id), await TodayAsync(db, me, clock, ct), ct))[0]);
         });
 
-        g.MapPost("/projects/{id:guid}/archive", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        // Archive hides a finished project everywhere but keeps its tasks and hours; ?restore=true brings it back.
+        g.MapPost("/projects/{id:guid}/archive", async (Guid id, bool? restore, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
-            var n = await db.Projects.Where(p => p.Id == id).ExecuteUpdateAsync(s => s.SetProperty(p => p.ArchivedAt, DateTimeOffset.UtcNow), ct);
-            return n == 0 ? Results.NotFound() : Results.NoContent();
+            var p = await db.Projects.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (p is null) return Results.NotFound();
+            if (!me.IsAdmin && p.LeadMemberId != me.Id) return Results.Problem("Only the project lead or an admin can archive a project.", statusCode: 403);
+            p.ArchivedAt = restore == true ? null : DateTimeOffset.UtcNow;
+            audit.Log(me.UserId, restore == true ? "project.restored" : "project.archived", "Project", p.Id);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
         });
 
         // ---------- Tasks ----------
@@ -244,7 +249,7 @@ public static class WorkEndpoints
                 {
                     var blockers = await db.TaskDependencies.Where(d => d.TaskId == id)
                         .Join(db.Tasks, d => d.DependsOnTaskId, x => x.Id, (d, x) => x).Where(x => x.Status != TaskStatus.Done).Select(x => x.Title).ToListAsync(ct);
-                    if (blockers.Count > 0) return Results.Problem($"Waiting on: {string.Join(", ", blockers)}", statusCode: 409, title: "BLOCKED");
+                    if (blockers.Count > 0) return Results.Problem(blockers.Count == 1 ? $"Finish “{blockers[0]}” first. This task depends on it." : $"Finish these first: {string.Join(", ", blockers.Select(b => $"“{b}”"))}.", statusCode: 409, title: "BLOCKED");
                 }
                 t.Status = st;
                 if (st == TaskStatus.Done && t.CreatedByMemberId != me.Id)

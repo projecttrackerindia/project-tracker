@@ -18,12 +18,19 @@ public record MessageDto(Guid Id, Guid ConversationId, Guid AuthorMemberId, stri
     object? SharedTask, DateTimeOffset CreatedAt, bool Deleted, int ReplyCount, DateTimeOffset? LastReplyAt, Guid[] Repliers);
 
 /// <summary>Live chat updates. Clients join only conversations they belong to; sending still goes through the REST API.</summary>
-public sealed class ChatHub(AppDbContext db, CurrentMember me) : Hub
+public sealed class ChatHub(AppDbContext db, TenantContext tenant) : Hub
 {
+    // Hub calls run in their own scope, so the per-request CurrentMember isn't filled in here.
+    // Identity comes from the connection's token claims, and the member is re-checked on every join.
     public async Task Join(Guid conversationId)
     {
-        if (!me.IsSignedIn || !await db.ConversationMembers.AnyAsync(c => c.ConversationId == conversationId && c.MemberId == me.Id))
-            throw new HubException("Not a member of this conversation.");
+        var user = Context.User;
+        if (!Guid.TryParse(user?.FindFirst(Claims.Workspace)?.Value, out var ws) || !Guid.TryParse(user?.FindFirst(Claims.Member)?.Value, out var memberId))
+            throw new HubException("Please sign in again.");
+        tenant.Set(ws);
+        var allowed = await db.Members.AnyAsync(m => m.Id == memberId && m.Status == MemberStatus.Active)
+                      && await db.ConversationMembers.AnyAsync(c => c.ConversationId == conversationId && c.MemberId == memberId);
+        if (!allowed) throw new HubException("Not a member of this conversation.");
         await Groups.AddToGroupAsync(Context.ConnectionId, conversationId.ToString());
     }
 

@@ -53,9 +53,9 @@ export function Tile({ tone, to, icon, badge, wide, children }: { tone: string; 
   )
 }
 
-export function Bar({ value, grey }: { value: number; grey?: boolean }) {
+export function Bar({ value, grey, label = 'Progress' }: { value: number; grey?: boolean; label?: string }) {
   const pct = Math.max(0, Math.min(100, value))
-  return <div className={'bar' + (grey ? ' grey' : '')} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${pct}%` }} /></div>
+  return <div className={'bar' + (grey ? ' grey' : '')} role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${pct}%` }} /></div>
 }
 
 export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string; children: (id: string) => ReactNode }) {

@@ -22,7 +22,7 @@ export function WeekGrid({ week }: { week: MyWeek }) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(week.weekStart, i))
   if (week.rows.length === 0) return <p className="muted" style={{ margin: 0 }}>No time logged this week yet.</p>
   return (
-    <div style={{ overflowX: 'auto' }}>
+    <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Timesheet table, scrolls sideways">
       <table className="grid-week">
         <thead><tr><th>Task</th>{days.map(d => <th key={d} className="num">{shortDay(d)} {fmtDate(d).split(' ')[0]}</th>)}<th className="num">Total</th></tr></thead>
         <tbody>
@@ -90,7 +90,7 @@ export default function Time() {
 
       {tab === 'mine' && (loading && !week ? <Loading /> : error ? <ErrorState error={error} retry={reload} /> : week && <>
         <div className="row">
-          <div className="tile lavender" style={{ minHeight: 0 }}><div className="tile-top"><span className="tile-icon"><Icon name="clock" /></span><span className="pill dark">{pct}% of target</span></div><Bar value={pct} /><div><div className="big-num">{hrs(week.total)}</div><div>logged of {hrs(week.expected)}</div></div></div>
+          <div className="tile lavender" style={{ minHeight: 0 }}><div className="tile-top"><span className="tile-icon"><Icon name="clock" /></span><span className="pill dark">{pct}% of target</span></div><Bar value={pct} label="Hours logged of weekly target" /><div><div className="big-num">{hrs(week.total)}</div><div>logged of {hrs(week.expected)}</div></div></div>
           <div className={`tile ${SHEET_TONE[week.timesheetStatus]}`} style={{ minHeight: 0 }}>
             <div className="tile-top"><span className="tile-icon"><Icon name={week.locked ? 'lock' : 'calendar'} /></span><span className="pill dark">Timesheet</span></div>
             <div><div className="big-num" style={{ fontSize: 30 }}>{SHEET_LABEL[week.timesheetStatus]}</div>
@@ -107,7 +107,7 @@ export default function Time() {
       {tab === 'team' && isLead(me) && (
         <Section title="Team hours" white>
           {teamRows.length === 0 ? <Empty title="No one to show">Hours appear here for the people you can see under your privacy settings.</Empty> : (
-            <div style={{ overflowX: 'auto' }}>
+            <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Timesheet table, scrolls sideways">
               <table className="grid-week">
                 <thead><tr><th>Person</th>{Array.from({ length: 7 }, (_, i) => <th key={i} className="num">{shortDay(addDays(weekStart, i))}</th>)}<th className="num">Total</th><th>Timesheet</th></tr></thead>
                 <tbody>{teamRows.map(r => { const m = byId(r.memberId); return (

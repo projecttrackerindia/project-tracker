@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { del, patch, post } from '../api'
 import { Page } from '../Shell'
-import { ago, dueLabel, fmtDate, hrs, STATUS_LABEL, todayIso, useAction, useData, useDirectory } from '../lib'
+import { ago, dueLabel, fmtDate, hrs, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Project, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
 import { Avatar, ErrorState, Field, Icon, Loading, Modal, Pill, Section } from '../ui'
 import { STATUSES, TaskForm } from './Tasks'
 
 export default function TaskDetail() {
   const { id } = useParams()
+  const { me } = useAuth()
   const { byId, members } = useDirectory()
   const { data: d, setData, error, loading, reload } = useData<Detail>(`/tasks/${id}`)
   const { data: projects } = useData<Project[]>('/projects')
@@ -50,7 +51,11 @@ export default function TaskDetail() {
             {d.checklist.map(c => (
               <label key={c.id} className="card" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                 <input type="checkbox" checked={c.done} disabled={!d.canEdit} style={{ width: 20, height: 20 }}
-                  onChange={e => run(async () => { await patch(`/checklist/${c.id}`, { done: e.target.checked }); reload() })} />
+                  onChange={e => {
+                    const done = e.target.checked
+                    setData(x => (x ? { ...x, checklist: x.checklist.map(i => (i.id === c.id ? { ...i, done } : i)) } : x))
+                    run(async () => { try { await patch(`/checklist/${c.id}`, { done }) } catch (err) { reload(); throw err } })
+                  }} />
                 <span style={{ flex: 1, textDecoration: c.done ? 'line-through' : undefined, color: c.done ? 'var(--muted)' : undefined }}>{c.text}</span>
                 {d.canEdit && <button className="link-btn small" aria-label={`Remove ${c.text}`} onClick={e => { e.preventDefault(); run(async () => { await del(`/checklist/${c.id}`); reload() }) }}>Remove</button>}
               </label>
@@ -87,7 +92,11 @@ export default function TaskDetail() {
                   onChange={e => update(e.target.value ? { assigneeMemberId: e.target.value } : { clearAssignee: true })}>
                   <option value="">No one</option>{members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
                   : <span>{who?.name ?? 'No one'}</span>}</div>
-              <div className="spread"><span className="muted small">Due</span><Pill tone={due.tone}>{due.text}</Pill></div>
+              {d.canEdit && t.assigneeMemberId !== me?.memberId && <button className="link-btn small" style={{ alignSelf: 'flex-end' }} onClick={() => update({ assigneeMemberId: me?.memberId }, 'Assigned to you.')}>Assign to me</button>}
+              <div className="spread"><span className="muted small">Due</span>
+                {d.canEdit ? <input type="date" className="input" style={{ width: 170, height: 36 }} aria-label="Due date" value={t.dueDate ?? ''}
+                  onChange={e => update(e.target.value ? { dueDate: e.target.value } : { clearDueDate: true }, 'Due date saved.')} /> : <Pill tone={due.tone}>{due.text}</Pill>}</div>
+              {d.canEdit && t.dueDate && <div style={{ alignSelf: 'flex-end' }}><Pill tone={due.tone}>{due.text}</Pill></div>}
               <div className="spread"><span className="muted small">Start</span><span>{fmtDate(t.startDate)}</span></div>
               <div className="spread"><span className="muted small">Priority</span><span>{t.priority}</span></div>
               <div className="spread"><span className="muted small">Hours</span><span>{hrs(t.loggedHours)}{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}</span></div>
@@ -110,7 +119,11 @@ export default function TaskDetail() {
             {d.timeLog.slice(0, 10).map(l => { const m = byId(l.memberId); return (
               <div key={l.id} className="card" style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <span><b>{m?.name.split(' ')[0]}</b> <span className="small muted">{fmtDate(l.date)} · {l.source === 'Timer' ? 'timer' : 'typed in'}</span>{l.note && <div className="small">{l.note}</div>}</span>
-                <Pill tone="lavender">{hrs(l.hours)}</Pill>
+                <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <Pill tone="lavender">{hrs(l.hours)}</Pill>
+                  {l.memberId === me?.memberId && <button className="link-btn small" aria-label={`Remove ${hrs(l.hours)} on ${fmtDate(l.date)}`}
+                    onClick={() => { if (confirm(`Remove ${hrs(l.hours)} logged on ${fmtDate(l.date)}?`)) run(async () => { await del(`/time/${l.id}`); reload() }, 'Time removed.') }}>Remove</button>}
+                </span>
               </div>
             )})}
           </Section>

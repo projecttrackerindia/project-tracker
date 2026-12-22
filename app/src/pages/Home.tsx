@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { Page } from '../Shell'
-import { fmtDay, fmtRange, firstName, hrs, isLead, shortDay, useAction, useAuth, useData, useDirectory, weekNumber } from '../lib'
+import { fmtDay, fmtRange, firstName, hrs, isAdmin, isLead, shortDay, useAction, useAuth, useData, useDirectory, weekNumber } from '../lib'
 import type { Dashboard, Project } from '../types'
 import { Avatar, Bar, Empty, ErrorState, Icon, Loading, Pill, Section, Tile } from '../ui'
 
@@ -32,12 +32,15 @@ export default function Home() {
   return (
     <Page eyebrow={`${fmtDay(d.today)} · Week ${weekNumber(d.today)}`} title={d.headline}
       subtitle={`${hrs(d.hours)} of ${hrs(d.capacity)} logged · ${d.done} tasks done this week`} actions={actions}>
-      {noProjects && (
+      {noProjects && !isLead(me) && (
+        <Empty title="No projects yet">Once a lead adds you to a project, your tasks show up here and in My work. Meanwhile you can log time and message your team.</Empty>
+      )}
+      {noProjects && isLead(me) && (
         <Empty title="Let's set up your first project"
           action={<div className="chips">
             {isLead(me) && <Link to="/projects/new" className="btn"><Icon name="plus" />Create a project</Link>}
             {isLead(me) && <button className="btn ghost" disabled={busy} onClick={() => run(async () => { const r = await post<{ id: string }>('/sample-project'); nav(`/tasks?project=${r.id}`) }, 'Sample project added. Explore, then archive it when you are done.')}>Try a sample project</button>}
-            <Link to="/settings/team" className="btn ghost">Invite your team</Link>
+            {isAdmin(me) && <Link to="/settings/team" className="btn ghost">Invite your team</Link>}
           </div>}>
           A project holds tasks, the people working on them, and the hours they log. Start with a real one, or look around a sample first.
         </Empty>
@@ -55,7 +58,7 @@ export default function Home() {
           <div><div className="big-num">{d.dueThisWeek}</div><div style={{ fontWeight: 500, marginTop: 6 }}>due this week</div></div>
         </Tile>
         <Tile tone="lavender" to="/time" icon="clock" badge={`${pct}% of capacity`}>
-          <div className="stack"><Bar value={pct} />
+          <div className="stack"><Bar value={pct} label="Hours logged this week" />
             <div><div className="big-num">{hrs(d.hours)}</div><div style={{ fontWeight: 500, marginTop: 6 }}>logged of {hrs(d.capacity)}</div></div></div>
         </Tile>
         <Tile tone="mint" to="/tasks?status=Done" icon="check" badge={`${d.doneDiff >= 0 ? '+' : ''}${d.doneDiff} vs last week`}>
@@ -71,7 +74,7 @@ export default function Home() {
               <span className="stack" style={{ gap: 2 }}><span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: p.color }} />{p.name}</span>
                 <span className="small muted">{firstName(byId(p.leadMemberId)?.name)} · {p.openTasks} open{p.budgetWarning ? ' · budget 80% used' : ''}</span></span>
               <span className="small muted hide-phone">{fmtRange(p.startDate, p.endDate)}</span>
-              <span className="hide-phone"><Bar value={p.progress} grey /></span>
+              <span className="hide-phone"><Bar value={p.progress} grey label={`${p.name} progress`} /></span>
               {healthPill(p)}
             </Link>
           ))}

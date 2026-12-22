@@ -13,11 +13,11 @@ export default function Notifications() {
   const [kind, setKind] = useState('')
   const { data, setData, loading, reload } = useData<{ unread: number; items: Notification[] }>(`/notifications${kind ? `?kind=${kind}` : ''}`)
   const { run } = useAction()
-  const markRead = (n: Notification) => { if (!n.readAt) { post(`/notifications/${n.id}/read`).catch(() => {}); setData(d => d && { unread: Math.max(0, d.unread - 1), items: d.items.map(x => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) }) } }
+  const markRead = (n: Notification) => { if (!n.readAt) { post(`/notifications/${n.id}/read`).then(() => dispatchEvent(new Event('pt:unread'))).catch(() => {}); setData(d => d && { unread: Math.max(0, d.unread - 1), items: d.items.map(x => (x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x)) }) } }
 
   return (
     <Page compact eyebrow="Notifications" title={data?.unread ? `${data.unread} new` : 'All caught up'} subtitle="Mentions, tasks given to you, approvals and leave."
-      actions={data?.unread ? <button className="btn light" onClick={() => run(async () => { await post('/notifications/read-all'); reload() })}><Icon name="check" />Mark all read</button> : undefined}>
+      actions={data?.unread ? <button className="btn light" onClick={() => run(async () => { await post('/notifications/read-all'); reload(); dispatchEvent(new Event('pt:unread')) })}><Icon name="check" />Mark all read</button> : undefined}>
       <div className="chips">{FILTERS.map(([k, l]) => <button key={k} className={'chip' + (kind === k ? ' on' : '')} onClick={() => setKind(k)}>{l}</button>)}</div>
       {loading && !data ? <Loading /> : !data?.items.length ? <Empty title="Nothing here">You'll see mentions, new tasks, approvals and leave updates here.</Empty> : (
         <section className="panel">

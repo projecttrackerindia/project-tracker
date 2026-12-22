@@ -1,0 +1,49 @@
+import { defineConfig, devices } from '@playwright/test'
+
+// End-to-end tests: the real API (own database, port 5081) and the real web app (port 5174), driven in Chrome.
+const DB = process.env.E2E_DATABASE ?? 'Host=localhost;Port=5432;Database=project_tracker_e2e;Username=postgres;Password=postgres'
+const chrome = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}
+
+export default defineConfig({
+  testDir: './tests',
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  fullyParallel: false,
+  workers: 1,
+  retries: process.env.CI ? 1 : 0,
+  reporter: [['list'], ['html', { open: 'never', outputFolder: 'report' }]],
+  use: {
+    baseURL: 'http://localhost:5174',
+    trace: 'retain-on-failure',
+    actionTimeout: 15_000,
+    navigationTimeout: 20_000,
+    screenshot: 'only-on-failure',
+    launchOptions: { ...chrome, args: ['--no-sandbox'] },
+  },
+  projects: [
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } }, testIgnore: /phone\.spec/ },
+    { name: 'phone', use: { ...devices['Pixel 7'], browserName: 'chromium' }, testMatch: /phone\.spec/ },
+  ],
+  webServer: [
+    {
+      command: 'dotnet run --project ../backend/src/ProjectTracker.Api --no-launch-profile',
+      url: 'http://localhost:5081/health',
+      timeout: 180_000,
+      reuseExistingServer: !process.env.CI,
+      env: {
+        ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: 'http://localhost:5081',
+        ConnectionStrings__Default: DB, Database__AutoMigrate: 'true', Workers__Enabled: 'false',
+        App__PublicUrl: 'http://localhost:5174', App__AllowedOrigins: 'http://localhost:5174',
+        Auth__RateLimitPerMinute: '10000', Auth__SessionRateLimitPerMinute: '10000', Auth__CodesPerWindow: '10000',
+      },
+    },
+    {
+      command: 'npx vite --port 5174 --strictPort',
+      cwd: '../app',
+      url: 'http://localhost:5174',
+      timeout: 120_000,
+      reuseExistingServer: !process.env.CI,
+      env: { API_URL: 'http://localhost:5081' },
+    },
+  ],
+})

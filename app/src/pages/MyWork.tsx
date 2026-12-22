@@ -48,7 +48,7 @@ export default function MyWork() {
           </div>
           <div className="row">
             <div className="tile mint" style={{ minHeight: 0, flex: '1 1 140px' }}><div className="label">Done this week</div><div className="big-num">{d.doneThisWeek}</div></div>
-            <div className="tile sand" style={{ minHeight: 0, flex: '1 1 140px' }}><div className="label">On time</div><div className="big-num">{d.onTimePercent}%</div><Bar value={d.onTimePercent} grey /></div>
+            <div className="tile sand" style={{ minHeight: 0, flex: '1 1 140px' }}><div className="label">On time</div><div className="big-num">{d.onTimePercent}%</div><Bar value={d.onTimePercent} grey label="Tasks finished on time" /></div>
           </div>
           <div className={`card ${sheet === 'Approved' ? 'mint' : sheet === 'Returned' ? 'coral' : sheet === 'Submitted' ? 'lavender' : 'yellow'}`} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <b>{sheet === 'Approved' ? 'Timesheet approved' : sheet === 'Submitted' ? 'Timesheet sent, waiting for approval' : sheet === 'Returned' ? 'Timesheet sent back' : "This week's timesheet isn't sent yet"}</b>

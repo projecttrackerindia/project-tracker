@@ -42,13 +42,13 @@ export default function Report() {
         <div className="row">
           <div className="tile mint" style={{ minHeight: 0 }}><div className="label">Tasks done</div><div className="big-num">{r.done}</div><div className="small">{r.done - r.doneLastWeek >= 0 ? '+' : ''}{r.done - r.doneLastWeek} vs last week</div></div>
           <div className={`tile ${r.late ? 'coral' : 'sand'}`} style={{ minHeight: 0 }}><div className="label">Late</div><div className="big-num">{r.late}</div><div className="small">open past their due date</div></div>
-          <div className="tile lavender" style={{ minHeight: 0 }}><div className="label">Hours</div><Bar value={pct} /><div className="big-num">{hrs(r.hours)}</div><div className="small">of {hrs(r.capacity)} ({pct}%)</div></div>
+          <div className="tile lavender" style={{ minHeight: 0 }}><div className="label">Hours</div><Bar value={pct} label="Hours of capacity" /><div className="big-num">{hrs(r.hours)}</div><div className="small">of {hrs(r.capacity)} ({pct}%)</div></div>
           <div className="tile yellow" style={{ minHeight: 0 }}><div className="label">Due next week</div><div className="big-num">{r.dueNextWeek}</div></div>
         </div>
         {r.summary.length > 0 && <Section title="In short">{r.summary.map((s, i) => <p key={i} style={{ margin: 0 }}>• {s}</p>)}</Section>}
         <Section title="People" white>
           {r.people.length === 0 ? <Empty title="No hours to show">Under your privacy settings you can see only your own hours, or no one has logged time yet.</Empty> : (
-            <div style={{ overflowX: 'auto' }}>
+            <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Hours by person, scrolls sideways">
               <table className="grid-week">
                 <thead><tr><th>Person</th><th className="num">Hours</th><th className="num">Done</th><th className="num">Late</th><th>Timesheet</th></tr></thead>
                 <tbody>{r.people.map(p => { const m = byId(p.memberId); return (

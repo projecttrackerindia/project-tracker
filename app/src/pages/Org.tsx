@@ -69,14 +69,14 @@ export function Holidays() {
     <Page compact eyebrow={`Holidays ${y}`} title={upcoming[0] ? `Next: ${upcoming[0].name}, ${fmtDay(upcoming[0].date)}` : 'Holidays & festivals'}
       subtitle="Days off lower everyone's hours target automatically. Regional holidays apply only to that office."
       actions={isAdmin(me) && <button className="btn light" onClick={() => setAdding(true)}><Icon name="plus" />Add holiday</button>}>
-      <div className="chips"><button className="chip" onClick={() => setY(y - 1)}>← {y - 1}</button><button className="chip on">{y}</button><button className="chip" onClick={() => setY(y + 1)}>{y + 1} →</button></div>
+      <div className="chips"><button className="chip" onClick={() => setY(y - 1)}>← {y - 1}</button><button className="chip on" aria-pressed="true">{y}</button><button className="chip" onClick={() => setY(y + 1)}>{y + 1} →</button></div>
       <div className="row">
         <Section title="Days off" white style={{ flex: '2 1 520px' }}>
           {!holidays ? <Loading rows={2} /> : holidays.length === 0 ? <Empty title="No holidays yet">Add your company's holiday list for the year.</Empty> : holidays.map(h => (
-            <div key={h.id} className="card spread" style={{ border: '1px solid var(--line)', opacity: h.date < todayIso() ? 0.55 : 1 }}>
+            <div key={h.id} className="card spread" style={{ border: '1px solid var(--line)', background: h.date < todayIso() ? 'var(--sand)' : undefined }}>
               <span><b>{h.name}</b> <span className="small muted">· {fmtDay(h.date)} · {h.officeId ? offices?.find(o => o.id === h.officeId)?.city ?? 'One office' : 'All offices'}</span></span>
-              <span className="chips">{!h.isDayOff && <Pill tone="sand">Optional</Pill>}{h.festivalKey && <Pill tone="yellow">Theme</Pill>}
-                {isAdmin(me) && <button className="link-btn small" onClick={() => run(async () => { await del(`/holidays/${h.id}`); reload() })}>Remove</button>}</span>
+              <span className="chips">{h.date < todayIso() && <Pill tone="sand">Past</Pill>}{!h.isDayOff && <Pill tone="sand">Optional</Pill>}{h.festivalKey && <Pill tone="yellow">Theme</Pill>}
+                {isAdmin(me) && <button className="link-btn small" aria-label={`Remove ${h.name}`} onClick={() => { if (confirm(`Remove ${h.name} from the holiday list?`)) run(async () => { await del(`/holidays/${h.id}`); reload() }, 'Holiday removed.') }}>Remove</button>}</span>
             </div>))}
         </Section>
         <Section title="Festival themes" style={{ flex: '1 1 340px' }}>

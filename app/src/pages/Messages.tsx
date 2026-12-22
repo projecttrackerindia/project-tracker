@@ -16,8 +16,10 @@ function useChatHub(onMessage: (m: Message) => void, onDeleted: (id: string) => 
       .withAutomaticReconnect().configureLogging(LogLevel.Warning).build()
     c.on('message', (m: Message) => handlers.current.onMessage(m))
     c.on('deleted', (x: { id: string }) => handlers.current.onDeleted(x.id))
-    c.start().then(() => setHub(c)).catch(() => setHub(null))
-    return () => { c.stop() }
+    // Start on the next tick, so a mount that is immediately undone (React strict mode, fast navigation) never opens a socket.
+    let stopped = false
+    const t = setTimeout(() => { if (!stopped) c.start().then(() => setHub(c)).catch(() => setHub(null)) }, 0)
+    return () => { stopped = true; clearTimeout(t); c.stop() }
   }, [])
   return hub
 }
@@ -86,7 +88,7 @@ export default function Messages() {
   useEffect(() => {
     if (!activeId) return
     setMsgs(null); setThreadOf(null)
-    get<Message[]>(`/conversations/${activeId}/messages`).then(setMsgs).catch(() => setMsgs([]))
+    get<Message[]>(`/conversations/${activeId}/messages`).then(m => { setMsgs(m); dispatchEvent(new Event('pt:unread')) }).catch(() => setMsgs([]))
     setConvos(list => list?.map(c => (c.id === activeId ? { ...c, unread: 0 } : c)) ?? null)
   }, [activeId, setConvos])
   useEffect(() => {
@@ -157,8 +159,8 @@ export default function Messages() {
         <div className="stack" style={{ gap: 6, maxHeight: 420, overflow: 'auto' }}>
           {members.filter(m => m.id !== me?.memberId && m.status === 'Active').map(m => (
             <button key={m.id} className="convo" onClick={() => run(async () => {
-              const c = await post<Conversation>('/conversations/direct', { memberId: m.id })
-              setConvos(l => (l?.some(x => x.id === c.id) ? l : [c, ...(l ?? [])])); setParams({ c: c.id }); setNewOpen(false)
+              const c = await post<{ id: string }>('/conversations/direct', { memberId: m.id })
+              setConvos(await get<Conversation[]>('/conversations')); setParams({ c: c.id }); setNewOpen(false)
             })}><Avatar name={m.name} color={m.avatarColor} /><span><b>{m.name}</b><div className="small muted">{m.title || m.role}</div></span></button>
           ))}
           {members.filter(m => m.id !== me?.memberId && m.status === 'Active').length === 0 && <p className="muted">No one else has joined yet.</p>}

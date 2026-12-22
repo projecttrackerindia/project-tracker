@@ -1,0 +1,105 @@
+import { expect, type Browser, type Page } from '@playwright/test'
+import pg from 'pg'
+
+const DB = process.env.E2E_DATABASE ?? 'Host=localhost;Port=5432;Database=project_tracker_e2e;Username=postgres;Password=postgres'
+const cs = Object.fromEntries(DB.split(';').filter(Boolean).map(kv => kv.split('=').map(x => x.trim())).map(([k, v]) => [k.toLowerCase(), v]))
+const pool = new pg.Pool({ host: cs.host, port: Number(cs.port ?? 5432), database: cs.database, user: cs.username, password: cs.password, max: 2 })
+export const API = 'http://localhost:5081/api'
+
+let n = 0
+/** A unique email for this run, so tests never collide. */
+export const uniqueEmail = (who: string) => `${who}.${Date.now().toString(36)}${(n++).toString(36)}@e2e.test`
+
+/** The time of the newest sign-in email so far, to wait for a newer one after asking for a code. */
+export async function lastCodeAt(email: string): Promise<number> {
+  const r = await pool.query(`select max("CreatedAt") as t from "OutboxEmails" where "To" = $1 and "Subject" like '%code%'`, [email])
+  return r.rows[0]?.t ? new Date(r.rows[0].t).getTime() : 0
+}
+
+/** Reads the newest sign-in code from the email outbox (emails are not sent in tests; workers are off). */
+export async function codeFor(email: string, after = 0): Promise<string> {
+  for (let i = 0; i < 50; i++) {
+    const r = await pool.query(`select "HtmlBody", "CreatedAt" from "OutboxEmails" where "To" = $1 and "Subject" like '%code%' order by "CreatedAt" desc limit 1`, [email])
+    const row = r.rows[0]
+    if (row && new Date(row.CreatedAt).getTime() > after) {
+      const m = /letter-spacing:8px">(\d{6})</.exec(row.HtmlBody)
+      if (m) return m[1]
+    }
+    await new Promise(res => setTimeout(res, 200))
+  }
+  throw new Error('No sign-in code for ' + email)
+}
+
+export async function signUpUI(page: Page, opts: { name: string; email: string; team: string }) {
+  await page.goto('/sign-up')
+  await page.getByLabel('Your name').fill(opts.name)
+  await page.getByLabel('Work email').fill(opts.email)
+  await page.getByLabel('Team or company name').fill(opts.team)
+  await page.getByRole('checkbox').check()
+  const t = await lastCodeAt(opts.email)
+  await page.getByRole('button', { name: 'Email me a code' }).click()
+  await page.getByLabel('6-digit code').fill(await codeFor(opts.email, t))
+  await page.getByRole('button', { name: 'Create my workspace' }).click()
+  await expect(page).toHaveURL(/\/welcome$/)
+}
+
+export async function signInUI(page: Page, email: string, name?: string, next = '/') {
+  await page.goto('/sign-in' + (next !== '/' ? `?next=${encodeURIComponent(next)}` : ''))
+  await page.getByLabel('Work email').fill(email)
+  const t = await lastCodeAt(email)
+  await page.getByRole('button', { name: 'Email me a code' }).click()
+  await page.getByLabel('6-digit code').fill(await codeFor(email, t))
+  if (name) await page.getByLabel('Your name').fill(name).catch(() => {})
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('header.hdr')).toBeVisible()
+}
+
+/** API session for fast setup (same endpoints the app uses). */
+export class Api {
+  constructor(public token: string, public me: { memberId: string; workspaceId: string; name: string }) {}
+  static async login(email: string, extra: Record<string, unknown> = {}) {
+    const t = await lastCodeAt(email)
+    await fetch(`${API}/auth/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) })
+    const code = await codeFor(email, t)
+    const r = await fetch(`${API}/auth/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, code, ...extra }) })
+    if (!r.ok) throw new Error(`verify ${r.status} ${await r.text()}`)
+    const s = await r.json()
+    return new Api(s.accessToken, s.me)
+  }
+  static signUp(email: string, name: string, team: string) { return Api.login(email, { name, workspaceName: team, acceptTerms: true }) }
+  async call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+    const r = await fetch(API + path, { method, headers: { authorization: `Bearer ${this.token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined })
+    if (!r.ok) throw new Error(`${method} ${path} → ${r.status} ${await r.text()}`)
+    const text = await r.text()
+    return (text ? JSON.parse(text) : undefined) as T
+  }
+}
+
+/** A small company: owner, a lead and two members, with a project and tasks. Returns API sessions and ids. */
+export async function seedTeam(tag = 'acme') {
+  const ownerEmail = uniqueEmail(`${tag}-owner`)
+  const owner = await Api.signUp(ownerEmail, 'Ananya Rao', `Team ${tag}`)
+  const emails = { lead: uniqueEmail(`${tag}-lead`), dev: uniqueEmail(`${tag}-dev`), qa: uniqueEmail(`${tag}-qa`) }
+  await owner.call('POST', '/members/invite', { emails: [emails.lead], role: 'Lead', reportsToMemberId: owner.me.memberId })
+  const lead = await Api.login(emails.lead, { name: 'Karan Mehta' })
+  await owner.call('POST', '/members/invite', { emails: [emails.dev, emails.qa], role: 'Member', reportsToMemberId: lead.me.memberId })
+  const dev = await Api.login(emails.dev, { name: 'Arjun Singh' })
+  const qa = await Api.login(emails.qa, { name: 'Meera Iyer' })
+  const project = await lead.call('POST', '/projects', { name: 'Mobile app', memberIds: [dev.me.memberId, qa.me.memberId], hoursBudget: 100 })
+  const task = await lead.call('POST', '/tasks', { projectId: project.id, title: 'Offline cart sync', assigneeMemberId: dev.me.memberId, priority: 'High', estimateHours: 8 })
+  return { owner, lead, dev, qa, emails: { owner: ownerEmail, ...emails }, project, task }
+}
+
+/** Opens a second, separate browser session (another person). */
+export async function newPerson(browser: Browser) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  return ctx.newPage()
+}
+
+export function today() {
+  const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+export function mondayOf(dateIso = today()) {
+  const d = new Date(dateIso + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}

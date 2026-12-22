@@ -136,7 +136,8 @@ export function weekNumber(d: string) {
   const y = new Date(x.getFullYear(), 0, 4)
   return 1 + Math.round(((x.getTime() - y.getTime()) / 86400000 - 3 + ((y.getDay() + 6) % 7)) / 7)
 }
-export function ago(ts: string) {
+export function ago(ts: string | null | undefined) {
+  if (!ts) return ''
   const s = (Date.now() - new Date(ts).getTime()) / 1000
   if (s < 60) return 'just now'
   if (s < 3600) return `${Math.floor(s / 60)} min ago`
