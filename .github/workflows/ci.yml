@@ -142,10 +142,16 @@ jobs:
           docker run -d --name site --read-only --tmpfs /tmp -p 8082:8080 pt-site
           sleep 5
           docker logs app; docker logs site
-          docker run --rm --entrypoint ls pt-app -la /etc/nginx /etc/nginx/snippets || true
           check() { curl -fsS -D headers.txt -o body.txt --retry 5 --retry-connrefused "$1" || { docker logs app; docker logs site; exit 1; }; grep -qi "$2" headers.txt body.txt || { echo "$1 is missing: $2"; docker logs app; docker logs site; exit 1; }; }
           check http://localhost:8081/ "content-security-policy"
           check http://localhost:8081/my-work "Project Tracker"
           check http://localhost:8082/ "content-security-policy"
           check http://localhost:8082/pricing/ "Pricing"
           check http://localhost:8082/screens/festivals.mp4 "video/mp4"
+      - name: Run the migration container on an empty database, twice
+        run: |
+          docker network create pt
+          docker run -d --name db --network pt -e POSTGRES_PASSWORD=postgres postgres:16-alpine
+          for i in $(seq 1 30); do docker exec db pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
+          for i in 1 2; do docker run --rm --network pt --read-only --tmpfs /tmp:exec -e "ConnectionStrings__Default=Host=db;Database=project_tracker;Username=postgres;Password=postgres" pt-migrate; done
+          docker exec db psql -U postgres -d project_tracker -c '\dt' | grep -i members

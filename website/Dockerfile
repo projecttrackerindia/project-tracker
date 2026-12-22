@@ -16,7 +16,8 @@ RUN npm run build
 # Unprivileged nginx (uid 101, port 8080); works with a read-only root filesystem plus tmpfs on /tmp.
 FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
 COPY --chown=root:root --chmod=0444 nginx.conf /etc/nginx/conf.d/default.conf
-COPY --chown=root:root --chmod=0444 security-headers.conf /etc/nginx/snippets/security-headers.conf
+# No --chmod here: Docker would give the new snippets folder the same mode, and nginx could not open it.
+COPY --chown=root:root security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build --chown=root:root /site/out /usr/share/nginx/html
 EXPOSE 8080
 USER 101
