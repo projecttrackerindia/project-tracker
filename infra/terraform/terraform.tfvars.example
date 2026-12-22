@@ -1,6 +1,7 @@
 # Copy to terraform.tfvars and fill in. Never commit terraform.tfvars (it holds passwords).
 project_id  = "your-gcp-project"
 domain      = "app.yourcompany.in"
+site_domain = "yourcompany.in" # optional: the public website
 alert_email = "you@yourcompany.in"
 
 smtp_host     = "email-smtp.ap-south-1.amazonaws.com"

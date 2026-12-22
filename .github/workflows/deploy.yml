@@ -31,7 +31,14 @@ jobs:
           docker build -t $REPO/app:${{ github.sha }} ./app
           docker push $REPO/api:${{ github.sha }}
           docker push $REPO/app:${{ github.sha }}
+          if [ -n "${{ vars.SITE_DOMAIN }}" ]; then
+            docker build -t $REPO/site:${{ github.sha }} \
+              --build-arg NEXT_PUBLIC_APP_URL=https://${{ vars.APP_DOMAIN }} --build-arg NEXT_PUBLIC_SITE_URL=https://${{ vars.SITE_DOMAIN }} \
+              --build-arg NEXT_PUBLIC_SALES_EMAIL=${{ vars.SALES_EMAIL }} --build-arg NEXT_PUBLIC_SUPPORT_EMAIL=${{ vars.SUPPORT_EMAIL }} ./website
+            docker push $REPO/site:${{ github.sha }}
+          fi
       - name: Roll out
         run: |
           gcloud run services update pt-api --region $REGION --image $REPO/api:${{ github.sha }}
           gcloud run services update pt-app --region $REGION --image $REPO/app:${{ github.sha }}
+          if [ -n "${{ vars.SITE_DOMAIN }}" ]; then gcloud run services update pt-site --region $REGION --image $REPO/site:${{ github.sha }}; fi

@@ -14,6 +14,12 @@ variable "domain" {
   type        = string
 }
 
+variable "site_domain" {
+  description = "Optional. Domain for the public website, e.g. yourcompany.in (www. is added too). Leave empty to skip the website."
+  type        = string
+  default     = ""
+}
+
 variable "image_tag" {
   description = "Container image tag to deploy (CI uses the git commit SHA)."
   type        = string

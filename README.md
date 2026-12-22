@@ -16,11 +16,10 @@ Plan projects, see who is doing what, track hours fairly and send a weekly repor
 |---|---|
 | `backend/` | .NET 10 API (ASP.NET Core minimal APIs, EF Core, PostgreSQL, SignalR) and its tests |
 | `app/` | The signed-in web app: React 19 + Vite + TypeScript, works on phone browsers |
+| `website/` | Public website and pricing: Next.js static site with real product screenshots. Prices and contact emails live in `website/lib/site.ts` |
 | `infra/terraform/` | Google Cloud setup in Mumbai (asia-south1): Cloud Run, Cloud SQL, Cloud KMS, load balancer with post-quantum TLS, Cloud Armor, uptime alerts |
 | `.github/workflows/` | CI (build, tests against PostgreSQL, type-check, dependency audit) and a manual deploy |
 | `docs/` | Architecture, security, privacy and roadmap |
-
-The public marketing website and pricing page will be a separate Next.js app (`website/`, not built yet).
 
 ## Run it locally
 
@@ -39,6 +38,8 @@ docker compose up --build
 cd backend/src/ProjectTracker.Api && dotnet run          # http://localhost:5080
 # 3. Web app
 cd app && npm install && npm run dev                     # http://localhost:5173
+# 4. Website (optional)
+cd website && npm install && npm run dev                 # http://localhost:3000
 ```
 
 In development, emails aren't sent; the sign-in code appears in the API console (`DEV EMAIL to …`).

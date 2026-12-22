@@ -61,11 +61,31 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
+  website:
+    name: Website type-check and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
   containers:
     name: Container images build
     runs-on: ubuntu-latest
-    needs: [api, app]
+    needs: [api, app, website]
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t pt-api ./backend
       - run: docker build -t pt-app ./app
+      - run: docker build -t pt-site ./website

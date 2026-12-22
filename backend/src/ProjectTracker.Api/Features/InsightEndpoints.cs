@@ -50,9 +50,9 @@ public static class InsightEndpoints
             foreach (var t in team.Where(t => t.overtime))
                 needs.Add(new { kind = "overload", tone = "coral", text = $"{t.name.Split(' ')[0]} logged {t.hours:0.#}h with {t.openTasks} tasks open.", action = "Review their tasks", link = $"/tasks?assignee={t.memberId}" });
             var sheetsToReview = await db.Timesheets.AsNoTracking().Where(s => s.Status == TimesheetStatus.Submitted && s.ReviewerMemberId == me.Id).CountAsync(ct);
-            if (sheetsToReview > 0) needs.Add(new { kind = "timesheets", tone = "yellow", text = $"{sheetsToReview} timesheet{(sheetsToReview == 1 ? "" : "s")} wait for your approval.", action = "Review now", link = "/time" });
+            if (sheetsToReview > 0) needs.Add(new { kind = "timesheets", tone = "yellow", text = $"{sheetsToReview} timesheet{(sheetsToReview == 1 ? " waits" : "s wait")} for your approval.", action = "Review now", link = "/time" });
             var leaveToDecide = await db.LeaveRequests.AsNoTracking().CountAsync(l => l.Status == LeaveStatus.Pending && l.ApproverMemberId == me.Id, ct);
-            if (leaveToDecide > 0) needs.Add(new { kind = "leave", tone = "yellow", text = $"{leaveToDecide} leave request{(leaveToDecide == 1 ? "" : "s")} wait for you.", action = "Decide", link = "/leave" });
+            if (leaveToDecide > 0) needs.Add(new { kind = "leave", tone = "yellow", text = $"{leaveToDecide} leave request{(leaveToDecide == 1 ? " waits" : "s wait")} for you.", action = "Decide", link = "/leave" });
             if (me.IsLeadOrAbove)
             {
                 var missing = report.People.Where(p => visible.Any(v => v.Id == p.MemberId) && p.Timesheet is "Draft" or "Returned"

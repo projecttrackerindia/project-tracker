@@ -22,9 +22,11 @@ provider "google" {
 locals {
   services = ["run.googleapis.com", "sqladmin.googleapis.com", "cloudkms.googleapis.com", "secretmanager.googleapis.com",
   "artifactregistry.googleapis.com", "compute.googleapis.com", "monitoring.googleapis.com", "logging.googleapis.com"]
-  image_api = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}/api:${var.image_tag}"
-  image_app = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}/app:${var.image_tag}"
-  db_name   = "project_tracker"
+  image_api  = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}/api:${var.image_tag}"
+  image_app  = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}/app:${var.image_tag}"
+  image_site = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}/site:${var.image_tag}"
+  site       = var.site_domain != ""
+  db_name    = "project_tracker"
 }
 
 resource "google_project_service" "apis" {
@@ -358,6 +360,48 @@ resource "google_compute_backend_service" "app" {
   backend { group = google_compute_region_network_endpoint_group.app.id }
 }
 
+# ---------------- Public website (optional: set site_domain) ----------------
+resource "google_cloud_run_v2_service" "site" {
+  count    = local.site ? 1 : 0
+  name     = "pt-site"
+  location = var.region
+  ingress  = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+  template {
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 5
+    }
+    containers {
+      image = local.image_site
+      ports { container_port = 8080 }
+      resources { limits = { cpu = "1", memory = "256Mi" } }
+    }
+  }
+  depends_on = [google_project_service.apis]
+}
+resource "google_cloud_run_v2_service_iam_member" "site_public" {
+  count    = local.site ? 1 : 0
+  name     = google_cloud_run_v2_service.site[0].name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+resource "google_compute_region_network_endpoint_group" "site" {
+  count                 = local.site ? 1 : 0
+  name                  = "pt-site-neg"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+  cloud_run { service = google_cloud_run_v2_service.site[0].name }
+}
+resource "google_compute_backend_service" "site" {
+  count                 = local.site ? 1 : 0
+  name                  = "pt-site-backend"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  protocol              = "HTTPS"
+  security_policy       = google_compute_security_policy.edge.id
+  backend { group = google_compute_region_network_endpoint_group.site[0].id }
+}
+
 resource "google_compute_url_map" "https" {
   name            = "pt-https"
   default_service = google_compute_backend_service.app.id
@@ -373,11 +417,25 @@ resource "google_compute_url_map" "https" {
       service = google_compute_backend_service.api.id
     }
   }
+  dynamic "host_rule" {
+    for_each = local.site ? [1] : []
+    content {
+      hosts        = [var.site_domain, "www.${var.site_domain}"]
+      path_matcher = "site"
+    }
+  }
+  dynamic "path_matcher" {
+    for_each = local.site ? [1] : []
+    content {
+      name            = "site"
+      default_service = google_compute_backend_service.site[0].id
+    }
+  }
 }
 
 resource "google_compute_managed_ssl_certificate" "main" {
   name = "pt-cert"
-  managed { domains = [var.domain] }
+  managed { domains = local.site ? [var.domain, var.site_domain, "www.${var.site_domain}"] : [var.domain] }
 }
 
 # Hybrid post-quantum key exchange (X25519 + ML-KEM-768) for every browser that supports it.
@@ -490,4 +548,12 @@ resource "google_monitoring_alert_policy" "errors" {
     }
   }
   notification_channels = [google_monitoring_notification_channel.email.id]
+}
+
+# Log every use of the encryption key (Cloud KMS data-access audit logs are off by default).
+resource "google_project_iam_audit_config" "kms" {
+  project = var.project_id
+  service = "cloudkms.googleapis.com"
+  audit_log_config { log_type = "DATA_READ" }
+  audit_log_config { log_type = "DATA_WRITE" }
 }
