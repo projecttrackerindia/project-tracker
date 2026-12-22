@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   description: SITE.description,
   openGraph: { type: 'website', siteName: SITE.name, title: SITE.tagline, description: SITE.description, images: ['/screens/home.webp'], locale: 'en_IN' },
   twitter: { card: 'summary_large_image', title: SITE.tagline, description: SITE.description, images: ['/screens/home.webp'] },
-  icons: { icon: '/favicon.svg' },
+  icons: { icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }, { url: '/icon-192.png', sizes: '192x192' }], apple: '/apple-touch-icon.png' },
   alternates: { canonical: '/' },
 }
 export const viewport: Viewport = { themeColor: '#111111', width: 'device-width', initialScale: 1 }

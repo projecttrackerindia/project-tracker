@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { get } from './api'
 import { firstName, useAuth, useFestival } from './lib'
-import { Avatar, Icon } from './ui'
+import { Avatar, Icon, Logo } from './ui'
 
 const TABS = [
   { to: '/', label: 'Home', icon: 'home', end: true },
@@ -141,7 +141,7 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
           <div className="garland" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <span key={i} style={{ background: festival.garland[i % festival.garland.length] }} />)}</div>
         </>}
         <div className="hdr-row">
-          <Link to="/" className="brand"><span className="brand-mark"><Icon name="list" stroke={2.6} /></span><span className="brand-name">Project Tracker</span></Link>
+          <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
           <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}>{t.label}</NavLink>)}</nav>
           <div className="hdr-right">
             <Search />

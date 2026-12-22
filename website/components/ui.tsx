@@ -28,7 +28,7 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
 }
 
 export function Brand() {
-  return <Link href="/" className="brand" aria-label="Project Tracker home"><span><Icon name="list" size={18} /></span><span>Project Tracker</span></Link>
+  return <Link href="/" className="brand" aria-label="Project Tracker home"><Logo /><span>Project Tracker</span></Link>
 }
 
 export function Header({ current }: { current?: 'features' | 'pricing' | 'security' }) {
@@ -105,5 +105,16 @@ export function Cta() {
         </div>
       </div>
     </section>
+  )
+}
+
+export function Logo({ size = 34 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" style={{ flex: 'none', display: 'block' }}>
+      <defs><linearGradient id="pt-logo-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#7B4FE8" /><stop offset="1" stopColor="#B78CF7" /></linearGradient></defs>
+      <rect width="64" height="64" rx="16" fill="url(#pt-logo-g)" />
+      <path d="M19 33.5l9 8.5 16-18" fill="none" stroke="#fff" strokeWidth="6.4" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="44.6" cy="23.2" r="4.6" fill="#fff" />
+    </svg>
   )
 }

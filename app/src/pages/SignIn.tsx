@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { ApiError, post } from '../api'
 import { afterSignIn, useAuth } from '../lib'
 import type { Session } from '../types'
-import { Field, Icon } from '../ui'
+import { Field, Icon, Logo } from '../ui'
 
 type Mode = 'signin' | 'signup'
 
@@ -51,7 +51,7 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
   return (
     <div style={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))' }}>
       <section className="hdr" style={{ borderRadius: '0 0 36px 36px', justifyContent: 'space-between', minHeight: 320 }}>
-        <div className="brand"><span className="brand-mark"><Icon name="list" stroke={2.6} /></span><span className="brand-name">Project Tracker</span></div>
+        <div className="brand"><Logo size={38} /><span className="brand-name">Project Tracker</span></div>
         <div className="hero-text" style={{ position: 'relative' }}>
           <h1 style={{ fontSize: 'clamp(34px, 5vw, 56px)', fontWeight: 800, letterSpacing: '-0.045em', lineHeight: 1.02 }}>
             Know who's doing what,<br />and who needs help.

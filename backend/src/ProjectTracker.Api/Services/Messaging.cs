@@ -177,6 +177,10 @@ public static class EmailTemplates
 
     public static string Header(string kicker, string title) => $"""
         <div style="background:#111111;color:#FFFFFF;border-radius:0 0 28px 28px;padding:26px 28px 30px">
+        <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:18px"><tr>
+        <td style="width:30px;height:30px;border-radius:8px;background:#9A6EF0;background-image:linear-gradient(135deg,#7B4FE8,#B78CF7);color:#FFFFFF;font-size:18px;font-weight:800;text-align:center;line-height:30px">&#10003;</td>
+        <td style="padding-left:10px;font-size:16px;font-weight:700;color:#FFFFFF">Project Tracker</td>
+        </tr></table>
         <div style="font-size:13px;color:#A3A3A3">{E(kicker)}</div>
         <div style="font-size:32px;font-weight:800;letter-spacing:-1px;line-height:1.1;margin-top:8px">{E(title)}</div>
         </div>
@@ -186,10 +190,10 @@ public static class EmailTemplates
         $"""<a href="{E(url)}" style="display:inline-block;background:#111111;color:#FFFFFF;text-decoration:none;font-weight:600;padding:14px 22px;border-radius:999px">{E(text)}</a>""";
 
     public static string Simple(string title, string body, string url, string button) => Shell(
-        Header("Project Tracker", title) +
+        Header("Update", title) +
         $"""<div style="padding:24px 28px 28px"><p style="font-size:15px;line-height:1.6">{E(body)}</p>{Button(button, url)}</div>""");
 
     public static string LoginCode(string code) => Shell(
-        Header("Project Tracker", "Your sign-in code") +
+        Header("Sign in", "Your sign-in code") +
         $"""<div style="padding:24px 28px 28px"><div style="font-size:40px;font-weight:800;letter-spacing:8px">{E(code)}</div><p style="font-size:14px;color:#4A4A4A">It works for 10 minutes. If you didn't ask for it, you can ignore this email.</p></div>""");
 }
