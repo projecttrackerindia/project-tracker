@@ -1,0 +1,196 @@
+using Microsoft.EntityFrameworkCore;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Domain;
+using ProjectTracker.Api.Security;
+using ProjectTracker.Api.Services;
+
+namespace ProjectTracker.Api.Features;
+
+public record StartRequest(string Email);
+public record VerifyRequest(string Email, string Code, string? Name, string? WorkspaceName, Guid? WorkspaceId, bool AcceptTerms);
+public record SwitchRequest(Guid WorkspaceId);
+public record WorkspaceChoice(Guid Id, string Name, string Role);
+public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces);
+public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
+    string WorkspaceName, string AvatarColor, bool ThemeOptOut);
+
+public static class AuthEndpoints
+{
+    public const int TermsVersion = 1;
+
+    public static void Map(WebApplication app)
+    {
+        var g = app.MapGroup("/api/auth").RequireRateLimiting("auth");
+
+        // Always 202, whether or not the address has an account, so the endpoint can't reveal who uses the product.
+        g.MapPost("/start", async (StartRequest req, LoginCodeService codes, EmailOutbox outbox, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!Validation.IsEmail(req.Email)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["Enter a valid email address."] });
+            var code = await codes.IssueAsync(req.Email, ct);
+            if (code is not null)
+            {
+                outbox.Queue(LoginCodeService.Normalize(req.Email), $"Your Project Tracker code: {code}", EmailTemplates.LoginCode(code));
+                await db.SaveChangesAsync(ct);
+            }
+            return Results.Accepted();
+        });
+
+        g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, AppDbContext db,
+            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, Audit audit, TimeProvider clock, CancellationToken ct) =>
+        {
+            var email = LoginCodeService.Normalize(req.Email ?? "");
+            if (!Validation.IsEmail(email) || !await codes.VerifyAsync(email, req.Code ?? "", ct))
+                return Results.Problem("That code is wrong or has expired. Ask for a new one.", statusCode: 401);
+
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
+            var memberships = user is null ? [] : await db.Members.IgnoreQueryFilters()
+                .Where(m => m.UserId == user.Id && m.Status != MemberStatus.Removed).ToListAsync(ct);
+
+            Member member;
+            if (memberships.Count == 0)
+            {
+                // Sign-up: create the person, their workspace, and record consent.
+                if (string.IsNullOrWhiteSpace(req.Name) || string.IsNullOrWhiteSpace(req.WorkspaceName))
+                    return Results.Problem("No account for this email yet. Add your name and team name to sign up.", statusCode: 404, title: "NO_ACCOUNT");
+                if (!req.AcceptTerms)
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["acceptTerms"] = ["Please accept the Terms and Privacy policy."] });
+
+                user ??= new User { Email = email, Name = Validation.Clean(req.Name, 120) };
+                if (db.Entry(user).State == EntityState.Detached) db.Users.Add(user);
+                var ws = new Workspace { Name = Validation.Clean(req.WorkspaceName, 120) };
+                db.Workspaces.Add(ws);
+                tenant.Set(ws.Id);
+                member = new Member { WorkspaceId = ws.Id, UserId = user.Id, Role = MemberRole.Owner, Status = MemberStatus.Active, Title = "Founder" };
+                db.Members.Add(member);
+                foreach (var h in Seed.NationalHolidays(WorkCalendar.Today(ws, clock).Year)) db.Holidays.Add(h);
+                db.ConsentRecords.Add(new ConsentRecord { UserId = user.Id, Document = "terms-and-privacy", Version = TermsVersion });
+                audit.Log(user.Id, "workspace.created", "Workspace", ws.Id);
+                await db.SaveChangesAsync(ct);
+                await cipher.EnsureWorkspaceKeyAsync(ws.Id, ct);
+            }
+            else
+            {
+                member = memberships.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId)
+                         ?? memberships.OrderByDescending(m => m.Status == MemberStatus.Active).ThenBy(m => m.CreatedAt).First();
+                tenant.Set(member.WorkspaceId);
+                if (member.Status == MemberStatus.Invited)
+                {
+                    // Accepting an invitation: proving the inbox is enough.
+                    member.Status = MemberStatus.Active;
+                    if (!string.IsNullOrWhiteSpace(req.Name) && (user!.Name.Length == 0 || user.Name == user.Email.Split('@')[0])) user.Name = Validation.Clean(req.Name, 120);
+                    audit.Log(user!.Id, "member.joined", "Member", member.Id);
+                }
+                audit.Log(user!.Id, "auth.signed_in", "Member", member.Id);
+                await db.SaveChangesAsync(ct);
+            }
+
+            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user!, member, ct));
+        });
+
+        g.MapPost("/refresh", async (HttpContext http, AppDbContext db, TenantContext tenant, TokenService tokens, AuthOptions opts, CancellationToken ct) =>
+        {
+            if (!http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw)) return Results.Unauthorized();
+            var hash = TokenService.Hash(raw);
+            var row = await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == hash, ct);
+            if (row is null) return Results.Unauthorized();
+            if (row.RevokedAt is not null)
+            {
+                // A used token came back: it was stolen. Sign that person out everywhere.
+                await db.RefreshTokens.Where(r => r.UserId == row.UserId && r.RevokedAt == null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+                return Results.Unauthorized();
+            }
+            if (row.ExpiresAt < DateTimeOffset.UtcNow) return Results.Unauthorized();
+
+            tenant.Set(row.WorkspaceId);
+            var member = await db.Members.FirstOrDefaultAsync(m => m.UserId == row.UserId && m.Status == MemberStatus.Active, ct);
+            var user = await db.Users.FirstAsync(u => u.Id == row.UserId, ct);
+            if (member is null) return Results.Unauthorized();
+            row.RevokedAt = DateTimeOffset.UtcNow;
+            var session = await IssueSessionAsync(http, db, tokens, opts, user, member, ct, row);
+            return Results.Ok(session);
+        });
+
+        g.MapPost("/switch", async (SwitchRequest req, HttpContext http, CurrentMember current, AppDbContext db, TenantContext tenant,
+            TokenService tokens, AuthOptions opts, CancellationToken ct) =>
+        {
+            if (!current.IsSignedIn) return Results.Unauthorized();
+            tenant.Set(req.WorkspaceId);
+            var member = await db.Members.FirstOrDefaultAsync(m => m.UserId == current.UserId && m.Status == MemberStatus.Active, ct);
+            if (member is null) return Results.NotFound();
+            var user = await db.Users.FirstAsync(u => u.Id == current.UserId, ct);
+            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user, member, ct));
+        }).RequireAuthorization();
+
+        g.MapPost("/logout", async (HttpContext http, AppDbContext db, CancellationToken ct) =>
+        {
+            if (http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw))
+            {
+                var hash = TokenService.Hash(raw);
+                await db.RefreshTokens.Where(r => r.TokenHash == hash)
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+            }
+            http.Response.Cookies.Delete(TokenService.RefreshCookie, new CookieOptions { Path = "/api/auth" });
+            return Results.NoContent();
+        });
+
+        app.MapGet("/api/me", async (CurrentMember current, AppDbContext db, CancellationToken ct) =>
+        {
+            var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == current.UserId, ct);
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == current.WorkspaceId, ct);
+            return Results.Ok(ToMe(user, current.Member!, ws));
+        }).RequireAuthorization("member");
+    }
+
+    public static MeResponse ToMe(User u, Member m, Workspace ws) =>
+        new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut);
+
+    private static async Task<SessionResponse> IssueSessionAsync(HttpContext http, AppDbContext db, TokenService tokens,
+        AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null)
+    {
+        var (raw, hash) = TokenService.NewRefreshToken();
+        var expires = DateTimeOffset.UtcNow.AddDays(opts.RefreshTokenDays);
+        var row = new RefreshToken { UserId = user.Id, WorkspaceId = member.WorkspaceId, TokenHash = hash, ExpiresAt = expires };
+        db.RefreshTokens.Add(row);
+        if (replaces is not null) replaces.ReplacedById = row.Id;
+        await db.SaveChangesAsync(ct);
+        http.Response.Cookies.Append(TokenService.RefreshCookie, raw, tokens.RefreshCookieOptions(expires));
+
+        var workspaces = await db.Members.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => m.UserId == user.Id && m.Status == MemberStatus.Active)
+            .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new WorkspaceChoice(w.Id, w.Name, m.Role.ToString()))
+            .ToListAsync(ct);
+        var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == member.WorkspaceId, ct);
+        return new SessionResponse(tokens.CreateAccessToken(user, member), ToMe(user, member, ws), workspaces);
+    }
+}
+
+public static class Validation
+{
+    public static bool IsEmail(string? s) =>
+        !string.IsNullOrWhiteSpace(s) && s.Length <= 320 && System.Net.Mail.MailAddress.TryCreate(s.Trim(), out var a) && a.Address == s.Trim();
+
+    public static string Clean(string? s, int max)
+    {
+        var t = (s ?? "").Trim();
+        return t.Length > max ? t[..max] : t;
+    }
+
+    public static IResult? Required(string? value, string field, string message) =>
+        string.IsNullOrWhiteSpace(value) ? Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] }) : null;
+}
+
+public static class Seed
+{
+    /// <summary>Fixed-date national holidays. Festivals whose dates move each year are added from each state's official list.</summary>
+    public static IEnumerable<Holiday> NationalHolidays(int year)
+    {
+        foreach (var y in new[] { year, year + 1 })
+        {
+            yield return new Holiday { Name = "Republic Day", Date = new DateOnly(y, 1, 26) };
+            yield return new Holiday { Name = "Independence Day", Date = new DateOnly(y, 8, 15) };
+            yield return new Holiday { Name = "Gandhi Jayanti", Date = new DateOnly(y, 10, 2) };
+            yield return new Holiday { Name = "Christmas", Date = new DateOnly(y, 12, 25), FestivalKey = "christmas" };
+        }
+    }
+}

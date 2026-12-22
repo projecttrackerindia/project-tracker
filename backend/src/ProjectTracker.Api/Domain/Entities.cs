@@ -1,0 +1,361 @@
+namespace ProjectTracker.Api.Domain;
+
+/// <summary>Rows that belong to one workspace (tenant). The DbContext filters them by the signed-in workspace.</summary>
+public interface ITenantOwned
+{
+    Guid WorkspaceId { get; set; }
+}
+
+public enum MemberRole { Member = 0, Lead = 1, Admin = 2, Owner = 3 }
+public enum MemberStatus { Invited = 0, Active = 1, Removed = 2 }
+public enum HoursVisibility { AdminsOnly = 0, ManagersSeeTeam = 1, Everyone = 2 }
+public enum TaskStatus { ToDo = 0, InProgress = 1, InReview = 2, Done = 3 }
+public enum TaskPriority { Low = 0, Normal = 1, High = 2 }
+public enum TimeSource { Timer = 0, Manual = 1 }
+public enum TimesheetStatus { Draft = 0, Submitted = 1, Approved = 2, Returned = 3 }
+public enum LeaveType { Leave = 0, Sick = 1, HalfDay = 2, WorkFromHome = 3 }
+public enum LeaveStatus { Pending = 0, Approved = 1, Declined = 2, Cancelled = 3 }
+public enum ConversationKind { Project = 0, Direct = 1 }
+public enum ReportAudience { Everyone = 0, LeadsOnly = 1 }
+
+public class User
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Email { get; set; }
+    public required string Name { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class Workspace
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Name { get; set; }
+    public string TimeZone { get; set; } = "Asia/Kolkata";
+    public HoursVisibility HoursVisibility { get; set; } = HoursVisibility.ManagersSeeTeam;
+    public decimal DailyHours { get; set; } = 8;
+    public decimal OvertimeThresholdHours { get; set; } = 45;
+    /// <summary>Bit flags, Monday = 1 ... Sunday = 64. Default Monday to Friday.</summary>
+    public int WorkDays { get; set; } = 0b0011111;
+    public DayOfWeek TimesheetDueDay { get; set; } = DayOfWeek.Friday;
+    public TimeOnly TimesheetDueTime { get; set; } = new(16, 0);
+    public bool WeeklyReportEnabled { get; set; } = true;
+    public DayOfWeek WeeklyReportDay { get; set; } = DayOfWeek.Friday;
+    public TimeOnly WeeklyReportTime { get; set; } = new(18, 0);
+    public ReportAudience WeeklyReportAudience { get; set; } = ReportAudience.Everyone;
+    public DateOnly? LastWeeklyReportWeek { get; set; }
+    public bool FestivalThemesEnabled { get; set; } = true;
+    public bool AllowThemeOptOut { get; set; } = true;
+    /// <summary>Comma-separated festival keys the workspace switched off.</summary>
+    public string DisabledFestivals { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class Team : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public required string Name { get; set; }
+    public string Color { get; set; } = "#CDBEFF";
+    public Guid? HeadMemberId { get; set; }
+}
+
+public class Office : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public required string City { get; set; }
+    /// <summary>Indian state or union territory code, e.g. KA, KL, MH. Picks the regional holiday list.</summary>
+    public required string StateCode { get; set; }
+}
+
+public class Member : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid UserId { get; set; }
+    public User? User { get; set; }
+    public MemberRole Role { get; set; } = MemberRole.Member;
+    public MemberStatus Status { get; set; } = MemberStatus.Invited;
+    public string Title { get; set; } = "";
+    public Guid? ReportsToMemberId { get; set; }
+    public Guid? BackupApproverMemberId { get; set; }
+    public Guid? TeamId { get; set; }
+    public Guid? OfficeId { get; set; }
+    public decimal WeeklyHours { get; set; } = 40;
+    public string AvatarColor { get; set; } = "#CDBEFF";
+    public bool ThemeOptOut { get; set; }
+    /// <summary>E.164 phone number, used only for WhatsApp reminders the person opted into.</summary>
+    public string? Phone { get; set; }
+    public bool WhatsAppOptIn { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class Holiday : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    /// <summary>Null means every office.</summary>
+    public Guid? OfficeId { get; set; }
+    public required string Name { get; set; }
+    public DateOnly Date { get; set; }
+    public bool IsDayOff { get; set; } = true;
+    /// <summary>Optional festival theme key shown on this date (see FestivalCatalog).</summary>
+    public string? FestivalKey { get; set; }
+}
+
+public class Project : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public required string Name { get; set; }
+    public string Key { get; set; } = "PRJ";
+    public string Goal { get; set; } = "";
+    public string Color { get; set; } = "#CDBEFF";
+    public Guid? LeadMemberId { get; set; }
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? EndDate { get; set; }
+    public decimal? HoursBudget { get; set; }
+    public int NextTaskNumber { get; set; } = 1;
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public List<ProjectMember> Members { get; set; } = [];
+}
+
+public class ProjectMember : ITenantOwned
+{
+    public Guid ProjectId { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid WorkspaceId { get; set; }
+}
+
+public class TaskItem : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid ProjectId { get; set; }
+    public Project? Project { get; set; }
+    public int Number { get; set; }
+    public required string Title { get; set; }
+    public string Description { get; set; } = "";
+    public TaskStatus Status { get; set; } = TaskStatus.ToDo;
+    public TaskPriority Priority { get; set; } = TaskPriority.Normal;
+    public Guid? AssigneeMemberId { get; set; }
+    public Guid CreatedByMemberId { get; set; }
+    public DateOnly? StartDate { get; set; }
+    public DateOnly? DueDate { get; set; }
+    public decimal? EstimateHours { get; set; }
+    public double SortOrder { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public List<ChecklistItem> Checklist { get; set; } = [];
+}
+
+public class TaskDependency : ITenantOwned
+{
+    public Guid TaskId { get; set; }
+    public Guid DependsOnTaskId { get; set; }
+    public Guid WorkspaceId { get; set; }
+}
+
+public class ChecklistItem : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid TaskId { get; set; }
+    public required string Text { get; set; }
+    public bool Done { get; set; }
+    public int SortOrder { get; set; }
+}
+
+public class Comment : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid TaskId { get; set; }
+    public Guid AuthorMemberId { get; set; }
+    /// <summary>Encrypted with the workspace data key (AES-256-GCM).</summary>
+    public required byte[] BodyCipher { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class TimeEntry : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid? TaskId { get; set; }
+    public Guid? ProjectId { get; set; }
+    /// <summary>Working day in the workspace time zone.</summary>
+    public DateOnly Date { get; set; }
+    public int Minutes { get; set; }
+    public string Note { get; set; } = "";
+    public TimeSource Source { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? EndedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class RunningTimer : ITenantOwned
+{
+    public Guid MemberId { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public Guid TaskId { get; set; }
+    public DateTimeOffset StartedAt { get; set; }
+}
+
+public class Timesheet : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid MemberId { get; set; }
+    /// <summary>Monday of the week.</summary>
+    public DateOnly WeekStart { get; set; }
+    public TimesheetStatus Status { get; set; } = TimesheetStatus.Draft;
+    public DateTimeOffset? SubmittedAt { get; set; }
+    public Guid? ReviewerMemberId { get; set; }
+    public DateTimeOffset? ReviewedAt { get; set; }
+    public string ReviewNote { get; set; } = "";
+}
+
+public class LeaveRequest : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid MemberId { get; set; }
+    public LeaveType Type { get; set; }
+    public DateOnly StartDate { get; set; }
+    public DateOnly EndDate { get; set; }
+    /// <summary>Encrypted: a reason can contain personal or health information.</summary>
+    public byte[]? ReasonCipher { get; set; }
+    public LeaveStatus Status { get; set; } = LeaveStatus.Pending;
+    public Guid? ApproverMemberId { get; set; }
+    public DateTimeOffset? DecidedAt { get; set; }
+    public string DecisionNote { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class Conversation : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public ConversationKind Kind { get; set; }
+    public Guid? ProjectId { get; set; }
+    public string Title { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public List<ConversationMember> Members { get; set; } = [];
+}
+
+public class ConversationMember : ITenantOwned
+{
+    public Guid ConversationId { get; set; }
+    public Guid MemberId { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public DateTimeOffset LastReadAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class Message : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid ConversationId { get; set; }
+    public Guid AuthorMemberId { get; set; }
+    /// <summary>Set for replies inside a thread.</summary>
+    public Guid? ParentMessageId { get; set; }
+    public required byte[] BodyCipher { get; set; }
+    public Guid? SharedTaskId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? EditedAt { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
+}
+
+public class Notification : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid RecipientMemberId { get; set; }
+    public required string Kind { get; set; }
+    public required string Title { get; set; }
+    public string Body { get; set; } = "";
+    public string Link { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? ReadAt { get; set; }
+}
+
+public class AuditLog
+{
+    public long Id { get; set; }
+    public Guid? WorkspaceId { get; set; }
+    public Guid? ActorUserId { get; set; }
+    public required string Action { get; set; }
+    public string TargetType { get; set; } = "";
+    public string TargetId { get; set; } = "";
+    public string Details { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class LoginCode
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string Email { get; set; }
+    public required byte[] CodeHash { get; set; }
+    public required byte[] Salt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? ConsumedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class RefreshToken
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public required byte[] TokenHash { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
+    public Guid? ReplacedById { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>A workspace data-encryption key, stored only wrapped by the key-encryption key (Cloud KMS in production).</summary>
+public class DataKey
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public required byte[] WrappedKey { get; set; }
+    public required string KekName { get; set; }
+    public bool Active { get; set; } = true;
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class OutboxEmail
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string To { get; set; }
+    public required string Subject { get; set; }
+    public required string HtmlBody { get; set; }
+    public int Attempts { get; set; }
+    public DateTimeOffset? SentAt { get; set; }
+    public string LastError { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class ConsentRecord
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public required string Document { get; set; }
+    public int Version { get; set; }
+    public DateTimeOffset AcceptedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class DataRequest
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public required string Kind { get; set; }
+    public string Status { get; set; } = "Received";
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? CompletedAt { get; set; }
+}

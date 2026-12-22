@@ -1,0 +1,159 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Domain;
+
+namespace ProjectTracker.Api.Security;
+
+public sealed class AuthOptions
+{
+    /// <summary>At least 64 random bytes, base64. HMAC-SHA512 signing is symmetric, so it is not exposed to Shor's algorithm.</summary>
+    public string JwtKey { get; set; } = "";
+    /// <summary>Secret mixed into sign-in code hashes, base64.</summary>
+    public string CodePepper { get; set; } = "";
+    public string Issuer { get; set; } = "project-tracker";
+    public int AccessTokenMinutes { get; set; } = 15;
+    public int RefreshTokenDays { get; set; } = 30;
+    public int CodeMinutes { get; set; } = 10;
+    public int CodeMaxAttempts { get; set; } = 5;
+    public int CodesPerWindow { get; set; } = 5;
+    public int CodeWindowMinutes { get; set; } = 15;
+    public bool SecureCookies { get; set; } = true;
+}
+
+public static class Claims
+{
+    public const string Workspace = "ws";
+    public const string Member = "mid";
+}
+
+public sealed class TokenService(AuthOptions options)
+{
+    public const string RefreshCookie = "pt_refresh";
+
+    public SymmetricSecurityKey SigningKey { get; } = new(Convert.FromBase64String(
+        string.IsNullOrWhiteSpace(options.JwtKey) ? throw new InvalidOperationException("Auth:JwtKey is not set.") : options.JwtKey));
+
+    public string CreateAccessToken(User user, Member member)
+    {
+        if (SigningKey.KeySize < 512) throw new InvalidOperationException("Auth:JwtKey must be at least 64 bytes.");
+        var creds = new SigningCredentials(SigningKey, SecurityAlgorithms.HmacSha512);
+        var token = new JwtSecurityToken(
+            issuer: options.Issuer, audience: options.Issuer,
+            claims:
+            [
+                new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+                new Claim(Claims.Workspace, member.WorkspaceId.ToString()),
+                new Claim(Claims.Member, member.Id.ToString()),
+            ],
+            expires: DateTime.UtcNow.AddMinutes(options.AccessTokenMinutes),
+            signingCredentials: creds);
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    public static (string token, byte[] hash) NewRefreshToken()
+    {
+        var token = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));
+        return (token, Hash(token));
+    }
+
+    public static byte[] Hash(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    public CookieOptions RefreshCookieOptions(DateTimeOffset expires) => new()
+    {
+        HttpOnly = true,
+        Secure = options.SecureCookies,
+        SameSite = SameSiteMode.Strict,
+        Path = "/api/auth",
+        Expires = expires,
+    };
+}
+
+/// <summary>Passwordless sign-in: a 6-digit code sent by email. Only a salted, peppered hash is stored.</summary>
+public sealed class LoginCodeService(AppDbContext db, AuthOptions options, TimeProvider clock)
+{
+    private byte[] Pepper => Convert.FromBase64String(options.CodePepper);
+
+    public static string Normalize(string email) => email.Trim().ToLowerInvariant();
+
+    private byte[] HashCode(string code, byte[] salt)
+    {
+        using var hmac = new HMACSHA256(Pepper);
+        return hmac.ComputeHash([.. salt, .. Encoding.UTF8.GetBytes(code)]);
+    }
+
+    /// <returns>The code to email, or null when this address asked for too many codes recently.</returns>
+    public async Task<string?> IssueAsync(string email, CancellationToken ct)
+    {
+        email = Normalize(email);
+        var now = clock.GetUtcNow();
+        var windowStart = now.AddMinutes(-options.CodeWindowMinutes);
+        if (await db.LoginCodes.CountAsync(c => c.Email == email && c.CreatedAt > windowStart, ct) >= options.CodesPerWindow)
+            return null;
+
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        var salt = RandomNumberGenerator.GetBytes(16);
+        db.LoginCodes.Add(new LoginCode
+        {
+            Email = email, Salt = salt, CodeHash = HashCode(code, salt),
+            ExpiresAt = now.AddMinutes(options.CodeMinutes), CreatedAt = now,
+        });
+        await db.SaveChangesAsync(ct);
+        return code;
+    }
+
+    public async Task<bool> VerifyAsync(string email, string code, CancellationToken ct)
+    {
+        email = Normalize(email);
+        var now = clock.GetUtcNow();
+        var row = await db.LoginCodes
+            .Where(c => c.Email == email && c.ConsumedAt == null && c.ExpiresAt > now)
+            .OrderByDescending(c => c.CreatedAt).FirstOrDefaultAsync(ct);
+        if (row is null || row.Attempts >= options.CodeMaxAttempts) return false;
+
+        var ok = code.Length == 6 && code.All(char.IsAsciiDigit)
+            && CryptographicOperations.FixedTimeEquals(HashCode(code, row.Salt), row.CodeHash);
+        if (ok) row.ConsumedAt = now; else row.Attempts++;
+        await db.SaveChangesAsync(ct);
+        return ok;
+    }
+}
+
+/// <summary>The signed-in person in the current workspace, re-read from the database on every request.</summary>
+public sealed class CurrentMember
+{
+    public Member? Member { get; set; }
+    public Guid UserId { get; set; }
+    public bool IsSignedIn => Member is not null;
+    public Guid Id => Member?.Id ?? throw new UnauthorizedAccessException();
+    public Guid WorkspaceId => Member?.WorkspaceId ?? throw new UnauthorizedAccessException();
+    public bool IsAdmin => Member?.Role is MemberRole.Admin or MemberRole.Owner;
+    public bool IsLeadOrAbove => Member?.Role >= MemberRole.Lead;
+}
+
+public sealed class CurrentMemberMiddleware(RequestDelegate next)
+{
+    public async Task InvokeAsync(HttpContext ctx, TenantContext tenant, CurrentMember current, AppDbContext db)
+    {
+        var principal = ctx.User;
+        if (principal.Identity?.IsAuthenticated == true
+            && Guid.TryParse(principal.FindFirstValue(Claims.Workspace), out var ws)
+            && Guid.TryParse(principal.FindFirstValue(Claims.Member), out var mid)
+            && Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub) ?? principal.FindFirstValue(ClaimTypes.NameIdentifier), out var uid))
+        {
+            tenant.Set(ws);
+            var member = await db.Members.AsNoTracking().FirstOrDefaultAsync(m => m.Id == mid && m.UserId == uid);
+            // Removed people lose access immediately, even with an unexpired token.
+            if (member is { Status: MemberStatus.Active })
+            {
+                current.Member = member;
+                current.UserId = uid;
+            }
+        }
+        await next(ctx);
+    }
+}

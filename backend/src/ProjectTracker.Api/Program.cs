@@ -1,0 +1,160 @@
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Features;
+using ProjectTracker.Api.Security;
+using ProjectTracker.Api.Services;
+
+var builder = WebApplication.CreateBuilder(args);
+var config = builder.Configuration;
+
+// ---------- Options ----------
+var authOptions = config.GetSection("Auth").Get<AuthOptions>() ?? new AuthOptions();
+builder.Services.AddSingleton(authOptions);
+builder.Services.AddSingleton(config.GetSection("Smtp").Get<SmtpOptions>() ?? new SmtpOptions());
+builder.Services.AddSingleton(config.GetSection("WhatsApp").Get<WhatsAppOptions>() ?? new WhatsAppOptions());
+builder.Services.AddSingleton(TimeProvider.System);
+
+if (builder.Environment.IsProduction()) ProductionGuard.Check(config, authOptions);
+
+// ---------- Data ----------
+builder.Services.AddScoped<TenantContext>();
+builder.Services.AddDbContext<AppDbContext>(o => o.UseNpgsql(config.GetConnectionString("Default")
+    ?? throw new InvalidOperationException("ConnectionStrings:Default is not set.")));
+
+// ---------- Security services ----------
+builder.Services.AddSingleton<IKeyWrapper>(sp => config["Encryption:Provider"] switch
+{
+    "GcpKms" => new GcpKmsKeyWrapper(config),
+    _ => new LocalKeyWrapper(config),
+});
+builder.Services.AddSingleton<IFieldCipher, FieldCipher>();
+builder.Services.AddSingleton<TokenService>();
+builder.Services.AddScoped<LoginCodeService>();
+builder.Services.AddScoped<CurrentMember>();
+
+// ---------- Domain services ----------
+builder.Services.AddScoped<HoursCalculator>();
+builder.Services.AddScoped<ApprovalRouter>();
+builder.Services.AddScoped<WeeklyReportService>();
+builder.Services.AddScoped<EmailOutbox>();
+builder.Services.AddScoped<Notifier>();
+builder.Services.AddScoped<Audit>();
+if (config["Email:Provider"] == "Smtp") builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+else builder.Services.AddSingleton<IEmailSender, LogEmailSender>();
+if (config["WhatsApp:Provider"] == "CloudApi") builder.Services.AddHttpClient<IWhatsAppSender, CloudApiWhatsAppSender>();
+else builder.Services.AddSingleton<IWhatsAppSender, LogWhatsAppSender>();
+if (config.GetValue("Workers:Enabled", true))
+{
+    builder.Services.AddHostedService<OutboxWorker>();
+    builder.Services.AddHostedService<SchedulerWorker>();
+}
+
+// ---------- Web ----------
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddProblemDetails();
+builder.Services.AddSignalR();
+builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); // Cloud Run / load balancer terminates TLS in front of us
+});
+builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
+    .WithOrigins((config["App:AllowedOrigins"] ?? "http://localhost:5173").Split(',', StringSplitOptions.RemoveEmptyEntries))
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
+{
+    o.MapInboundClaims = false;
+    o.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidIssuer = authOptions.Issuer, ValidAudience = authOptions.Issuer,
+        IssuerSigningKey = new SymmetricSecurityKey(Convert.FromBase64String(authOptions.JwtKey)),
+        ValidAlgorithms = [SecurityAlgorithms.HmacSha512],
+        ClockSkew = TimeSpan.FromSeconds(30),
+    };
+    // Browsers can't set headers on WebSockets, so the chat hub takes the token from the query string.
+    o.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = ctx =>
+        {
+            if (ctx.HttpContext.Request.Path.StartsWithSegments("/hubs") && ctx.Request.Query.TryGetValue("access_token", out var t))
+                ctx.Token = t;
+            return Task.CompletedTask;
+        },
+    };
+});
+builder.Services.AddAuthorizationBuilder().AddPolicy("member", p => p.RequireAuthenticatedUser()
+    .RequireAssertion(ctx => ctx.Resource is HttpContext http && http.RequestServices.GetRequiredService<CurrentMember>().IsSignedIn));
+
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("Auth:RateLimitPerMinute", 10), Window = TimeSpan.FromMinutes(1) }));
+    o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
+        http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new SlidingWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
+});
+
+var app = builder.Build();
+
+if (config.GetValue("Database:AutoMigrate", false))
+{
+    using var scope = app.Services.CreateScope();
+    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+}
+
+app.UseForwardedHeaders();
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+if (!app.Environment.IsDevelopment()) app.UseHsts();
+app.Use(async (ctx, next) =>
+{
+    var h = ctx.Response.Headers;
+    h["X-Content-Type-Options"] = "nosniff";
+    h["X-Frame-Options"] = "DENY";
+    h["Referrer-Policy"] = "no-referrer";
+    h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    h["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
+    h["Cache-Control"] = "no-store";
+    await next();
+});
+app.UseCors();
+app.UseAuthentication();
+app.UseMiddleware<CurrentMemberMiddleware>();
+app.UseRateLimiter();
+app.UseAuthorization();
+
+app.MapHealthChecks("/health");
+app.MapHub<ChatHub>("/hubs/chat").RequireAuthorization("member");
+AuthEndpoints.Map(app);
+WorkspaceEndpoints.Map(app);
+WorkEndpoints.Map(app);
+TimeEndpoints.Map(app);
+PeopleEndpoints.Map(app);
+InsightEndpoints.Map(app);
+
+app.Run();
+
+public partial class Program;
+
+/// <summary>Refuses to start in production with missing or development secrets.</summary>
+public static class ProductionGuard
+{
+    public static void Check(IConfiguration config, AuthOptions auth)
+    {
+        var problems = new List<string>();
+        if (string.IsNullOrWhiteSpace(auth.JwtKey) || auth.JwtKey.StartsWith("DEV")) problems.Add("Auth:JwtKey");
+        if (string.IsNullOrWhiteSpace(auth.CodePepper) || auth.CodePepper.StartsWith("DEV")) problems.Add("Auth:CodePepper");
+        if (!auth.SecureCookies) problems.Add("Auth:SecureCookies must be true");
+        if (config["Encryption:Provider"] != "GcpKms" && (config["Encryption:LocalMasterKey"] ?? "").StartsWith("DEV")) problems.Add("Encryption (use GcpKms)");
+        if (config["Email:Provider"] != "Smtp") problems.Add("Email:Provider must be Smtp");
+        if (problems.Count > 0) throw new InvalidOperationException("Not safe for production: " + string.Join(", ", problems));
+    }
+}

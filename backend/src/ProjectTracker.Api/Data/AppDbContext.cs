@@ -1,0 +1,119 @@
+using Microsoft.EntityFrameworkCore;
+using ProjectTracker.Api.Domain;
+using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
+
+namespace ProjectTracker.Api.Data;
+
+/// <summary>The workspace the current request (or background job) acts in.</summary>
+public class TenantContext
+{
+    public Guid WorkspaceId { get; private set; }
+    public bool HasTenant => WorkspaceId != Guid.Empty;
+    public void Set(Guid workspaceId) => WorkspaceId = workspaceId;
+}
+
+public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext tenant) : DbContext(options)
+{
+    // Read by the global query filters below; EF re-evaluates it for every query.
+    public Guid CurrentWorkspaceId => tenant.WorkspaceId;
+
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Workspace> Workspaces => Set<Workspace>();
+    public DbSet<Team> Teams => Set<Team>();
+    public DbSet<Office> Offices => Set<Office>();
+    public DbSet<Member> Members => Set<Member>();
+    public DbSet<Holiday> Holidays => Set<Holiday>();
+    public DbSet<Project> Projects => Set<Project>();
+    public DbSet<ProjectMember> ProjectMembers => Set<ProjectMember>();
+    public DbSet<TaskItem> Tasks => Set<TaskItem>();
+    public DbSet<TaskDependency> TaskDependencies => Set<TaskDependency>();
+    public DbSet<ChecklistItem> ChecklistItems => Set<ChecklistItem>();
+    public DbSet<Comment> Comments => Set<Comment>();
+    public DbSet<TimeEntry> TimeEntries => Set<TimeEntry>();
+    public DbSet<RunningTimer> RunningTimers => Set<RunningTimer>();
+    public DbSet<Timesheet> Timesheets => Set<Timesheet>();
+    public DbSet<LeaveRequest> LeaveRequests => Set<LeaveRequest>();
+    public DbSet<Conversation> Conversations => Set<Conversation>();
+    public DbSet<ConversationMember> ConversationMembers => Set<ConversationMember>();
+    public DbSet<Message> Messages => Set<Message>();
+    public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<LoginCode> LoginCodes => Set<LoginCode>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<DataKey> DataKeys => Set<DataKey>();
+    public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
+    public DbSet<ConsentRecord> ConsentRecords => Set<ConsentRecord>();
+    public DbSet<DataRequest> DataRequests => Set<DataRequest>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<User>().HasIndex(x => x.Email).IsUnique();
+        b.Entity<User>().Property(x => x.Email).HasMaxLength(320);
+        b.Entity<User>().Property(x => x.Name).HasMaxLength(120);
+        b.Entity<Workspace>().Property(x => x.Name).HasMaxLength(120);
+
+        b.Entity<Member>().HasIndex(x => new { x.WorkspaceId, x.UserId }).IsUnique();
+        b.Entity<Member>().HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId);
+
+        b.Entity<Project>().HasIndex(x => new { x.WorkspaceId, x.Key }).IsUnique();
+        b.Entity<Project>().HasMany(x => x.Members).WithOne().HasForeignKey(x => x.ProjectId);
+        b.Entity<ProjectMember>().HasKey(x => new { x.ProjectId, x.MemberId });
+
+        b.Entity<TaskItem>().HasIndex(x => new { x.ProjectId, x.Number }).IsUnique();
+        b.Entity<TaskItem>().HasIndex(x => new { x.WorkspaceId, x.AssigneeMemberId, x.Status });
+        b.Entity<TaskItem>().HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId);
+        b.Entity<TaskItem>().HasMany(x => x.Checklist).WithOne().HasForeignKey(x => x.TaskId);
+        b.Entity<TaskItem>().Property(x => x.Title).HasMaxLength(300);
+        b.Entity<TaskDependency>().HasKey(x => new { x.TaskId, x.DependsOnTaskId });
+
+        b.Entity<TimeEntry>().HasIndex(x => new { x.WorkspaceId, x.MemberId, x.Date });
+        b.Entity<RunningTimer>().HasKey(x => x.MemberId);
+        b.Entity<Timesheet>().HasIndex(x => new { x.MemberId, x.WeekStart }).IsUnique();
+        b.Entity<LeaveRequest>().HasIndex(x => new { x.WorkspaceId, x.StartDate });
+        b.Entity<Holiday>().HasIndex(x => new { x.WorkspaceId, x.Date });
+
+        b.Entity<Conversation>().HasMany(x => x.Members).WithOne().HasForeignKey(x => x.ConversationId);
+        b.Entity<ConversationMember>().HasKey(x => new { x.ConversationId, x.MemberId });
+        b.Entity<Message>().HasIndex(x => new { x.ConversationId, x.CreatedAt });
+        b.Entity<Notification>().HasIndex(x => new { x.RecipientMemberId, x.CreatedAt });
+
+        b.Entity<LoginCode>().HasIndex(x => new { x.Email, x.CreatedAt });
+        b.Entity<RefreshToken>().HasIndex(x => x.TokenHash).IsUnique();
+        b.Entity<DataKey>().HasIndex(x => new { x.WorkspaceId, x.Active });
+        b.Entity<OutboxEmail>().HasIndex(x => x.SentAt);
+        b.Entity<AuditLog>().HasIndex(x => new { x.WorkspaceId, x.CreatedAt });
+
+        // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
+        foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))
+        {
+            var method = typeof(AppDbContext).GetMethod(nameof(ApplyTenantFilter),
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            method.MakeGenericMethod(type.ClrType).Invoke(this, [b]);
+        }
+    }
+
+    private void ApplyTenantFilter<T>(ModelBuilder b) where T : class, ITenantOwned =>
+        b.Entity<T>().HasQueryFilter(e => e.WorkspaceId == CurrentWorkspaceId);
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        foreach (var entry in ChangeTracker.Entries<ITenantOwned>())
+        {
+            if (entry.State == EntityState.Added && entry.Entity.WorkspaceId == Guid.Empty)
+                entry.Entity.WorkspaceId = tenant.WorkspaceId;
+
+            // A request can never write rows of another workspace.
+            if (entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted
+                && entry.Entity.WorkspaceId != tenant.WorkspaceId)
+                throw new InvalidOperationException("Cross-workspace write blocked.");
+        }
+        foreach (var entry in ChangeTracker.Entries<TaskItem>().Where(e => e.State == EntityState.Modified))
+        {
+            entry.Entity.UpdatedAt = DateTimeOffset.UtcNow;
+            if (entry.Entity.Status == TaskStatus.Done && entry.Entity.CompletedAt is null)
+                entry.Entity.CompletedAt = DateTimeOffset.UtcNow;
+            if (entry.Entity.Status != TaskStatus.Done) entry.Entity.CompletedAt = null;
+        }
+        return base.SaveChangesAsync(cancellationToken);
+    }
+}

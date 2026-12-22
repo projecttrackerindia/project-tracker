@@ -1,0 +1,270 @@
+using Microsoft.EntityFrameworkCore;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Domain;
+using ProjectTracker.Api.Security;
+using ProjectTracker.Api.Services;
+
+namespace ProjectTracker.Api.Features;
+
+public record WorkspaceSettings(string Name, string TimeZone, string HoursVisibility, decimal DailyHours,
+    decimal OvertimeThresholdHours, int WorkDays, string TimesheetDueDay, string TimesheetDueTime,
+    bool WeeklyReportEnabled, string WeeklyReportDay, string WeeklyReportTime, string WeeklyReportAudience,
+    bool FestivalThemesEnabled, bool AllowThemeOptOut, string[] DisabledFestivals);
+
+public record MemberDto(Guid Id, Guid UserId, string Name, string Email, string Role, string Status, string Title,
+    Guid? ReportsToMemberId, Guid? BackupApproverMemberId, Guid? TeamId, Guid? OfficeId, decimal WeeklyHours,
+    string AvatarColor, string? Phone, bool WhatsAppOptIn);
+
+public record InviteRequest(string[] Emails, string? Role, Guid? ReportsToMemberId, decimal? WeeklyHours, Guid? TeamId, Guid? OfficeId);
+public record UpdateMemberRequest(string? Role, string? Title, Guid? ReportsToMemberId, Guid? BackupApproverMemberId,
+    Guid? TeamId, Guid? OfficeId, decimal? WeeklyHours, bool ClearManager = false);
+public record ProfileRequest(string? Name, string? Phone, bool? WhatsAppOptIn, bool? ThemeOptOut);
+public record TeamRequest(string Name, string? Color, Guid? HeadMemberId);
+public record OfficeRequest(string City, string StateCode);
+public record HolidayRequest(string Name, DateOnly Date, Guid? OfficeId, bool IsDayOff, string? FestivalKey);
+public record ThemeDto(string Key, string Name, string Background, string Pattern, string[] Garland, string Accent, string Greeting);
+
+public static class WorkspaceEndpoints
+{
+    private static readonly string[] AvatarColors = ["#CDBEFF", "#FFD54A", "#8DE5BE", "#F7A8D0", "#FF8A65"];
+
+    public static MemberDto ToDto(Member m, bool showPhone) => new(m.Id, m.UserId, m.User?.Name ?? "", m.User?.Email ?? "",
+        m.Role.ToString(), m.Status.ToString(), m.Title, m.ReportsToMemberId, m.BackupApproverMemberId, m.TeamId,
+        m.OfficeId, m.WeeklyHours, m.AvatarColor, showPhone ? m.Phone : null, m.WhatsAppOptIn);
+
+    public static WorkspaceSettings ToSettings(Workspace w) => new(w.Name, w.TimeZone, w.HoursVisibility.ToString(),
+        w.DailyHours, w.OvertimeThresholdHours, w.WorkDays, w.TimesheetDueDay.ToString(), w.TimesheetDueTime.ToString("HH:mm"),
+        w.WeeklyReportEnabled, w.WeeklyReportDay.ToString(), w.WeeklyReportTime.ToString("HH:mm"),
+        w.WeeklyReportAudience.ToString(), w.FestivalThemesEnabled, w.AllowThemeOptOut,
+        w.DisabledFestivals.Split(',', StringSplitOptions.RemoveEmptyEntries));
+
+    public static void Map(WebApplication app)
+    {
+        var g = app.MapGroup("/api").RequireAuthorization("member");
+
+        g.MapGet("/workspace", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
+            Results.Ok(ToSettings(await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct))));
+
+        g.MapPut("/workspace", async (WorkspaceSettings s, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            var w = await db.Workspaces.FirstAsync(x => x.Id == me.WorkspaceId, ct);
+            w.Name = Validation.Clean(s.Name, 120) is { Length: > 0 } n ? n : w.Name;
+            if (TimeZoneInfo.TryFindSystemTimeZoneById(s.TimeZone, out _)) w.TimeZone = s.TimeZone;
+            if (Enum.TryParse<HoursVisibility>(s.HoursVisibility, out var hv)) w.HoursVisibility = hv;
+            w.DailyHours = Math.Clamp(s.DailyHours, 1, 24);
+            w.OvertimeThresholdHours = Math.Clamp(s.OvertimeThresholdHours, 1, 168);
+            w.WorkDays = s.WorkDays & 0b1111111;
+            if (Enum.TryParse<DayOfWeek>(s.TimesheetDueDay, out var dd)) w.TimesheetDueDay = dd;
+            if (TimeOnly.TryParse(s.TimesheetDueTime, out var dt)) w.TimesheetDueTime = dt;
+            w.WeeklyReportEnabled = s.WeeklyReportEnabled;
+            if (Enum.TryParse<DayOfWeek>(s.WeeklyReportDay, out var rd)) w.WeeklyReportDay = rd;
+            if (TimeOnly.TryParse(s.WeeklyReportTime, out var rt)) w.WeeklyReportTime = rt;
+            if (Enum.TryParse<ReportAudience>(s.WeeklyReportAudience, out var ra)) w.WeeklyReportAudience = ra;
+            w.FestivalThemesEnabled = s.FestivalThemesEnabled;
+            w.AllowThemeOptOut = s.AllowThemeOptOut;
+            w.DisabledFestivals = string.Join(',', (s.DisabledFestivals ?? []).Where(k => FestivalCatalog.Find(k) is not null));
+            audit.Log(me.UserId, "workspace.settings_changed", "Workspace", w.Id, $"hoursVisibility={w.HoursVisibility}");
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToSettings(w));
+        });
+
+        // ---------- People ----------
+        g.MapGet("/members", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var list = await db.Members.AsNoTracking().Include(m => m.User)
+                .Where(m => m.Status != MemberStatus.Removed).OrderBy(m => m.User!.Name).ToListAsync(ct);
+            return Results.Ok(list.Select(m => ToDto(m, me.IsAdmin || m.Id == me.Id)));
+        });
+
+        g.MapPost("/members/invite", async (InviteRequest req, CurrentMember me, AppDbContext db, EmailOutbox outbox,
+            Audit audit, IConfiguration config, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            var role = Enum.TryParse<MemberRole>(req.Role, out var r) ? r : MemberRole.Member;
+            if (role == MemberRole.Owner || role > me.Member!.Role) return Results.Problem("You can't give a role higher than your own.", statusCode: 403);
+            var emails = (req.Emails ?? []).Select(LoginCodeService.Normalize).Where(Validation.IsEmail).Distinct().Take(50).ToList();
+            if (emails.Count == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["emails"] = ["Add at least one valid email."] });
+
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var inviter = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
+            var created = new List<Member>();
+            var i = await db.Members.CountAsync(ct);
+            foreach (var email in emails)
+            {
+                var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
+                if (user is null) { user = new User { Email = email, Name = email.Split('@')[0] }; db.Users.Add(user); }
+                else if (await db.Members.AnyAsync(m => m.UserId == user.Id && m.Status != MemberStatus.Removed, ct)) continue;
+
+                var existing = await db.Members.FirstOrDefaultAsync(m => m.UserId == user.Id, ct);
+                var member = existing ?? new Member { UserId = user.Id };
+                member.Role = role; member.Status = MemberStatus.Invited;
+                member.ReportsToMemberId = req.ReportsToMemberId; member.TeamId = req.TeamId; member.OfficeId = req.OfficeId;
+                member.WeeklyHours = Math.Clamp(req.WeeklyHours ?? 40, 0, 80);
+                member.AvatarColor = AvatarColors[i++ % AvatarColors.Length];
+                if (existing is null) db.Members.Add(member);
+                member.User = user;
+                created.Add(member);
+                outbox.Queue(email, $"{inviter.Name} invited you to {ws.Name} on Project Tracker",
+                    EmailTemplates.Simple($"Join {ws.Name}", $"{inviter.Name} added you to {ws.Name}. Sign in with this email address to join.",
+                        (config["App:PublicUrl"] ?? "http://localhost:5173") + "/sign-in?email=" + Uri.EscapeDataString(email), "Join now"));
+                audit.Log(me.UserId, "member.invited", "Member", member.Id, role.ToString());
+            }
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(created.Select(m => ToDto(m, true)));
+        });
+
+        g.MapPut("/members/{id:guid}", async (Guid id, UpdateMemberRequest req, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            var all = await db.Members.Include(m => m.User).Where(m => m.Status != MemberStatus.Removed).ToListAsync(ct);
+            var m = all.FirstOrDefault(x => x.Id == id);
+            if (m is null) return Results.NotFound();
+
+            if (req.Role is not null && Enum.TryParse<MemberRole>(req.Role, out var role) && role != m.Role)
+            {
+                if (role > me.Member!.Role || m.Role > me.Member.Role) return Results.Problem("You can't change someone above you.", statusCode: 403);
+                if (m.Role == MemberRole.Owner && all.Count(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active) == 1)
+                    return Results.Problem("The workspace needs at least one owner.", statusCode: 409);
+                m.Role = role;
+            }
+            var newManager = req.ClearManager ? null : req.ReportsToMemberId ?? m.ReportsToMemberId;
+            if (OrgChart.WouldLoop(all, m.Id, newManager)) return Results.Problem("That would make a loop in the org chart.", statusCode: 409);
+            m.ReportsToMemberId = newManager;
+            if (req.BackupApproverMemberId is { } b && b != m.Id) m.BackupApproverMemberId = b;
+            if (req.Title is not null) m.Title = Validation.Clean(req.Title, 80);
+            if (req.TeamId is not null) m.TeamId = req.TeamId;
+            if (req.OfficeId is not null) m.OfficeId = req.OfficeId;
+            if (req.WeeklyHours is { } h) m.WeeklyHours = Math.Clamp(h, 0, 80);
+            audit.Log(me.UserId, "member.updated", "Member", m.Id);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToDto(m, true));
+        });
+
+        g.MapDelete("/members/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin || id == me.Id) return Results.Forbid();
+            var m = await db.Members.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (m is null) return Results.NotFound();
+            if (m.Role == MemberRole.Owner && me.Member!.Role != MemberRole.Owner) return Results.Forbid();
+            m.Status = MemberStatus.Removed;
+            // Their sessions for this workspace end now.
+            await db.RefreshTokens.Where(r => r.UserId == m.UserId && r.WorkspaceId == m.WorkspaceId && r.RevokedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+            await db.Members.Where(x => x.ReportsToMemberId == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ReportsToMemberId, m.ReportsToMemberId), ct);
+            audit.Log(me.UserId, "member.removed", "Member", m.Id);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapPut("/me/profile", async (ProfileRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var m = await db.Members.Include(x => x.User).FirstAsync(x => x.Id == me.Id, ct);
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            if (!string.IsNullOrWhiteSpace(req.Name)) m.User!.Name = Validation.Clean(req.Name, 120);
+            if (req.Phone is not null)
+            {
+                var phone = new string(req.Phone.Where(c => char.IsDigit(c) || c == '+').ToArray());
+                if (phone.Length > 0 && (phone.Length < 8 || phone.Length > 16)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["phone"] = ["Use the full number with country code, e.g. +91 98765 43210."] });
+                m.Phone = phone.Length == 0 ? null : phone;
+            }
+            if (req.WhatsAppOptIn is { } w) m.WhatsAppOptIn = w && m.Phone is not null;
+            if (req.ThemeOptOut is { } t && ws.AllowThemeOptOut) m.ThemeOptOut = t;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToDto(m, true));
+        });
+
+        // ---------- Teams, offices, holidays ----------
+        g.MapGet("/teams", async (AppDbContext db, CancellationToken ct) => Results.Ok(await db.Teams.AsNoTracking().OrderBy(t => t.Name).ToListAsync(ct)));
+        g.MapPost("/teams", async (TeamRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            if (Validation.Required(req.Name, "name", "Give the team a name.") is { } bad) return bad;
+            var t = new Team { Name = Validation.Clean(req.Name, 60), Color = req.Color ?? "#CDBEFF", HeadMemberId = req.HeadMemberId };
+            db.Teams.Add(t); await db.SaveChangesAsync(ct);
+            return Results.Ok(t);
+        });
+        g.MapPut("/teams/{id:guid}", async (Guid id, TeamRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            var t = await db.Teams.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (t is null) return Results.NotFound();
+            t.Name = Validation.Clean(req.Name, 60); t.Color = req.Color ?? t.Color; t.HeadMemberId = req.HeadMemberId;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(t);
+        });
+        g.MapDelete("/teams/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            await db.Members.Where(m => m.TeamId == id).ExecuteUpdateAsync(s => s.SetProperty(m => m.TeamId, (Guid?)null), ct);
+            await db.Teams.Where(t => t.Id == id).ExecuteDeleteAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapGet("/offices", async (AppDbContext db, CancellationToken ct) => Results.Ok(await db.Offices.AsNoTracking().OrderBy(o => o.City).ToListAsync(ct)));
+        g.MapPost("/offices", async (OfficeRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            if (Validation.Required(req.City, "city", "Add the city.") is { } bad) return bad;
+            var o = new Office { City = Validation.Clean(req.City, 60), StateCode = Validation.Clean(req.StateCode, 3).ToUpperInvariant() };
+            db.Offices.Add(o); await db.SaveChangesAsync(ct);
+            return Results.Ok(o);
+        });
+        g.MapDelete("/offices/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            await db.Members.Where(m => m.OfficeId == id).ExecuteUpdateAsync(s => s.SetProperty(m => m.OfficeId, (Guid?)null), ct);
+            await db.Holidays.Where(h => h.OfficeId == id).ExecuteDeleteAsync(ct);
+            await db.Offices.Where(o => o.Id == id).ExecuteDeleteAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapGet("/holidays", async (int? year, AppDbContext db, CancellationToken ct) =>
+        {
+            var q = db.Holidays.AsNoTracking();
+            if (year is { } y) q = q.Where(h => h.Date.Year == y);
+            return Results.Ok(await q.OrderBy(h => h.Date).ToListAsync(ct));
+        });
+        g.MapPost("/holidays", async (HolidayRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            if (Validation.Required(req.Name, "name", "Name the holiday.") is { } bad) return bad;
+            var h = new Holiday { Name = Validation.Clean(req.Name, 80), Date = req.Date, OfficeId = req.OfficeId, IsDayOff = req.IsDayOff,
+                FestivalKey = FestivalCatalog.Find(req.FestivalKey)?.Key };
+            db.Holidays.Add(h); await db.SaveChangesAsync(ct);
+            return Results.Ok(h);
+        });
+        g.MapDelete("/holidays/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            await db.Holidays.Where(h => h.Id == id).ExecuteDeleteAsync(ct);
+            return Results.NoContent();
+        });
+
+        // ---------- Festival themes ----------
+        g.MapGet("/festivals", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var off = ws.DisabledFestivals.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            return Results.Ok(FestivalCatalog.All.Select(f => new { f.Key, f.Name, f.StateCodes, f.Garland, Enabled = !off.Contains(f.Key) }));
+        });
+
+        // The theme for today, for this person's office. Null when there's no festival, it's switched off, or they opted out.
+        g.MapGet("/theme", async (DateOnly? date, CurrentMember me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        {
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            if (!ws.FestivalThemesEnabled || (ws.AllowThemeOptOut && me.Member!.ThemeOptOut)) return Results.Ok<ThemeDto?>(null);
+            var today = date ?? WorkCalendar.Today(ws, clock);
+            var office = me.Member!.OfficeId;
+            // Show the theme on the day itself and the day before.
+            var h = await db.Holidays.AsNoTracking()
+                .Where(x => x.FestivalKey != null && (x.OfficeId == null || x.OfficeId == office)
+                            && x.Date >= today && x.Date <= today.AddDays(1))
+                .OrderBy(x => x.Date).FirstOrDefaultAsync(ct);
+            var f = FestivalCatalog.Find(h?.FestivalKey);
+            if (f is null || ws.DisabledFestivals.Split(',').Contains(f.Key)) return Results.Ok<ThemeDto?>(null);
+            return Results.Ok<ThemeDto?>(new ThemeDto(f.Key, f.Name, f.Background, f.Pattern, f.Garland, f.Accent, f.Greeting));
+        });
+    }
+}

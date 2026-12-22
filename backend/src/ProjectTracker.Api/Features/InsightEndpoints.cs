@@ -1,0 +1,177 @@
+using Microsoft.EntityFrameworkCore;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Domain;
+using ProjectTracker.Api.Security;
+using ProjectTracker.Api.Services;
+using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
+
+namespace ProjectTracker.Api.Features;
+
+public static class InsightEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        var g = app.MapGroup("/api").RequireAuthorization("member");
+
+        // Home: what needs attention, for the whole team (respecting who may see whose hours).
+        g.MapGet("/dashboard", async (CurrentMember me, AppDbContext db, HoursCalculator hours, WeeklyReportService reports,
+            ApprovalRouter router, TimeProvider clock, CancellationToken ct) =>
+        {
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var today = WorkCalendar.Today(ws, clock);
+            var weekStart = WorkCalendar.WeekStart(today);
+            var all = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
+            var visible = all.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all)).ToList();
+            var week = await hours.WeekAsync(ws, visible, weekStart, ct);
+
+            var overdue = await WorkEndpoints.ToDtosAsync(db, db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate < today)
+                .OrderBy(t => t.DueDate), today, ct);
+            var dueWeek = await db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= weekStart.AddDays(6))
+                .OrderBy(t => t.DueDate).Select(t => t.DueDate).ToListAsync(ct);
+            var projects = await WorkEndpoints.ProjectDtosAsync(db, db.Projects.Where(p => p.ArchivedAt == null).OrderBy(p => p.EndDate), today, ct);
+            var report = await reports.BuildAsync(ws, weekStart, today, ct);
+
+            var running = await db.RunningTimers.AsNoTracking().Join(db.Tasks, r => r.TaskId, t => t.Id, (r, t) => new { r.MemberId, t.Title }).ToListAsync(ct);
+            var inProgress = await db.Tasks.AsNoTracking().Where(t => t.Status == TaskStatus.InProgress && t.AssigneeMemberId != null)
+                .OrderByDescending(t => t.UpdatedAt).Select(t => new { t.AssigneeMemberId, t.Title }).ToListAsync(ct);
+            var openCounts = await db.Tasks.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.AssigneeMemberId != null)
+                .GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            var team = visible.Select(m => new
+            {
+                memberId = m.Id, name = m.User!.Name,
+                working = running.FirstOrDefault(r => r.MemberId == m.Id)?.Title ?? inProgress.FirstOrDefault(t => t.AssigneeMemberId == m.Id)?.Title,
+                timerRunning = running.Any(r => r.MemberId == m.Id),
+                hours = week[m.Id].Logged, expected = week[m.Id].Expected, overtime = week[m.Id].Overtime,
+                openTasks = openCounts.GetValueOrDefault(m.Id),
+            }).OrderByDescending(x => x.overtime).ThenByDescending(x => x.hours).ToList();
+
+            // "Needs you today": items with a one-tap action.
+            var needs = new List<object>();
+            foreach (var t in team.Where(t => t.overtime))
+                needs.Add(new { kind = "overload", tone = "coral", text = $"{t.name.Split(' ')[0]} logged {t.hours:0.#}h with {t.openTasks} tasks open.", action = "Review their tasks", link = $"/tasks?assignee={t.memberId}" });
+            var sheetsToReview = await db.Timesheets.AsNoTracking().Where(s => s.Status == TimesheetStatus.Submitted && s.ReviewerMemberId == me.Id).CountAsync(ct);
+            if (sheetsToReview > 0) needs.Add(new { kind = "timesheets", tone = "yellow", text = $"{sheetsToReview} timesheet{(sheetsToReview == 1 ? "" : "s")} wait for your approval.", action = "Review now", link = "/time" });
+            var leaveToDecide = await db.LeaveRequests.AsNoTracking().CountAsync(l => l.Status == LeaveStatus.Pending && l.ApproverMemberId == me.Id, ct);
+            if (leaveToDecide > 0) needs.Add(new { kind = "leave", tone = "yellow", text = $"{leaveToDecide} leave request{(leaveToDecide == 1 ? "" : "s")} wait for you.", action = "Decide", link = "/leave" });
+            if (me.IsLeadOrAbove)
+            {
+                var missing = report.People.Where(p => visible.Any(v => v.Id == p.MemberId) && p.Timesheet is "Draft" or "Returned"
+                    && today.DayOfWeek >= ws.TimesheetDueDay && p.Expected > 0).Select(p => p.Name.Split(' ')[0]).ToList();
+                if (missing.Count > 0) needs.Add(new { kind = "missing", tone = "yellow", text = $"{string.Join(" and ", missing.Take(3))} haven't sent timesheets.", action = "Send reminder", link = "/time" });
+            }
+
+            var headline = overdue.Count > 0
+                ? $"{overdue.Count} task{(overdue.Count == 1 ? " is" : "s are")} late." + (team.FirstOrDefault(t => t.overtime) is { } o ? $" {o.name.Split(' ')[0]} needs help." : "")
+                : team.Any(t => t.overtime) ? $"Nothing late. {team.First(t => t.overtime).name.Split(' ')[0]} is overloaded." : "Nothing late. A calm week.";
+
+            return Results.Ok(new
+            {
+                today, weekStart, headline, summary = report.Summary,
+                overdueCount = overdue.Count, oldestOverdueDays = overdue.Select(t => t.DaysLate).DefaultIfEmpty(0).Max(),
+                overdue = overdue.Take(3), dueThisWeek = dueWeek.Count, nextDue = dueWeek.FirstOrDefault(),
+                hours = week.Values.Sum(w => w.Logged), capacity = week.Values.Sum(w => w.Expected),
+                done = report.Done, doneDiff = report.Done - report.DoneLastWeek,
+                projects, team, needs,
+            });
+        });
+
+        // My work: one person's day.
+        g.MapGet("/my-work", async (CurrentMember me, AppDbContext db, HoursCalculator hours, TimeProvider clock, CancellationToken ct) =>
+        {
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var today = WorkCalendar.Today(ws, clock);
+            var weekStart = WorkCalendar.WeekStart(today);
+            var mine = await WorkEndpoints.ToDtosAsync(db, db.Tasks.Where(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Project!.ArchivedAt == null), today, ct);
+            var ordered = mine.OrderByDescending(t => t.IsLate).ThenByDescending(t => t.Status == "InProgress")
+                .ThenBy(t => t.DueDate ?? DateOnly.MaxValue).ToList();
+            var w = (await hours.WeekAsync(ws, [me.Member!], weekStart, ct))[me.Id];
+            var from = new DateTimeOffset(weekStart.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero);
+            var doneWeek = await db.Tasks.AsNoTracking().Where(t => t.AssigneeMemberId == me.Id && t.CompletedAt >= from).ToListAsync(ct);
+            var onTime = doneWeek.Count == 0 ? 100 : (int)Math.Round(100.0 * doneWeek.Count(t => t.DueDate is null || WorkCalendar.LocalDate(ws, t.CompletedAt!.Value) <= t.DueDate) / doneWeek.Count);
+            var sheet = await db.Timesheets.AsNoTracking().FirstOrDefaultAsync(s => s.MemberId == me.Id && s.WeekStart == weekStart, ct);
+            var forYou = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id && n.ReadAt == null && (n.Kind == "mention" || n.Kind == "comment" || n.Kind == "message"))
+                .OrderByDescending(n => n.CreatedAt).Take(5).ToListAsync(ct);
+            var greeting = WorkCalendar.LocalNow(ws, clock).Hour switch { < 12 => "Morning", < 17 => "Afternoon", _ => "Evening" };
+            return Results.Ok(new
+            {
+                greeting, today, weekStart, today3 = ordered.Take(3), allOpen = ordered.Count,
+                week = new { perDay = w.PerDay, logged = w.Logged, expected = w.Expected, daysAway = w.DaysAway },
+                doneThisWeek = doneWeek.Count, onTimePercent = onTime,
+                timesheet = new { status = (sheet?.Status ?? TimesheetStatus.Draft).ToString(), id = sheet?.Id, note = sheet?.ReviewNote },
+                forYou,
+            });
+        });
+
+        g.MapGet("/reports/weekly", async (DateOnly? weekStart, CurrentMember me, AppDbContext db, WeeklyReportService reports, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
+        {
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var today = WorkCalendar.Today(ws, clock);
+            var report = await reports.BuildAsync(ws, WorkCalendar.WeekStart(weekStart ?? today), today, ct);
+            var all = await db.Members.AsNoTracking().ToListAsync(ct);
+            // The preview shows only people this viewer may see.
+            report = report with { People = report.People.Where(p => HoursPrivacy.CanSee(ws, me.Member!, all.First(m => m.Id == p.MemberId), all)).ToList() };
+            return Results.Ok(new { report, html = WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? "") });
+        });
+
+        g.MapPost("/reports/weekly/test", async (CurrentMember me, AppDbContext db, WeeklyReportService reports, EmailOutbox outbox, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var today = WorkCalendar.Today(ws, clock);
+            var report = await reports.BuildAsync(ws, WorkCalendar.WeekStart(today), today, ct);
+            var email = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Email).FirstAsync(ct);
+            outbox.Queue(email, "[Test] Weekly report", WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? ""));
+            await db.SaveChangesAsync(ct);
+            return Results.Accepted();
+        });
+
+        // ---------- Privacy (India's DPDP Act: access, correction, erasure) ----------
+        g.MapGet("/me/export", async (CurrentMember me, AppDbContext db, IFieldCipher cipher, Audit audit, CancellationToken ct) =>
+        {
+            var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
+            var messages = new List<object>();
+            foreach (var m in await db.Messages.AsNoTracking().Where(m => m.AuthorMemberId == me.Id && m.DeletedAt == null).ToListAsync(ct))
+                messages.Add(new { m.Id, m.ConversationId, m.CreatedAt, body = await cipher.DecryptAsync(m.WorkspaceId, m.BodyCipher, ct) });
+            var comments = new List<object>();
+            foreach (var c in await db.Comments.AsNoTracking().Where(c => c.AuthorMemberId == me.Id).ToListAsync(ct))
+                comments.Add(new { c.Id, c.TaskId, c.CreatedAt, body = await cipher.DecryptAsync(c.WorkspaceId, c.BodyCipher, ct) });
+            var leave = new List<object>();
+            foreach (var l in await db.LeaveRequests.AsNoTracking().Where(l => l.MemberId == me.Id).ToListAsync(ct))
+                leave.Add(new { l.Id, type = l.Type.ToString(), l.StartDate, l.EndDate, status = l.Status.ToString(),
+                    reason = l.ReasonCipher is { } rc ? await cipher.DecryptAsync(l.WorkspaceId, rc, ct) : null });
+            audit.Log(me.UserId, "privacy.exported", "User", me.UserId);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new
+            {
+                exportedAt = DateTimeOffset.UtcNow,
+                profile = new { user.Name, user.Email, user.CreatedAt, member = WorkspaceEndpoints.ToDto(me.Member!, true) },
+                tasksAssigned = await db.Tasks.AsNoTracking().Where(t => t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id)
+                    .Select(t => new { t.Id, t.Title, status = t.Status.ToString(), t.DueDate, t.CreatedAt }).ToListAsync(ct),
+                timeEntries = await db.TimeEntries.AsNoTracking().Where(e => e.MemberId == me.Id).OrderBy(e => e.Date)
+                    .Select(e => new { e.Date, e.Minutes, e.Note, source = e.Source.ToString(), e.TaskId }).ToListAsync(ct),
+                timesheets = await db.Timesheets.AsNoTracking().Where(s => s.MemberId == me.Id).ToListAsync(ct),
+                leave, messages, comments,
+                notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).ToListAsync(ct),
+                consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),
+                activity = await db.AuditLogs.AsNoTracking().Where(a => a.ActorUserId == me.UserId).OrderByDescending(a => a.CreatedAt).Take(500).ToListAsync(ct),
+            });
+        });
+
+        g.MapPost("/me/delete-request", async (CurrentMember me, AppDbContext db, Notifier notify, Audit audit, CancellationToken ct) =>
+        {
+            db.DataRequests.Add(new DataRequest { UserId = me.UserId, Kind = "Erasure" });
+            foreach (var owner in await db.Members.Where(m => m.Role == MemberRole.Owner && m.Status == MemberStatus.Active && m.Id != me.Id).ToListAsync(ct))
+                await notify.NotifyAsync(owner.Id, "privacy", "A team member asked to delete their data", "Please act on it within 30 days.", "/settings", email: true, ct: ct);
+            audit.Log(me.UserId, "privacy.erasure_requested", "User", me.UserId);
+            await db.SaveChangesAsync(ct);
+            return Results.Accepted();
+        });
+
+        g.MapGet("/audit", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (!me.IsAdmin) return Results.Forbid();
+            return Results.Ok(await db.AuditLogs.AsNoTracking().Where(a => a.WorkspaceId == me.WorkspaceId)
+                .OrderByDescending(a => a.CreatedAt).Take(200).ToListAsync(ct));
+        });
+    }
+}

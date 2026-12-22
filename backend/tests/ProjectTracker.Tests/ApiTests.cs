@@ -1,0 +1,190 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using ProjectTracker.Api.Data;
+
+namespace ProjectTracker.Tests;
+
+/// <summary>Runs the real API against a throwaway PostgreSQL database.</summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>
+{
+    public static readonly string ConnectionString =
+        Environment.GetEnvironmentVariable("TEST_DATABASE")
+        ?? "Host=localhost;Port=5432;Database=project_tracker_test;Username=postgres;Password=postgres";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Development");
+        builder.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Default"] = ConnectionString,
+            ["Database:AutoMigrate"] = "false",
+            ["Workers:Enabled"] = "false",
+            ["Auth:RateLimitPerMinute"] = "1000",
+        }));
+    }
+
+    public async Task ResetDatabaseAsync()
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.Database.EnsureDeletedAsync();
+        await db.Database.MigrateAsync();
+    }
+
+    /// <summary>Reads the newest sign-in code from the email outbox (emails are not sent in tests).</summary>
+    public async Task<string> LatestCodeAsync(string email)
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var mail = await db.OutboxEmails.Where(e => e.To == email && e.Subject.Contains("code"))
+            .OrderByDescending(e => e.CreatedAt).FirstAsync();
+        return Regex.Match(mail.HtmlBody, @"letter-spacing:8px"">(\d{6})<").Groups[1].Value;
+    }
+}
+
+public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>, IAsyncLifetime
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public Task InitializeAsync() => factory.ResetDatabaseAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private async Task<HttpClient> SignInAsync(string email, string? name = null, string? workspace = null)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
+        var code = await factory.LatestCodeAsync(email);
+        var res = await client.PostAsJsonAsync("/api/auth/verify",
+            new { email, code, name, workspaceName = workspace, acceptTerms = true });
+        res.EnsureSuccessStatusCode();
+        var token = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private static async Task<JsonElement> Body(HttpResponseMessage res)
+    {
+        Assert.True(res.IsSuccessStatusCode, $"{(int)res.StatusCode}: {await res.Content.ReadAsStringAsync()}");
+        return await res.Content.ReadFromJsonAsync<JsonElement>(Json);
+    }
+
+    [Fact]
+    public async Task Requests_without_sign_in_are_refused()
+    {
+        var res = await factory.CreateClient().GetAsync("/api/projects");
+        Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Wrong_code_is_refused_and_locks_after_five_tries()
+    {
+        var client = factory.CreateClient();
+        await client.PostAsJsonAsync("/api/auth/start", new { email = "x@acme.in" });
+        var real = await factory.LatestCodeAsync("x@acme.in");
+        var wrong = real == "000000" ? "111111" : "000000";
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(HttpStatusCode.Unauthorized,
+                (await client.PostAsJsonAsync("/api/auth/verify", new { email = "x@acme.in", code = wrong, name = "X", workspaceName = "X", acceptTerms = true })).StatusCode);
+        // Even the right code no longer works after five wrong tries.
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await client.PostAsJsonAsync("/api/auth/verify", new { email = "x@acme.in", code = real, name = "X", workspaceName = "X", acceptTerms = true })).StatusCode);
+    }
+
+    [Fact]
+    public async Task One_company_can_never_see_another_companys_data()
+    {
+        var acme = await SignInAsync("owner@acme.in", "Priya", "Acme");
+        var other = await SignInAsync("owner@globex.in", "Rahul", "Globex");
+
+        var project = await Body(await acme.PostAsJsonAsync("/api/projects", new { name = "Secret launch" }));
+        var task = await Body(await acme.PostAsJsonAsync("/api/tasks", new { projectId = project.GetProperty("id").GetGuid(), title = "Plan" }));
+
+        Assert.Empty((await Body(await other.GetAsync("/api/projects"))).EnumerateArray());
+        Assert.Empty((await Body(await other.GetAsync("/api/tasks"))).EnumerateArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync($"/api/tasks/{task.GetProperty("id")}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Comments_and_messages_are_stored_encrypted()
+    {
+        var acme = await SignInAsync("owner@acme.in", "Priya", "Acme");
+        var project = await Body(await acme.PostAsJsonAsync("/api/projects", new { name = "Payments" }));
+        var task = await Body(await acme.PostAsJsonAsync("/api/tasks", new { projectId = project.GetProperty("id").GetGuid(), title = "Webhook" }));
+        var comment = await Body(await acme.PostAsJsonAsync($"/api/tasks/{task.GetProperty("id")}/comments", new { body = "The vendor price is 4 lakh" }));
+        Assert.Equal("The vendor price is 4 lakh", comment.GetProperty("body").GetString());
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var stored = await db.Comments.IgnoreQueryFilters().SingleAsync();
+        Assert.DoesNotContain("lakh", System.Text.Encoding.UTF8.GetString(stored.BodyCipher));
+    }
+
+    [Fact]
+    public async Task Holiday_lowers_the_weekly_target_and_timesheet_goes_to_the_manager()
+    {
+        var owner = await SignInAsync("owner@acme.in", "Priya", "Acme");
+        var ownerMe = await Body(await owner.GetAsync("/api/me"));
+        await Body(await owner.PostAsJsonAsync("/api/members/invite",
+            new { emails = new[] { "vikram@acme.in" }, role = "Member", reportsToMemberId = ownerMe.GetProperty("memberId").GetGuid() }));
+        var vikram = await SignInAsync("vikram@acme.in", "Vikram");
+
+        // A recent past week with no national holiday in it; the company adds its own day off on Wednesday.
+        var monday = PastWeekWithoutNationalHoliday();
+        await Body(await owner.PostAsJsonAsync("/api/holidays", new { name = "Team offsite", date = monday.AddDays(2), isDayOff = true }));
+
+        var project = await Body(await owner.PostAsJsonAsync("/api/projects", new { name = "Payments" }));
+        var task = await Body(await vikram.PostAsJsonAsync("/api/tasks", new { projectId = project.GetProperty("id").GetGuid(), title = "Refunds" }));
+        await Body(await vikram.PostAsJsonAsync("/api/time", new { taskId = task.GetProperty("id").GetGuid(), date = monday, hours = 8 }));
+
+        // One day off, so the week expects 32 hours, not 40.
+        var week = await Body(await vikram.GetAsync($"/api/time/week?weekStart={monday:yyyy-MM-dd}"));
+        Assert.Equal(32m, week.GetProperty("expected").GetDecimal());
+        Assert.Equal(8m, week.GetProperty("total").GetDecimal());
+
+        await Body(await vikram.PostAsJsonAsync("/api/timesheets/submit", new { weekStart = monday }));
+        var queue = await Body(await owner.GetAsync("/api/timesheets/review"));
+        var sheet = Assert.Single(queue.EnumerateArray());
+
+        // A submitted week is locked: no more edits until it is returned.
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await vikram.PostAsJsonAsync("/api/time", new { taskId = task.GetProperty("id").GetGuid(), date = monday.AddDays(1), hours = 1 })).StatusCode);
+
+        await Body(await owner.PostAsJsonAsync($"/api/timesheets/{sheet.GetProperty("id")}/approve", new { note = "Thanks" }));
+        Assert.Empty((await Body(await owner.GetAsync("/api/timesheets/review"))).EnumerateArray());
+    }
+
+    private static DateOnly PastWeekWithoutNationalHoliday()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7) - 7);
+        bool National(DateOnly d) => (d.Month, d.Day) is (1, 26) or (8, 15) or (10, 2) or (12, 25);
+        while (Enumerable.Range(0, 7).Any(i => National(monday.AddDays(i)))) monday = monday.AddDays(-7);
+        return monday;
+    }
+
+    [Fact]
+    public async Task Members_cannot_do_admin_things()
+    {
+        var owner = await SignInAsync("owner@acme.in", "Priya", "Acme");
+        await Body(await owner.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "dev@acme.in" } }));
+        var dev = await SignInAsync("dev@acme.in", "Dev");
+        Assert.Equal(HttpStatusCode.Forbidden, (await dev.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "y@acme.in" } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await dev.GetAsync("/api/audit")).StatusCode);
+    }
+
+    [Fact]
+    public async Task People_can_download_all_their_data()
+    {
+        var acme = await SignInAsync("owner@acme.in", "Priya", "Acme");
+        var export = await Body(await acme.GetAsync("/api/me/export"));
+        Assert.Equal("owner@acme.in", export.GetProperty("profile").GetProperty("email").GetString());
+    }
+}

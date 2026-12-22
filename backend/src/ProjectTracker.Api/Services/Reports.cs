@@ -1,0 +1,167 @@
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Domain;
+using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
+
+namespace ProjectTracker.Api.Services;
+
+public sealed record PersonWeek(Guid MemberId, string Name, decimal Hours, decimal Expected, int Done, int Late, bool Overtime, string Timesheet);
+public sealed record DueItem(string Title, string Person, DateOnly Due);
+public sealed record WeeklyReport(Guid WorkspaceId, string WorkspaceName, DateOnly WeekStart, decimal Hours, decimal Capacity,
+    int Done, int DoneLastWeek, int Late, int DueNextWeek, IReadOnlyList<PersonWeek> People, IReadOnlyList<DueItem> NextWeek,
+    IReadOnlyList<string> Summary);
+
+/// <summary>Builds the Friday report and the short plain-language summary used on Home and in the email.</summary>
+public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
+{
+    public async Task<WeeklyReport> BuildAsync(Workspace ws, DateOnly weekStart, DateOnly today, CancellationToken ct)
+    {
+        var members = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
+        var week = await hours.WeekAsync(ws, members, weekStart, ct);
+        var from = new DateTimeOffset(weekStart.ToDateTime(TimeOnly.MinValue), WorkCalendar.Zone(ws).GetUtcOffset(DateTime.UtcNow));
+        var to = from.AddDays(7);
+        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project).Where(t => t.Project!.ArchivedAt == null).ToListAsync(ct);
+        var sheets = await db.Timesheets.AsNoTracking().Where(s => s.WeekStart == weekStart).ToDictionaryAsync(s => s.MemberId, ct);
+
+        var people = members.Select(m =>
+        {
+            var w = week[m.Id];
+            return new PersonWeek(m.Id, m.User!.Name, w.Logged, w.Expected,
+                tasks.Count(t => t.AssigneeMemberId == m.Id && t.CompletedAt >= from && t.CompletedAt < to),
+                tasks.Count(t => t.AssigneeMemberId == m.Id && t.Status != TaskStatus.Done && t.DueDate < today),
+                w.Overtime, (sheets.GetValueOrDefault(m.Id)?.Status ?? TimesheetStatus.Draft).ToString());
+        }).OrderByDescending(p => p.Hours).ToList();
+
+        var nextStart = weekStart.AddDays(7);
+        var nextWeek = tasks.Where(t => t.Status != TaskStatus.Done && t.DueDate >= nextStart && t.DueDate <= nextStart.AddDays(6))
+            .OrderBy(t => t.DueDate).Take(8)
+            .Select(t => new DueItem(t.Title, members.FirstOrDefault(m => m.Id == t.AssigneeMemberId)?.User?.Name ?? "Unassigned", t.DueDate!.Value)).ToList();
+        var doneLast = tasks.Count(t => t.CompletedAt >= from.AddDays(-7) && t.CompletedAt < from);
+        var report = new WeeklyReport(ws.Id, ws.Name, weekStart, people.Sum(p => p.Hours), people.Sum(p => p.Expected),
+            people.Sum(p => p.Done), doneLast, people.Sum(p => p.Late),
+            tasks.Count(t => t.Status != TaskStatus.Done && t.DueDate >= nextStart && t.DueDate <= nextStart.AddDays(6)),
+            people, nextWeek, []);
+        return report with { Summary = Summarize(report, tasks, today) };
+    }
+
+    /// <summary>Plain, rule-based sentences: what went well and what needs attention.</summary>
+    public static List<string> Summarize(WeeklyReport r, List<TaskItem> tasks, DateOnly today)
+    {
+        var lines = new List<string>();
+        var diff = r.Done - r.DoneLastWeek;
+        lines.Add(diff > 0 ? $"{r.Done} tasks done, {diff} more than last week." : diff < 0 ? $"{r.Done} tasks done, {-diff} fewer than last week." : $"{r.Done} tasks done, the same as last week.");
+        var lateProjects = tasks.Where(t => t.Project!.EndDate < today && t.Status != TaskStatus.Done).Select(t => t.Project!.Name).Distinct().Take(2).ToList();
+        if (lateProjects.Count > 0) lines.Add($"{string.Join(" and ", lateProjects)} {(lateProjects.Count == 1 ? "is" : "are")} past the end date.");
+        var over = r.People.Where(p => p.Overtime).ToList();
+        if (over.Count > 0) lines.Add($"{string.Join(", ", over.Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.#}h)"))} worked more than the overtime line.");
+        var missing = r.People.Count(p => p.Timesheet is "Draft" or "Returned");
+        if (missing > 0) lines.Add($"{missing} timesheet{(missing == 1 ? " isn't" : "s aren't")} sent yet.");
+        return lines;
+    }
+
+    public static string RenderHtml(WeeklyReport r, string appUrl)
+    {
+        static string E(string s) => WebUtility.HtmlEncode(s);
+        var tile = (string bg, string num, string label) =>
+            $"""<td style="padding:4px"><div style="background:{bg};border-radius:18px;padding:14px"><div style="font-size:26px;font-weight:800">{E(num)}</div><div style="font-size:12px">{E(label)}</div></div></td>""";
+        var rows = string.Join("", r.People.Select(p =>
+            $"""<tr><td style="padding:9px 0;border-bottom:1px solid #EDEDEA">{E(p.Name)}</td><td style="text-align:right;border-bottom:1px solid #EDEDEA;{(p.Overtime ? "color:#B3261E;font-weight:700" : "")}">{p.Hours:0.#}</td><td style="text-align:right;border-bottom:1px solid #EDEDEA">{p.Done}</td><td style="text-align:right;border-bottom:1px solid #EDEDEA">{p.Late}</td></tr>"""));
+        var due = string.Join("", r.NextWeek.Select(d =>
+            $"""<div style="background:#FFF4CC;border-radius:14px;padding:10px 14px;margin-top:6px;font-size:14px">{E(d.Title)} · {E(d.Person)} <b style="float:right">{d.Due:ddd d}</b></div>"""));
+        var title = r.Late > 0 || r.People.Any(p => p.Overtime) ? "A busy week. A few things to fix." : "A good week.";
+        return EmailTemplates.Shell(
+            EmailTemplates.Header($"{r.WorkspaceName} · {r.WeekStart:d MMM} – {r.WeekStart.AddDays(6):d MMM}", title) +
+            $"""
+            <div style="padding:22px 24px 28px">
+            <table style="width:100%;border-collapse:collapse"><tr>{tile("#CDBEFF", $"{r.Hours:0.#}h", "logged")}{tile("#8DE5BE", r.Done.ToString(), "tasks done")}{tile("#FF8A65", r.Late.ToString(), "overdue")}{tile("#FFD54A", r.DueNextWeek.ToString(), "due next week")}</tr></table>
+            <p style="font-size:15px;line-height:1.6">{E(string.Join(" ", r.Summary))}</p>
+            <table style="width:100%;border-collapse:collapse;font-size:14px"><tr style="color:#4A4A4A;font-size:12px"><th style="text-align:left">Person</th><th style="text-align:right">Hours</th><th style="text-align:right">Done</th><th style="text-align:right">Late</th></tr>{rows}</table>
+            <h3 style="margin:22px 0 4px">Due next week</h3>{(due.Length == 0 ? "<p style=\"font-size:14px\">Nothing due.</p>" : due)}
+            <div style="margin-top:22px">{EmailTemplates.Button("Open Project Tracker", appUrl)}</div>
+            </div>
+            """);
+    }
+}
+
+/// <summary>Every minute: sends the Friday report and timesheet reminders when each workspace's local time comes round.</summary>
+public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<SchedulerWorker> log, IConfiguration config) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        do
+        {
+            try { await RunOnceAsync(stop); }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Scheduler round failed"); }
+        } while (await timer.WaitForNextTickAsync(stop));
+    }
+
+    public async Task RunOnceAsync(CancellationToken ct)
+    {
+        List<Guid> ids;
+        using (var scope = scopes.CreateScope())
+            ids = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Workspaces.AsNoTracking().Select(w => w.Id).ToListAsync(ct);
+
+        foreach (var id in ids)
+        {
+            using var scope = scopes.CreateScope();
+            var sp = scope.ServiceProvider;
+            sp.GetRequiredService<TenantContext>().Set(id);
+            var db = sp.GetRequiredService<AppDbContext>();
+            var ws = await db.Workspaces.FirstAsync(w => w.Id == id, ct);
+            var now = WorkCalendar.LocalNow(ws, clock);
+            var today = DateOnly.FromDateTime(now.DateTime);
+            var weekStart = WorkCalendar.WeekStart(today);
+            var time = TimeOnly.FromDateTime(now.DateTime);
+
+            if (ws.WeeklyReportEnabled && today.DayOfWeek == ws.WeeklyReportDay && time >= ws.WeeklyReportTime && ws.LastWeeklyReportWeek != weekStart)
+                await SendWeeklyAsync(sp, db, ws, weekStart, today, ct);
+
+            if (today.DayOfWeek == ws.TimesheetDueDay && time >= ws.TimesheetDueTime.AddHours(-2) && time < ws.TimesheetDueTime)
+                await RemindTimesheetsAsync(sp, db, ws, weekStart, ct);
+        }
+    }
+
+    private async Task SendWeeklyAsync(IServiceProvider sp, AppDbContext db, Workspace ws, DateOnly weekStart, DateOnly today, CancellationToken ct)
+    {
+        var report = await sp.GetRequiredService<WeeklyReportService>().BuildAsync(ws, weekStart, today, ct);
+        var html = WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? "http://localhost:5173");
+        var outbox = sp.GetRequiredService<EmailOutbox>();
+        var recipients = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
+        foreach (var m in recipients)
+        {
+            var fullReport = ws.WeeklyReportAudience == ReportAudience.Everyone && ws.HoursVisibility == HoursVisibility.Everyone
+                             || m.Role >= MemberRole.Lead;
+            if (fullReport) outbox.Queue(m.User!.Email, $"Weekly report · {report.Hours:0.#}h logged, {report.Done} done, {report.Late} late", html);
+            else
+            {
+                // Personal summary: only their own numbers, so the hours-privacy setting is respected.
+                var mine = report with { People = report.People.Where(p => p.MemberId == m.Id).ToList() };
+                outbox.Queue(m.User!.Email, "Your week in Project Tracker", WeeklyReportService.RenderHtml(mine, config["App:PublicUrl"] ?? "http://localhost:5173"));
+            }
+        }
+        ws.LastWeeklyReportWeek = weekStart;
+        await db.SaveChangesAsync(ct);
+        log.LogInformation("Weekly report queued for workspace {Ws}", ws.Id);
+    }
+
+    private static async Task RemindTimesheetsAsync(IServiceProvider sp, AppDbContext db, Workspace ws, DateOnly weekStart, CancellationToken ct)
+    {
+        var since = DateTimeOffset.UtcNow.AddHours(-12);
+        var sent = await db.Notifications.Where(n => n.Kind == "timesheet-reminder" && n.CreatedAt > since).Select(n => n.RecipientMemberId).ToListAsync(ct);
+        var done = await db.Timesheets.Where(t => t.WeekStart == weekStart && (t.Status == TimesheetStatus.Submitted || t.Status == TimesheetStatus.Approved))
+            .Select(t => t.MemberId).ToListAsync(ct);
+        var due = await db.Members.Where(m => m.Status == MemberStatus.Active && !done.Contains(m.Id) && !sent.Contains(m.Id) && m.WeeklyHours > 0).ToListAsync(ct);
+        var notify = sp.GetRequiredService<Notifier>();
+        var whatsapp = sp.GetRequiredService<IWhatsAppSender>();
+        foreach (var m in due)
+        {
+            await notify.NotifyAsync(m.Id, "timesheet-reminder", $"Your timesheet is due at {ws.TimesheetDueTime:h:mm tt}", "Check your week and send it.", "/my-work", ct: ct);
+            if (m.WhatsAppOptIn && m.Phone is { } phone)
+                try { await whatsapp.SendTemplateAsync(phone, "timesheet_reminder", [ws.TimesheetDueTime.ToString("h:mm tt")], ct); }
+                catch { /* WhatsApp is best effort; the in-app reminder is already there */ }
+        }
+        await db.SaveChangesAsync(ct);
+    }
+}
