@@ -68,9 +68,14 @@ var signalR = builder.Services.AddSignalR();
 // With more than one API instance, live chat events must travel between them: set Redis:ConnectionString (Memorystore).
 if (config["Redis:ConnectionString"] is { Length: > 0 } redis) signalR.AddStackExchangeRedis(redis, o => o.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal("pt"));
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
+// Bodies are small JSON; CSV import raises its own limit below.
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 2 * 1024 * 1024);
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    // How many proxies append to X-Forwarded-For in front of us. Rate limits key on the client address, so this must
+    // match the deployment: 1 for Cloud Run alone, 2 behind the external load balancer. Values to the left are ignored.
+    o.ForwardLimit = config.GetValue("Network:ForwardLimit", 1);
     o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); // Cloud Run / load balancer terminates TLS in front of us
 });
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
@@ -109,6 +114,13 @@ builder.Services.AddRateLimiter(o =>
     // Session renewal happens on every page load, so it gets a looser limit than sending or checking codes.
     o.AddPolicy("session", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("Auth:SessionRateLimitPerMinute", 120), Window = TimeSpan.FromMinutes(1) }));
+    string Caller(HttpContext http) => http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    // Expensive or outward-facing actions: exports, imports, invitations, test emails.
+    o.AddPolicy("heavy", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:HeavyPerMinute", 10), Window = TimeSpan.FromMinutes(1) }));
+    // Chat messages and comments: plenty for people, not for a script flooding a channel.
+    o.AddPolicy("chat", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:ChatPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
         http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new SlidingWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
@@ -163,11 +175,19 @@ public static class ProductionGuard
     public static void Check(IConfiguration config, AuthOptions auth)
     {
         var problems = new List<string>();
-        if (string.IsNullOrWhiteSpace(auth.JwtKey) || auth.JwtKey.StartsWith("DEV")) problems.Add("Auth:JwtKey");
-        if (string.IsNullOrWhiteSpace(auth.CodePepper) || auth.CodePepper.StartsWith("DEV")) problems.Add("Auth:CodePepper");
+        if (string.IsNullOrWhiteSpace(auth.JwtKey) || auth.JwtKey.StartsWith("DEV") || Bytes(auth.JwtKey) < 64) problems.Add("Auth:JwtKey (64+ random bytes, base64)");
+        if (string.IsNullOrWhiteSpace(auth.CodePepper) || auth.CodePepper.StartsWith("DEV") || Bytes(auth.CodePepper) < 32) problems.Add("Auth:CodePepper (32+ random bytes, base64)");
+        if (!(config["App:PublicUrl"] ?? "").StartsWith("https://")) problems.Add("App:PublicUrl must be https");
+        var origins = (config["App:AllowedOrigins"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (origins.Length == 0 || origins.Any(o => !o.StartsWith("https://") || o.Contains('*'))) problems.Add("App:AllowedOrigins must list https origins only");
         if (!auth.SecureCookies) problems.Add("Auth:SecureCookies must be true");
         if (config["Encryption:Provider"] != "GcpKms" && (config["Encryption:LocalMasterKey"] ?? "").StartsWith("DEV")) problems.Add("Encryption (use GcpKms)");
         if (config["Email:Provider"] != "Smtp") problems.Add("Email:Provider must be Smtp");
         if (problems.Count > 0) throw new InvalidOperationException("Not safe for production: " + string.Join(", ", problems));
+    }
+
+    private static int Bytes(string b64)
+    {
+        try { return Convert.FromBase64String(b64).Length; } catch (FormatException) { return 0; }
     }
 }

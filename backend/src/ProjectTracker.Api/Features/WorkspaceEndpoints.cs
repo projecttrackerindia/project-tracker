@@ -83,6 +83,9 @@ public static class WorkspaceEndpoints
             if (!me.IsAdmin) return Results.Forbid();
             var role = Enum.TryParse<MemberRole>(req.Role, out var r) ? r : MemberRole.Member;
             if (role == MemberRole.Owner || role > me.Member!.Role) return Results.Problem("You can't give a role higher than your own.", statusCode: 403);
+            if (!await Refs.MemberAsync(db, req.ReportsToMemberId, ct)) return Refs.Invalid("reportsToMemberId", "That manager isn't in this workspace.");
+            if (!await Refs.TeamAsync(db, req.TeamId, ct)) return Refs.Invalid("teamId", "That team doesn't exist.");
+            if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
             var emails = (req.Emails ?? []).Select(LoginCodeService.Normalize).Where(Validation.IsEmail).Distinct().Take(50).ToList();
             if (emails.Count == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["emails"] = ["Add at least one valid email."] });
 
@@ -112,7 +115,7 @@ public static class WorkspaceEndpoints
             }
             await db.SaveChangesAsync(ct);
             return Results.Ok(created.Select(m => ToDto(m, true)));
-        });
+        }).RequireRateLimiting("heavy");
 
         g.MapPut("/members/{id:guid}", async (Guid id, UpdateMemberRequest req, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
         {
@@ -128,6 +131,10 @@ public static class WorkspaceEndpoints
                     return Results.Problem("The workspace needs at least one owner.", statusCode: 409);
                 m.Role = role;
             }
+            if (req.ReportsToMemberId is { } rt && all.All(x => x.Id != rt)) return Refs.Invalid("reportsToMemberId", "That manager isn't in this workspace.");
+            if (req.BackupApproverMemberId is { } ba && all.All(x => x.Id != ba)) return Refs.Invalid("backupApproverMemberId", "That person isn't in this workspace.");
+            if (!await Refs.TeamAsync(db, req.TeamId, ct)) return Refs.Invalid("teamId", "That team doesn't exist.");
+            if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
             var newManager = req.ClearManager ? null : req.ReportsToMemberId ?? m.ReportsToMemberId;
             if (OrgChart.WouldLoop(all, m.Id, newManager)) return Results.Problem("That would make a loop in the org chart.", statusCode: 409);
             m.ReportsToMemberId = newManager;
@@ -181,7 +188,8 @@ public static class WorkspaceEndpoints
         {
             if (!me.IsAdmin) return Results.Forbid();
             if (Validation.Required(req.Name, "name", "Give the team a name.") is { } bad) return bad;
-            var t = new Team { Name = Validation.Clean(req.Name, 60), Color = req.Color ?? "#CDBEFF", HeadMemberId = req.HeadMemberId };
+            if (!await Refs.MemberAsync(db, req.HeadMemberId, ct)) return Refs.Invalid("headMemberId", "That person isn't in this workspace.");
+            var t = new Team { Name = Validation.Clean(req.Name, 60), Color = Validation.Color(req.Color, "#CDBEFF"), HeadMemberId = req.HeadMemberId };
             db.Teams.Add(t); await db.SaveChangesAsync(ct);
             return Results.Ok(t);
         });
@@ -190,7 +198,9 @@ public static class WorkspaceEndpoints
             if (!me.IsAdmin) return Results.Forbid();
             var t = await db.Teams.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (t is null) return Results.NotFound();
-            t.Name = Validation.Clean(req.Name, 60); t.Color = req.Color ?? t.Color; t.HeadMemberId = req.HeadMemberId;
+            if (!await Refs.MemberAsync(db, req.HeadMemberId, ct)) return Refs.Invalid("headMemberId", "That person isn't in this workspace.");
+            if (Validation.Clean(req.Name, 60) is { Length: > 0 } teamName) t.Name = teamName;
+            t.Color = Validation.Color(req.Color, t.Color); t.HeadMemberId = req.HeadMemberId;
             await db.SaveChangesAsync(ct);
             return Results.Ok(t);
         });
@@ -230,6 +240,7 @@ public static class WorkspaceEndpoints
         {
             if (!me.IsAdmin) return Results.Forbid();
             if (Validation.Required(req.Name, "name", "Name the holiday.") is { } bad) return bad;
+            if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
             var h = new Holiday { Name = Validation.Clean(req.Name, 80), Date = req.Date, OfficeId = req.OfficeId, IsDayOff = req.IsDayOff,
                 FestivalKey = FestivalCatalog.Find(req.FestivalKey)?.Key };
             db.Holidays.Add(h); await db.SaveChangesAsync(ct);

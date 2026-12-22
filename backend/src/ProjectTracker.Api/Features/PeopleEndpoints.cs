@@ -57,7 +57,7 @@ public static class PeopleEndpoints
         g.MapGet("/leave", async (int year, int month, CurrentMember me, AppDbContext db, ApprovalRouter router, IFieldCipher cipher, CancellationToken ct) =>
         {
             var ws = await WsAsync(db, me, ct);
-            var from = new DateOnly(year, Math.Clamp(month, 1, 12), 1);
+            var from = new DateOnly(Math.Clamp(year, 2000, 2100), Math.Clamp(month, 1, 12), 1);
             var to = from.AddMonths(1).AddDays(-1);
             var members = await db.Members.AsNoTracking().ToDictionaryAsync(m => m.Id, ct);
             var holidays = await db.Holidays.AsNoTracking().Where(h => h.Date >= from.AddDays(-7) && h.Date <= to.AddDays(7)).ToListAsync(ct);
@@ -249,7 +249,7 @@ public static class PeopleEndpoints
             var dto = (await ToDtos([msg], db, cipher, ct))[0];
             await hub.Clients.Group(id.ToString()).SendAsync("message", dto, ct);
             return Results.Ok(dto);
-        });
+        }).RequireRateLimiting("chat");
 
         g.MapDelete("/messages/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, IFieldCipher cipher, IHubContext<ChatHub> hub, CancellationToken ct) =>
         {

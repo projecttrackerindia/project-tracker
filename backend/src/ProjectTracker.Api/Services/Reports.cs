@@ -45,6 +45,25 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         return report with { Summary = Summarize(report, tasks, today) };
     }
 
+    public const string OvertimeSuffix = " worked more than the overtime line.";
+
+    /// <summary>
+    /// The report as one viewer may see it under the workspace's hours-privacy setting: only people they may see,
+    /// hours totals from those people, and no one else's name in the overtime sentence. Task counts stay workspace-wide.
+    /// </summary>
+    public static WeeklyReport Restrict(WeeklyReport r, IReadOnlySet<Guid> visible)
+    {
+        if (r.People.All(p => visible.Contains(p.MemberId))) return r;
+        var people = r.People.Where(p => visible.Contains(p.MemberId)).ToList();
+        var summary = r.Summary.Where(l => !l.EndsWith(OvertimeSuffix)).ToList();
+        var over = people.Where(p => p.Overtime).ToList();
+        if (over.Count > 0) summary.Insert(Math.Min(2, summary.Count), OvertimeLine(over));
+        return r with { People = people, Hours = people.Sum(p => p.Hours), Capacity = people.Sum(p => p.Expected), Summary = summary };
+    }
+
+    private static string OvertimeLine(IEnumerable<PersonWeek> over) =>
+        string.Join(", ", over.Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.#}h)")) + OvertimeSuffix;
+
     /// <summary>Plain, rule-based sentences: what went well and what needs attention.</summary>
     public static List<string> Summarize(WeeklyReport r, List<TaskItem> tasks, DateOnly today)
     {
@@ -54,7 +73,7 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         var lateProjects = tasks.Where(t => t.Project!.EndDate < today && t.Status != TaskStatus.Done).Select(t => t.Project!.Name).Distinct().Take(2).ToList();
         if (lateProjects.Count > 0) lines.Add($"{string.Join(" and ", lateProjects)} {(lateProjects.Count == 1 ? "is" : "are")} past the end date.");
         var over = r.People.Where(p => p.Overtime).ToList();
-        if (over.Count > 0) lines.Add($"{string.Join(", ", over.Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.#}h)"))} worked more than the overtime line.");
+        if (over.Count > 0) lines.Add(OvertimeLine(over));
         var missing = r.People.Count(p => p.Timesheet is "Draft" or "Returned");
         if (missing > 0) lines.Add($"{missing} timesheet{(missing == 1 ? " isn't" : "s aren't")} sent yet.");
         return lines;
@@ -129,16 +148,18 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         var html = WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? "http://localhost:5173");
         var outbox = sp.GetRequiredService<EmailOutbox>();
         var recipients = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
+        var appUrl = config["App:PublicUrl"] ?? "http://localhost:5173";
         foreach (var m in recipients)
         {
-            var fullReport = ws.WeeklyReportAudience == ReportAudience.Everyone && ws.HoursVisibility == HoursVisibility.Everyone
-                             || m.Role >= MemberRole.Lead;
-            if (fullReport) outbox.Queue(m.User!.Email, $"Weekly report · {report.Hours:0.#}h logged, {report.Done} done, {report.Late} late", html);
+            // Never more than the hours-privacy setting lets this person see, whatever the report audience says.
+            var visible = recipients.Where(x => HoursPrivacy.CanSee(ws, m, x, recipients)).Select(x => x.Id).ToHashSet();
+            var wantsTeam = ws.WeeklyReportAudience == ReportAudience.Everyone || m.Role >= MemberRole.Lead;
+            var seesAll = visible.Count == recipients.Count;
+            if (wantsTeam && seesAll) outbox.Queue(m.User!.Email, $"Weekly report · {report.Hours:0.#}h logged, {report.Done} done, {report.Late} late", html);
             else
             {
-                // Personal summary: only their own numbers, so the hours-privacy setting is respected.
-                var mine = report with { People = report.People.Where(p => p.MemberId == m.Id).ToList() };
-                outbox.Queue(m.User!.Email, "Your week in Project Tracker", WeeklyReportService.RenderHtml(mine, config["App:PublicUrl"] ?? "http://localhost:5173"));
+                var mine = WeeklyReportService.Restrict(report, wantsTeam ? visible : new HashSet<Guid> { m.Id });
+                outbox.Queue(m.User!.Email, wantsTeam ? "Weekly report for your team" : "Your week in Project Tracker", WeeklyReportService.RenderHtml(mine, appUrl));
             }
         }
         ws.LastWeeklyReportWeek = weekStart;

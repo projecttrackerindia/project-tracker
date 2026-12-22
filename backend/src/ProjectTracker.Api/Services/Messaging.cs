@@ -1,3 +1,4 @@
+using ProjectTracker.Api.Features;
 using MailKit;
 using System.Net;
 using System.Net.Http.Json;
@@ -74,7 +75,12 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IEmailSender sende
                 foreach (var e in batch)
                 {
                     try { await sender.SendAsync(e.To, e.Subject, e.HtmlBody, stop); e.SentAt = DateTimeOffset.UtcNow; e.HtmlBody = ""; } // body erased once delivered: it can hold sign-in codes and reports
-                    catch (Exception ex) { e.Attempts++; e.LastError = ex.Message; log.LogWarning(ex, "Email to {To} failed", e.To); }
+                    catch (Exception ex)
+                    {
+                        e.Attempts++; e.LastError = Validation.Clean(ex.Message, 300);
+                        if (e.Attempts >= 8) e.HtmlBody = ""; // given up: don't keep a body that may hold a code
+                        log.LogWarning(ex, "Email {Id} failed (attempt {Attempt})", e.Id, e.Attempts); // no address in logs
+                    }
                 }
                 await db.SaveChangesAsync(stop);
             }

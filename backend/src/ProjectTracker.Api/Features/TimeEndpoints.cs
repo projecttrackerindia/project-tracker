@@ -251,6 +251,12 @@ public static class TimeEndpoints
             if (s is null) return Results.NotFound();
             var m = await db.Members.AsNoTracking().FirstAsync(x => x.Id == s.MemberId, ct);
             var canReview = s.Status == TimesheetStatus.Submitted && (s.ReviewerMemberId == me.Id || await router.CanApproveAsync(me.Member!, m, ct));
+            if (!canReview && s.MemberId != me.Id && s.ReviewerMemberId != me.Id)
+            {
+                var ws = await WsAsync(db, me, ct);
+                var all = await db.Members.AsNoTracking().ToListAsync(ct);
+                if (!HoursPrivacy.CanSee(ws, me.Member!, m, all)) return Results.NotFound();
+            }
             return Results.Ok(new { s.Id, s.MemberId, s.WeekStart, status = s.Status.ToString(), s.SubmittedAt, s.ReviewNote, s.ReviewerMemberId, canReview });
         });
 

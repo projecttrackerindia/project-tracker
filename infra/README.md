@@ -1,92 +1,41 @@
-# Deploying to Google Cloud (Mumbai)
+# Infrastructure
 
-Everything runs in **asia-south1 (Mumbai)**, so data stays in India.
+Everything runs on Google Cloud in one India region (set by `region` in `terraform/variables.tf`), so data,
+backups, secrets and keys stay in India.
 
-## What you need
+- **Going live for the first time:** follow [docs/GO-LIVE.md](../docs/GO-LIVE.md) step by step.
+- **Deploys, rollbacks, restores, key rotation, incidents:** [docs/RUNBOOK.md](../docs/RUNBOOK.md).
 
-- A Google Cloud project with billing turned on, and the `gcloud` and `terraform` (1.6 or newer) tools.
-- A domain or subdomain for the app, e.g. `app.yourcompany.in`.
-- An SMTP account for emails. **Amazon SES (Mumbai)**, Zoho ZeptoMail and SendGrid all work.
+## What Terraform creates
 
-## 1. Set up email so it doesn't land in spam
+| File | Contents |
+|---|---|
+| `terraform/main.tf` | APIs, image registry (keeps the 20 newest images), private network |
+| `terraform/security.tf` | Cloud KMS key (HSM, rotated every 90 days, every use audit-logged), Secret Manager secrets, least-privilege service accounts, keyless GitHub deploys (Workload Identity Federation) |
+| `terraform/database.tf` | Cloud SQL PostgreSQL 16: private IP only, TLS with certificate check, daily backups + point-in-time recovery, deletion protection, optional standby; optional Redis |
+| `terraform/run.tf` | Cloud Run: `pt-api`, `pt-app`, `pt-site` and the `pt-migrate` job |
+| `terraform/lb.tf` | HTTPS load balancer with **post-quantum TLS** (X25519MLKEM768), managed certificates, HTTP→HTTPS redirect, Cloud Armor (rate limits, OWASP rules, adaptive DDoS protection), edge cache for the static sites |
+| `terraform/monitoring.tf` | Uptime checks, alerts (down, 5xx, slow API, database CPU/disk/memory), log retention, budget alert |
 
-At your DNS provider, for the domain in `email_from`:
-
-- **SPF:** a TXT record allowing your provider, e.g. `v=spf1 include:amazonses.com ~all`
-- **DKIM:** the CNAME or TXT records your provider gives you
-- **DMARC:** start with `v=DMARC1; p=none; rua=mailto:dmarc@yourcompany.in`, then tighten to `p=quarantine` after a few weeks
-
-## 2. Create the cloud resources
+## Commands
 
 ```bash
 cd infra/terraform
-cp terraform.tfvars.example terraform.tfvars   # fill it in; never commit it
-gcloud auth application-default login
-terraform init
+terraform init -backend-config="bucket=<project-id>-tfstate"
+terraform plan
 terraform apply
 ```
 
-This creates the image registry, KMS key (HSM-backed, rotated every 90 days), Cloud SQL PostgreSQL 16 (daily backups kept for 7 days, point-in-time recovery, encrypted connections only), secrets, both Cloud Run services, the HTTPS load balancer with the **post-quantum SSL policy**, Cloud Armor, an uptime check and alerts.
+`terraform.tfvars` holds passwords: it is git-ignored, never commit it. State is in the private bucket above.
 
-The first `apply` stops at the Cloud Run services because the images don't exist yet. Push them (step 3), then run `terraform apply` again.
+## Local, all in one
 
-## 3. Push the first images
-
-```bash
-REPO=$(terraform output -raw image_repository)
-gcloud auth configure-docker asia-south1-docker.pkg.dev
-docker build -t $REPO/api:latest ../../backend && docker push $REPO/api:latest
-docker build -t $REPO/app:latest ../../app && docker push $REPO/app:latest
-terraform apply
-```
-
-## 4. Point your domain
-
-Create an **A record** for your domain pointing to `terraform output ip_address`. Google issues the HTTPS certificate automatically once DNS resolves (usually 15–60 minutes).
-
-To check post-quantum TLS is working, open the site in Chrome, open DevTools → **Security**, and look for `X25519MLKEM768` as the key exchange.
-
-## 5. Deploy from GitHub (optional, keyless)
-
-Set up Workload Identity Federation once, so GitHub can deploy without stored keys:
-
-```bash
-gcloud iam service-accounts create pt-deploy
-# Give it: roles/run.developer, roles/artifactregistry.writer, roles/iam.serviceAccountUser (on pt-api)
-gcloud iam workload-identity-pools create github --location=global
-gcloud iam workload-identity-pools providers create-oidc github --location=global --workload-identity-pool=github \
-  --issuer-uri=https://token.actions.githubusercontent.com \
-  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository \
-  --attribute-condition="assertion.repository=='projecttrackerindia/project-tracker'"
-```
-
-Then in GitHub → Settings → Variables, add `GCP_PROJECT_ID`, `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_DEPLOY_SERVICE_ACCOUNT`, and run the **Deploy** workflow from the Actions tab.
+`docker compose up --build` in the repository root runs the database, API and web app on http://localhost:8080.
 
 ## WhatsApp reminders (optional)
 
 1. Set up the WhatsApp Business Platform (Cloud API) in Meta Business Manager with a phone number.
-2. Get a template named **`timesheet_reminder`** approved (Utility category) with one body variable: the due time (for example "4:00 PM").
+2. Get a template named **`timesheet_reminder`** approved (Utility category) with one body variable: the due time.
 3. Set `whatsapp_phone_number_id` and `whatsapp_access_token` in `terraform.tfvars` and apply.
 
 Only people who add their number and turn on WhatsApp in their profile get messages.
-
-## Costs (rough, Mumbai, before free tiers)
-
-| Item | Approx. per month |
-|---|---|
-| Cloud SQL `db-custom-1-3840`, 10 GB SSD, backups | ₹4,500–5,500 |
-| Cloud Run API (1 instance always on) | ₹2,500–3,500 |
-| Load balancer + Cloud Armor | ₹2,000–2,500 |
-| KMS (HSM key) + Secret Manager + monitoring | under ₹500 |
-
-High availability for the database (`db_high_availability = true`) roughly doubles the database line. Check the Google Cloud pricing calculator for current rates.
-
-## Backups and restore
-
-Cloud SQL takes a backup every night at 3:00 AM IST and keeps 7. Point-in-time recovery lets you restore to any second in the last 7 days:
-
-```bash
-gcloud sql instances clone project-tracker-db project-tracker-db-restore --point-in-time "2026-12-20T10:00:00Z"
-```
-
-Test a restore once a quarter.

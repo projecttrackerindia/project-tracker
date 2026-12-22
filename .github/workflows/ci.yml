@@ -133,5 +133,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t pt-api ./backend
+      - run: docker build --target migrate -t pt-migrate ./backend
       - run: docker build -t pt-app ./app
       - run: docker build -t pt-site ./website

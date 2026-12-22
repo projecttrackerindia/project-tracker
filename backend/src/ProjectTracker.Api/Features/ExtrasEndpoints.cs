@@ -73,7 +73,7 @@ public static class ExtrasEndpoints
             audit.Log(me.UserId, "project.sample_created", "Project", p.Id);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { p.Id });
-        });
+        }).RequireRateLimiting("heavy");
 
         // Hours as CSV (opens in Excel and Google Sheets). Privacy rules decide whose rows are included.
         g.MapGet("/time/export.csv", async (DateOnly from, DateOnly to, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
@@ -100,7 +100,7 @@ public static class ExtrasEndpoints
             audit.Log(me.UserId, "time.exported", "Workspace", ws.Id, $"{from}..{to}");
             await db.SaveChangesAsync(ct);
             return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv; charset=utf-8", $"hours-{from:yyyy-MM-dd}-to-{to:yyyy-MM-dd}.csv");
-        });
+        }).RequireRateLimiting("heavy");
 
         // Bring tasks in from a spreadsheet (saved from Excel or Google Sheets as CSV).
         // Columns: Title, Assignee email, Due date (YYYY-MM-DD or DD/MM/YYYY), Estimate hours, Priority.
@@ -145,7 +145,7 @@ public static class ExtrasEndpoints
             audit.Log(me.UserId, "tasks.imported", "Project", project.Id, added.ToString());
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { added, errors });
-        });
+        }).RequireRateLimiting("heavy").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8 * 1024 * 1024));
     }
 }
 

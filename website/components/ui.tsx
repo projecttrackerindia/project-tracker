@@ -81,6 +81,15 @@ export function Browser({ src, alt, url = 'Project Tracker', light, priority }: 
   )
 }
 
+export function BrowserFrame({ children, url = 'Project Tracker' }: { children: ReactNode; url?: string }) {
+  return (
+    <div className="frame">
+      <div className="bar" aria-hidden="true"><i /><i /><i /><span><Icon name="lock" size={12} />{url}</span></div>
+      <div className="film">{children}</div>
+    </div>
+  )
+}
+
 export function Phone({ src, alt }: { src: string; alt: string }) {
   return <div className="phone"><Image src={src} alt={alt} width={900} height={1948} sizes="(max-width: 760px) 45vw, 300px" /></div>
 }

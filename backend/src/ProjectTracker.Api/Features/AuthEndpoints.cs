@@ -29,7 +29,8 @@ public static class AuthEndpoints
             var code = await codes.IssueAsync(req.Email, ct);
             if (code is not null)
             {
-                outbox.Queue(LoginCodeService.Normalize(req.Email), $"Your Project Tracker code: {code}", EmailTemplates.LoginCode(code));
+                // The code is only in the body (erased once sent), never the subject, which is kept with the outbox row.
+                outbox.Queue(LoginCodeService.Normalize(req.Email), "Your Project Tracker sign-in code", EmailTemplates.LoginCode(code));
                 await db.SaveChangesAsync(ct);
             }
             return Results.Accepted();
@@ -93,12 +94,18 @@ public static class AuthEndpoints
             var hash = TokenService.Hash(raw);
             var row = await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == hash, ct);
             if (row is null) return Results.Unauthorized();
-            if (row.RevokedAt is not null)
+            if (row.RevokedAt is { } revokedAt)
             {
-                // A used token came back: it was stolen. Sign that person out everywhere.
-                await db.RefreshTokens.Where(r => r.UserId == row.UserId && r.RevokedAt == null)
-                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
-                return Results.Unauthorized();
+                // Signed out, or the person was removed: just refuse.
+                if (row.ReplacedById is null) return Results.Unauthorized();
+                // Rotated moments ago: another tab renewed at the same time. Let this one through too.
+                if (revokedAt < DateTimeOffset.UtcNow.AddSeconds(-opts.RefreshReuseGraceSeconds))
+                {
+                    // A rotated token came back long after: it was stolen. Sign that person out everywhere.
+                    await db.RefreshTokens.Where(r => r.UserId == row.UserId && r.RevokedAt == null)
+                        .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+                    return Results.Unauthorized();
+                }
             }
             if (row.ExpiresAt < DateTimeOffset.UtcNow) return Results.Unauthorized();
 
@@ -106,8 +113,9 @@ public static class AuthEndpoints
             var member = await db.Members.FirstOrDefaultAsync(m => m.UserId == row.UserId && m.Status == MemberStatus.Active, ct);
             var user = await db.Users.FirstAsync(u => u.Id == row.UserId, ct);
             if (member is null) return Results.Unauthorized();
-            row.RevokedAt = DateTimeOffset.UtcNow;
-            var session = await IssueSessionAsync(http, db, tokens, opts, user, member, ct, row);
+            var inGrace = row.RevokedAt is not null;
+            row.RevokedAt ??= DateTimeOffset.UtcNow;
+            var session = await IssueSessionAsync(http, db, tokens, opts, user, member, ct, inGrace ? null : row);
             return Results.Ok(session);
         });
 
@@ -170,14 +178,56 @@ public static class Validation
     public static bool IsEmail(string? s) =>
         !string.IsNullOrWhiteSpace(s) && s.Length <= 320 && System.Net.Mail.MailAddress.TryCreate(s.Trim(), out var a) && a.Address == s.Trim();
 
-    public static string Clean(string? s, int max)
+    /// <summary>
+    /// Trims, caps the length and removes control characters. Short fields (300 characters or fewer: names, titles)
+    /// become a single line, so they can't break email subjects or headers; longer ones keep line breaks and tabs.
+    /// </summary>
+    public static string Clean(string? s, int max, bool? multiline = null)
     {
-        var t = (s ?? "").Trim();
-        return t.Length > max ? t[..max] : t;
+        var keepLines = multiline ?? max > 300;
+        var sb = new System.Text.StringBuilder((s ?? "").Length);
+        foreach (var c in (s ?? "").Replace("\r\n", "\n"))
+        {
+            if (c == '\n' || c == '\t') sb.Append(keepLines ? c : ' ');
+            else if (c == '\r') sb.Append(keepLines ? '\n' : ' ');
+            else if (!char.IsControl(c) && c is not ('\u2028' or '\u2029' or '\u202E' or '\u202D' or '\u2066' or '\u2067' or '\u2068' or '\u2069')) sb.Append(c);
+        }
+        var t = sb.ToString().Trim();
+        return t.Length > max ? t[..max].TrimEnd() : t;
     }
+
+    private static readonly System.Text.RegularExpressions.Regex HexColor = new("^#[0-9A-Fa-f]{6}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>Only plain #RRGGBB colours are stored; anything else falls back.</summary>
+    public static string Color(string? value, string fallback) => value is not null && HexColor.IsMatch(value) ? value.ToUpperInvariant() : fallback;
 
     public static IResult? Required(string? value, string field, string message) =>
         string.IsNullOrWhiteSpace(value) ? Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] }) : null;
+}
+
+/// <summary>
+/// IDs that arrive in a request body (people, teams, offices) must belong to the caller's workspace.
+/// The tenant filter scopes every query here, so a foreign ID simply isn't found.
+/// </summary>
+public static class Refs
+{
+    public static async Task<bool> MemberAsync(AppDbContext db, Guid? id, CancellationToken ct) =>
+        id is not { } v || await db.Members.AnyAsync(m => m.Id == v && m.Status != MemberStatus.Removed, ct);
+
+    public static async Task<List<Guid>> MembersAsync(AppDbContext db, IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var list = ids.Distinct().ToList();
+        return list.Count == 0 ? [] : await db.Members.Where(m => list.Contains(m.Id) && m.Status != MemberStatus.Removed).Select(m => m.Id).ToListAsync(ct);
+    }
+
+    public static async Task<bool> TeamAsync(AppDbContext db, Guid? id, CancellationToken ct) =>
+        id is not { } v || await db.Teams.AnyAsync(t => t.Id == v, ct);
+
+    public static async Task<bool> OfficeAsync(AppDbContext db, Guid? id, CancellationToken ct) =>
+        id is not { } v || await db.Offices.AnyAsync(o => o.Id == v, ct);
+
+    public static IResult Invalid(string field, string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 }
 
 public static class Seed

@@ -1,13 +1,22 @@
-# Copy to terraform.tfvars and fill in. Never commit terraform.tfvars (it holds passwords).
+# Copy to terraform.tfvars and fill in. Never commit terraform.tfvars: it holds passwords (.gitignore covers it).
 project_id  = "your-gcp-project"
-domain      = "app.yourcompany.in"
-site_domain = "yourcompany.in" # optional: the public website
-alert_email = "you@yourcompany.in"
+domain      = "app.projecttracker.in"
+site_domain = "projecttracker.in" # the public website; www. is added automatically
+alert_email = "support@projecttracker.in"
 
-smtp_host     = "email-smtp.ap-south-1.amazonaws.com"
+# Email for sign-in codes and weekly reports (see docs/GO-LIVE.md, step 4)
+smtp_host     = "smtp.example.com"
 smtp_user     = "SMTP_USERNAME"
 smtp_password = "SMTP_PASSWORD"
-email_from    = "Project Tracker <no-reply@yourcompany.in>"
+email_from    = "Project Tracker <no-reply@projecttracker.in>"
+
+# Budget alert (Billing → Account management shows the ID)
+# billing_account = "XXXXXX-XXXXXX-XXXXXX"
+# monthly_budget  = 20000
+
+# Bigger or safer later
+# db_high_availability = true
+# db_tier              = "db-custom-2-7680"
 
 # Optional WhatsApp reminders (Meta WhatsApp Business Cloud API, needs an approved "timesheet_reminder" template)
 # whatsapp_phone_number_id = "123456789012345"

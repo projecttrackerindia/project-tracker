@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { del, get, getToken, post } from '../api'
@@ -10,7 +10,7 @@ import { Avatar, Empty, Icon, Loading, Modal } from '../ui'
 function useChatHub(onMessage: (m: Message) => void, onDeleted: (id: string) => void) {
   const [hub, setHub] = useState<HubConnection | null>(null)
   const handlers = useRef({ onMessage, onDeleted })
-  handlers.current = { onMessage, onDeleted }
+  useLayoutEffect(() => { handlers.current = { onMessage, onDeleted } })
   useEffect(() => {
     const c = new HubConnectionBuilder().withUrl('/hubs/chat', { accessTokenFactory: () => getToken() ?? '' })
       .withAutomaticReconnect().configureLogging(LogLevel.Warning).build()

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { del, post, put } from '../api'
+import { FestivalThumb } from '../FestivalArt'
 import { Page } from '../Shell'
 import { fmtDate, fmtDay, isAdmin, parseDate, todayIso, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Festival, Holiday, Member, Office, Team } from '../types'
@@ -71,7 +72,7 @@ export function Holidays() {
       actions={isAdmin(me) && <button className="btn light" onClick={() => setAdding(true)}><Icon name="plus" />Add holiday</button>}>
       <div className="chips"><button className="chip" onClick={() => setY(y - 1)}>← {y - 1}</button><button className="chip on" aria-pressed="true">{y}</button><button className="chip" onClick={() => setY(y + 1)}>{y + 1} →</button></div>
       <div className="row">
-        <Section title="Days off" white style={{ flex: '2 1 520px' }}>
+        <Section title="Days off" white style={{ flex: '1 1 520px' }}>
           {!holidays ? <Loading rows={2} /> : holidays.length === 0 ? <Empty title="No holidays yet">Add your company's holiday list for the year.</Empty> : holidays.map(h => (
             <div key={h.id} className="card spread" style={{ border: '1px solid var(--line)', background: h.date < todayIso() ? 'var(--sand)' : undefined }}>
               <span><b>{h.name}</b> <span className="small muted">· {fmtDay(h.date)} · {h.officeId ? offices?.find(o => o.id === h.officeId)?.city ?? 'One office' : 'All offices'}</span></span>
@@ -79,10 +80,13 @@ export function Holidays() {
                 {isAdmin(me) && <button className="link-btn small" aria-label={`Remove ${h.name}`} onClick={() => { if (confirm(`Remove ${h.name} from the holiday list?`)) run(async () => { await del(`/holidays/${h.id}`); reload() }, 'Holiday removed.') }}>Remove</button>}</span>
             </div>))}
         </Section>
-        <Section title="Festival themes" style={{ flex: '1 1 340px' }}>
-          <p className="small muted" style={{ margin: 0 }}>On the day (and the day before), the header takes on the festival's colours for offices in those states. Late, due and done colours never change.</p>
+      </div>
+        <Section title="Festival themes">
+          <p className="small muted" style={{ margin: 0 }}>On the day (and the day before), the header shows the festival's scene and colours for offices in those states. Point at a picture to see it move. Late, due and done colours never change.</p>
+          <div className="fest-grid">
           {festivals?.map(f => (
             <div key={f.key} className="card">
+              <FestivalThumb festivalKey={f.key} />
               <div className="garland" style={{ position: 'static', height: 8, borderRadius: 8, overflow: 'hidden', marginBottom: 8 }}>{f.garland.map((c, i) => <span key={i} style={{ background: c, height: 8, borderRadius: 0 }} />)}</div>
               {isAdmin(me) && ws ? <SwitchRow title={f.name} desc={f.stateCodes.length ? `Offices in ${f.stateCodes.join(', ')}` : 'All offices'} checked={f.enabled}
                 onChange={on => run(async () => {
@@ -90,8 +94,8 @@ export function Holidays() {
                   setWs(await put('/workspace', { ...ws, disabledFestivals: disabled })); reloadF()
                 })} /> : <div><b>{f.name}</b><div className="small muted">{f.stateCodes.length ? `Offices in ${f.stateCodes.join(', ')}` : 'All offices'}</div></div>}
             </div>))}
+          </div>
         </Section>
-      </div>
       {adding && <AddHoliday offices={offices ?? []} festivals={festivals ?? []} onClose={() => setAdding(false)} onDone={reload} />}
     </Page>
   )

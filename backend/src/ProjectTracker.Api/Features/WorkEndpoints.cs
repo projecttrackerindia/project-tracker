@@ -98,7 +98,9 @@ public static class WorkEndpoints
             if (Validation.Required(req.Name, "name", "Give the project a name.") is { } bad) return bad;
             if (req.StartDate is { } s && req.EndDate is { } e && e < s) return Results.ValidationProblem(new Dictionary<string, string[]> { ["endDate"] = ["The end date is before the start."] });
 
+            if (!await Refs.MemberAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "That person isn't in this workspace.");
             var name = Validation.Clean(req.Name, 120);
+            if (name.Length == 0) return Refs.Invalid("name", "Give the project a name.");
             var baseKey = new string(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]))
                 .Where(char.IsAsciiLetterOrDigit).Take(3).ToArray());
             if (baseKey.Length < 2) baseKey = (new string(name.Where(char.IsAsciiLetter).ToArray()).ToUpperInvariant() + "PRJ")[..3];
@@ -109,12 +111,12 @@ public static class WorkEndpoints
             var p = new Project
             {
                 Name = name, Key = key, Goal = Validation.Clean(req.Goal, 300),
-                Color = req.Color ?? ProjectColors[count % ProjectColors.Length],
+                Color = Validation.Color(req.Color, ProjectColors[count % ProjectColors.Length]),
                 LeadMemberId = req.LeadMemberId ?? me.Id, StartDate = req.StartDate, EndDate = req.EndDate,
                 HoursBudget = req.HoursBudget is > 0 ? req.HoursBudget : null,
             };
             var memberIds = (req.MemberIds ?? []).Append(p.LeadMemberId!.Value).Append(me.Id).Distinct().ToList();
-            var valid = await db.Members.Where(m => memberIds.Contains(m.Id) && m.Status != MemberStatus.Removed).Select(m => m.Id).ToListAsync(ct);
+            var valid = await Refs.MembersAsync(db, memberIds, ct);
             p.Members = valid.Select(id => new ProjectMember { MemberId = id }).ToList();
             db.Projects.Add(p);
             if (req.CreateChat)
@@ -130,15 +132,17 @@ public static class WorkEndpoints
             var p = await db.Projects.Include(x => x.Members).FirstOrDefaultAsync(x => x.Id == id, ct);
             if (p is null) return Results.NotFound();
             if (!me.IsAdmin && p.LeadMemberId != me.Id) return Results.Forbid();
-            if (!string.IsNullOrWhiteSpace(req.Name)) p.Name = Validation.Clean(req.Name, 120);
+            if (!await Refs.MemberAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "That person isn't in this workspace.");
+            if (Validation.Clean(req.Name, 120) is { Length: > 0 } newName) p.Name = newName;
             p.Goal = Validation.Clean(req.Goal ?? p.Goal, 300);
-            p.Color = req.Color ?? p.Color;
+            p.Color = Validation.Color(req.Color, p.Color);
             p.LeadMemberId = req.LeadMemberId ?? p.LeadMemberId;
             p.StartDate = req.StartDate ?? p.StartDate; p.EndDate = req.EndDate ?? p.EndDate;
+            if (p.StartDate is { } ps && p.EndDate is { } pe && pe < ps) return Refs.Invalid("endDate", "The end date is before the start.");
             p.HoursBudget = req.HoursBudget is > 0 ? req.HoursBudget : req.HoursBudget == 0 ? null : p.HoursBudget;
             if (req.MemberIds is { } ids)
             {
-                var keep = ids.Append(p.LeadMemberId!.Value).Distinct().ToHashSet();
+                var keep = (await Refs.MembersAsync(db, ids.Append(p.LeadMemberId!.Value), ct)).ToHashSet();
                 p.Members.RemoveAll(m => !keep.Contains(m.MemberId));
                 foreach (var mid in keep.Where(k => p.Members.All(m => m.MemberId != k))) p.Members.Add(new ProjectMember { MemberId = mid });
                 var chat = await db.Conversations.Include(c => c.Members).FirstOrDefaultAsync(c => c.ProjectId == p.Id, ct);
@@ -338,7 +342,7 @@ public static class WorkEndpoints
                 await notify.NotifyAsync(who, "comment", $"New comment on {t.Title}", t.Project!.Name, $"/tasks/{t.Id}", ct: ct);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new CommentDto(c.Id, c.AuthorMemberId, body, c.CreatedAt));
-        });
+        }).RequireRateLimiting("chat");
 
         g.MapPost("/tasks/{id:guid}/dependencies/{dependsOn:guid}", async (Guid id, Guid dependsOn, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {

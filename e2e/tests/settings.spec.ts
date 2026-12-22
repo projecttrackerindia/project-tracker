@@ -68,3 +68,16 @@ test('members cannot open admin-only settings', async ({ page }) => {
   await page.goto('/projects/new')
   await expect(page.getByText('Only leads and admins can create projects')).toBeVisible()
 })
+
+test('a festival brings its animated scene, which can be paused and stays paused', async ({ page }) => {
+  const t = await seedTeam('festival')
+  const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
+  await t.owner.call('POST', '/holidays', { name: 'Diwali', date: today, officeId: null, isDayOff: true, festivalKey: 'diwali' })
+  await signInUI(page, t.emails.dev)
+  await expect(page.getByText('Happy Diwali')).toBeVisible()
+  await expect(page.locator('[data-festival="diwali"] svg')).toBeVisible()
+  await page.getByRole('button', { name: 'Pause festival animation' }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Play festival animation' })).toBeVisible()
+  await expect(page.locator('.fa.paused')).toHaveCount(1)
+})

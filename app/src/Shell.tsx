@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, Suspense, lazy } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { get } from './api'
 import { firstName, useAuth, useFestival } from './lib'
@@ -133,19 +133,25 @@ function MeMenu() {
   )
 }
 
+// Loaded only on festival days, so it costs nothing the rest of the year.
+const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
+
 export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
   eyebrow?: ReactNode; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; compact?: boolean
 }) {
   const festival = useFestival()
+  const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
+  const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
   const unread = useUnread()
   useEffect(() => { if (typeof title === 'string') document.title = `${title} · Project Tracker` }, [title])
   return (
     <>
       <a href="#main" className="sr-only">Skip to content</a>
-      <header className={'hdr' + (compact ? ' compact' : '')}>
+      <header className={'hdr' + (compact ? ' compact' : '') + (festival ? ' festive' : '')}>
         {festival && <>
           <div className="festival-pattern" style={{ backgroundImage: `radial-gradient(${festival.pattern} 2px, transparent 2.5px)`, backgroundSize: '26px 26px' }} />
           <div className="garland" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <span key={i} style={{ background: festival.garland[i % festival.garland.length] }} />)}</div>
+          <Suspense fallback={null}><FestivalScene festivalKey={festival.key} paused={still} /></Suspense>
         </>}
         <div className="hdr-row">
           <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
@@ -160,7 +166,9 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
         {(title || eyebrow) && (
           <div className="hero">
             <div className="hero-text">
-              {festival && <span className="eyebrow greeting" style={{ fontWeight: 600 }}>{festival.greeting}</span>}
+              {festival && <span className="eyebrow greeting" style={{ fontWeight: 600 }}>{festival.greeting}
+                <button type="button" onClick={toggleStill} aria-label={still ? 'Play festival animation' : 'Pause festival animation'} title={still ? 'Play animation' : 'Pause animation'}>
+                  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">{still ? <path d="M2 0.5 9 5 2 9.5Z" /> : <path d="M1.5 0.5h2.4v9H1.5zM6.1 0.5h2.4v9H6.1z" />}</svg></button></span>}
               {eyebrow && <span className="eyebrow"><span className="dot" />{eyebrow}</span>}
               {title && <h1>{title}</h1>}
               {subtitle && <p>{subtitle}</p>}

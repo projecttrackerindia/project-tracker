@@ -1,5 +1,6 @@
 import Link from 'next/link'
-import { Browser, Cta, Faq, Footer, Header, Icon, Phone, Ticks } from '@/components/ui'
+import { FestivalFilm } from '@/components/FestivalFilm'
+import { Browser, BrowserFrame, Cta, Faq, Footer, Header, Icon, Phone, Ticks } from '@/components/ui'
 import { mailSupport, PLANS, SITE } from '@/lib/site'
 
 const FESTIVALS: [string, string[]][] = [
@@ -123,10 +124,10 @@ export default function Home() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
               <span className="kicker">A little joy</span>
               <h2 style={{ fontSize: 'clamp(34px, 4.4vw, 54px)', fontWeight: 800 }}>Your app celebrates with you.</h2>
-              <p className="muted" style={{ fontSize: 18 }}>On festival days the app dresses up for each office&apos;s state: Onam in Kochi, Pongal in Chennai, Durga Puja in Kolkata. Late, due and done colours never change, so nothing gets confusing. Anyone can turn it off.</p>
+              <p className="muted" style={{ fontSize: 18 }}>On festival days the app dresses up, with its own animated scene, for each office&apos;s state: Onam in Kochi, Pongal in Chennai, Durga Puja in Kolkata. Late, due and done colours never change, so nothing gets confusing. Anyone can turn it off.</p>
               <div className="swatches">{FESTIVALS.map(([n, c]) => <span key={n}><b>{c.map(x => <i key={x} style={{ background: x }} />)}</b>{n}</span>)}</div>
             </div>
-            <Browser src="/screens/home-christmas.webp" alt="The home screen with the Christmas theme: a red, green and white garland and a Merry Christmas greeting" />
+            <BrowserFrame><FestivalFilm /></BrowserFrame>
           </div>
         </section>
 

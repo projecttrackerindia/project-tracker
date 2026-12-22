@@ -29,7 +29,7 @@ public static class InsightEndpoints
             var dueWeek = await db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= weekStart.AddDays(6))
                 .OrderBy(t => t.DueDate).Select(t => t.DueDate).ToListAsync(ct);
             var projects = await WorkEndpoints.ProjectDtosAsync(db, db.Projects.Where(p => p.ArchivedAt == null).OrderBy(p => p.EndDate), today, ct);
-            var report = await reports.BuildAsync(ws, weekStart, today, ct);
+            var report = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct), visible.Select(v => v.Id).ToHashSet());
 
             var running = await db.RunningTimers.AsNoTracking().Join(db.Tasks, r => r.TaskId, t => t.Id, (r, t) => new { r.MemberId, t.Title }).ToListAsync(ct);
             var inProgress = await db.Tasks.AsNoTracking().Where(t => t.Status == TaskStatus.InProgress && t.AssigneeMemberId != null)
@@ -109,7 +109,7 @@ public static class InsightEndpoints
             var report = await reports.BuildAsync(ws, WorkCalendar.WeekStart(weekStart ?? today), today, ct);
             var all = await db.Members.AsNoTracking().ToListAsync(ct);
             // The preview shows only people this viewer may see.
-            report = report with { People = report.People.Where(p => HoursPrivacy.CanSee(ws, me.Member!, all.First(m => m.Id == p.MemberId), all)).ToList() };
+            report = WeeklyReportService.Restrict(report, all.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all)).Select(m => m.Id).ToHashSet());
             return Results.Ok(new { report, html = WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? "") });
         });
 
@@ -123,7 +123,7 @@ public static class InsightEndpoints
             outbox.Queue(email, "[Test] Weekly report", WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? ""));
             await db.SaveChangesAsync(ct);
             return Results.Accepted();
-        });
+        }).RequireRateLimiting("heavy");
 
         // ---------- Privacy (India's DPDP Act: access, correction, erasure) ----------
         g.MapGet("/me/export", async (CurrentMember me, AppDbContext db, IFieldCipher cipher, Audit audit, CancellationToken ct) =>
@@ -153,9 +153,9 @@ public static class InsightEndpoints
                 leave, messages, comments,
                 notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).ToListAsync(ct),
                 consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),
-                activity = await db.AuditLogs.AsNoTracking().Where(a => a.ActorUserId == me.UserId).OrderByDescending(a => a.CreatedAt).Take(500).ToListAsync(ct),
+                activity = await db.AuditLogs.AsNoTracking().Where(a => a.ActorUserId == me.UserId && a.WorkspaceId == me.WorkspaceId).OrderByDescending(a => a.CreatedAt).Take(500).ToListAsync(ct),
             });
-        });
+        }).RequireRateLimiting("heavy");
 
         g.MapPost("/me/delete-request", async (CurrentMember me, AppDbContext db, Notifier notify, Audit audit, CancellationToken ct) =>
         {
@@ -165,7 +165,7 @@ public static class InsightEndpoints
             audit.Log(me.UserId, "privacy.erasure_requested", "User", me.UserId);
             await db.SaveChangesAsync(ct);
             return Results.Accepted();
-        });
+        }).RequireRateLimiting("heavy");
 
         g.MapGet("/audit", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {

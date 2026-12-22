@@ -39,7 +39,7 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
         name: mode === 'signup' || invited ? name || undefined : undefined, workspaceName: mode === 'signup' ? team : undefined,
       })
       const next = params.get('next')
-      afterSignIn.path = mode === 'signup' ? '/welcome' : next && next.startsWith('/') && !next.startsWith('//') ? next : '/'
+      afterSignIn.path = mode === 'signup' ? '/welcome' : next && next.startsWith('/') && !/^\/[/\\]/.test(next) ? next : '/'
       signedIn(s)
     } catch (err) {
       if (err instanceof ApiError && err.code === 'NO_ACCOUNT') {

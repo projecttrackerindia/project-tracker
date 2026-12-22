@@ -1,0 +1,186 @@
+# Going live
+
+The steps to put Project Tracker on the internet for the first time, in order. Each step says **who** does it:
+
+- **Owner**: needs your accounts, money, a legal decision or a login only you have.
+- **Engineer**: whoever runs the commands (can be you, following along). Everything runs from
+  **Google Cloud Shell** (console.cloud.google.com → the `>_` button), which already has `gcloud`,
+  `terraform`, `docker` and `git`, so nothing needs installing.
+
+Plan for about half a day, plus up to 48 hours for DNS and email checks to settle.
+
+---
+
+## 1. Google Cloud project and billing (Owner)
+
+1. Create a Google Cloud project, e.g. `projecttracker-prod`, at console.cloud.google.com.
+2. Attach a billing account (Billing → Link a billing account). Note the billing account ID for the budget alert.
+3. If the project is under a Google Workspace organisation with the *Domain restricted sharing* policy,
+   allow `allUsers` as Cloud Run invoker for this project (the load balancer needs it; the services still
+   accept traffic only from the load balancer).
+
+## 2. Domain (Owner)
+
+You need `projecttracker.in` at a registrar (GoDaddy, Namecheap, BigRock, Google/Squarespace, Cloudflare…),
+with access to its DNS settings. The DNS records themselves come in step 7.
+
+## 3. Mailbox for support@projecttracker.in (Owner)
+
+`support@projecttracker.in` appears across the product, website, alerts and legal pages, so it must receive
+mail. Use Google Workspace or Zoho Mail; add the MX records they give you.
+
+## 4. Email sending for sign-in codes and reports (Owner, then Engineer)
+
+Pick a sending service with servers in India or nearby: **Amazon SES** (India region), **Zoho ZeptoMail**
+or **SendGrid**. Then:
+
+1. Verify the domain `projecttracker.in` in that service.
+2. Add at your DNS provider:
+   - **SPF** (TXT on `projecttracker.in`): one record only, combining your mailbox and sender, e.g.
+     `v=spf1 include:_spf.google.com include:amazonses.com ~all`
+   - **DKIM**: the CNAME/TXT records the sender gives you (and the ones your mailbox provider gives you).
+   - **DMARC** (TXT on `_dmarc.projecttracker.in`): `v=DMARC1; p=none; rua=mailto:support@projecttracker.in`.
+     After 2–4 weeks of clean reports change `p=none` to `p=quarantine`.
+3. Ask the service to move you out of its sandbox (SES) so you can send to anyone.
+4. Create SMTP credentials. You'll put the host, username and password in `terraform.tfvars` (step 6).
+   Sign-in codes arrive from `no-reply@projecttracker.in`.
+
+## 5. Terraform state bucket (Engineer)
+
+First `git clone https://github.com/projecttrackerindia/project-tracker && cd project-tracker` in Cloud Shell.
+
+In every command below, `REGION` is the `region` default in `infra/terraform/variables.tf` (an India
+region). Set it once per Cloud Shell session:
+
+```bash
+REGION=$(sed -n '/variable "region"/,/}/s/.*default *= *"\(.*\)"/\1/p' infra/terraform/variables.tf)
+gcloud config set project projecttracker-prod
+gcloud services enable storage.googleapis.com
+gcloud storage buckets create gs://projecttracker-prod-tfstate --location=$REGION \
+  --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://projecttracker-prod-tfstate --versioning
+```
+
+The state contains the generated database password and keys: only project owners should have access.
+
+## 6. Create the cloud resources (Engineer)
+
+```bash
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars    # fill in: project, domains, SMTP, billing account
+terraform init -backend-config="bucket=projecttracker-prod-tfstate"
+
+# a) The registry first, so the first images have somewhere to go (also turns on the needed APIs)
+terraform apply -target=google_artifact_registry_repository.images -target=google_project_service.apis
+
+# b) Build and push the first images (Cloud Shell has docker)
+REPO=$REGION-docker.pkg.dev/projecttracker-prod/project-tracker
+gcloud auth configure-docker $REGION-docker.pkg.dev
+cd ../..
+docker build -t $REPO/api:initial --target api ./backend && docker push $REPO/api:initial
+docker build -t $REPO/migrate:initial --target migrate ./backend && docker push $REPO/migrate:initial
+docker build -t $REPO/app:initial ./app && docker push $REPO/app:initial
+docker build -t $REPO/site:initial --build-arg NEXT_PUBLIC_APP_URL=https://app.projecttracker.in \
+  --build-arg NEXT_PUBLIC_SITE_URL=https://projecttracker.in ./website && docker push $REPO/site:initial
+
+# c) Everything else (takes 15–25 minutes; the database is the slow part)
+cd infra/terraform
+terraform apply -var image_tag=initial
+
+# d) Create the database tables
+gcloud run jobs execute pt-migrate --region $REGION --wait
+```
+
+Afterwards `terraform output` shows the IP address, the DNS records and the GitHub variables.
+
+## 7. DNS records (Owner)
+
+From `terraform output dns_records`, create **A records** pointing to the load balancer IP:
+
+| Name | Type | Value |
+|---|---|---|
+| `app.projecttracker.in` | A | *ip_address* |
+| `projecttracker.in` | A | *ip_address* |
+| `www.projecttracker.in` | A | *ip_address* |
+
+Optional but recommended, a CAA record on `projecttracker.in` limiting who may issue certificates:
+`0 issue "pki.goog"` and `0 issue "letsencrypt.org"`.
+
+Google issues the HTTPS certificate once all names resolve: 15–60 minutes, occasionally longer. Check
+with `gcloud compute ssl-certificates list` until the status is `ACTIVE`.
+
+## 8. Keyless deploys from GitHub (Owner, then Engineer)
+
+1. GitHub → repository **Settings → Environments → New environment** named `production`.
+   - **Required reviewers:** yourself (every deploy then waits for your click).
+   - **Deployment branches:** `main` only.
+2. Add these **environment variables** with the values from `terraform output github_variables`:
+   `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DEPLOY_SERVICE_ACCOUNT`,
+   `APP_DOMAIN`, `SITE_DOMAIN`. No secrets are needed: GitHub signs in to Google with short-lived tokens.
+3. Merge the pull request to `main`. CI runs, then **Deploy to production** waits for your approval,
+   builds, scans, migrates, rolls out, smoke-tests and rolls back by itself if something fails.
+
+## 9. First checks (Engineer)
+
+- `https://app.projecttracker.in/health` says `Healthy`.
+- `https://projecttracker.in` shows the website; `http://` redirects to `https://`.
+- Chrome DevTools → **Security** shows the key exchange `X25519MLKEM768` (post-quantum).
+- securityheaders.com gives the app an A or A+.
+- A sign-in code arrives within a minute and isn't in spam. In Gmail, *Show original* shows SPF, DKIM and DMARC as PASS.
+- Cloud Monitoring → Alerting shows the policies, and the notification channel email was confirmed
+  (Google sends a verification mail to support@projecttracker.in).
+
+## 10. First admin account (Owner)
+
+Open `https://app.projecttracker.in`, sign up with your own work email and your company's name. The
+first person to create a workspace is its **Owner**. Then: Settings → offices and holidays, invite your
+leads and team, create the first project (or open the sample and archive it later).
+
+## 11. Legal and DPDP Act items (Owner)
+
+Not legal advice: have a lawyer check these before you charge customers.
+
+- **Privacy policy and terms** (in the app under Help → Privacy / Terms, and on the website): review with
+  a lawyer; add the company's legal name and registered address (a registered office address is
+  required, but no data-centre location needs to be published).
+- **Grievance Officer:** name a person and publish their name with `support@projecttracker.in`, and answer
+  complaints within the time the DPDP Rules set.
+- **Data breach plan:** who decides, and how you notify the Data Protection Board and affected people
+  without delay (docs/RUNBOOK.md, "Security incident").
+- **Customer agreement / DPA:** customers are the data fiduciaries for their staff's data and Project
+  Tracker is their processor; a short data processing agreement for paid plans helps sales.
+- **Retention:** the app already deletes sign-in codes, sessions, sent emails, read notifications and old
+  audit entries on a schedule (docs/PRIVACY.md); state the same periods in the privacy policy.
+- **GST registration and invoicing** before the first paid plan (billing runs by email to support@ for now).
+
+## 12. After launch (Owner + Engineer)
+
+- Week 1: watch Cloud Armor logs for requests the OWASP rules *would* block (Network Security → Cloud
+  Armor → `pt-edge` → logs). If only attacks show up, set `armor_enforce_owasp = true` and apply.
+- Week 2–4: tighten DMARC to `p=quarantine`.
+- When paying customers depend on it: `db_high_availability = true` (automatic database failover).
+- Every quarter: try a restore into a scratch instance (docs/RUNBOOK.md, "Restore the database").
+
+---
+
+## Monthly cost at small scale (rough estimates, before free tiers and GST)
+
+For a few hundred users, in one India region. Google's prices change; check the
+[pricing calculator](https://cloud.google.com/products/calculator) before you budget.
+
+| Item | Approx. per month |
+|---|---|
+| Cloud SQL PostgreSQL, 1 vCPU / 3.75 GB, 10 GB SSD, backups | ₹5,000–6,000 |
+| ↳ with the standby for automatic failover (`db_high_availability`) | +₹5,000–6,000 |
+| Cloud Run API, 1 instance always on (1 vCPU, 1 GB) | ₹4,000–4,700 |
+| Cloud Run web app (1 warm instance) and website (scales to zero) | ₹500–1,000 |
+| Load balancer (2 forwarding rules) + edge cache | ₹1,600–2,200 |
+| Cloud Armor (policy, rules, requests) | ₹1,700–2,200 |
+| Cloud KMS HSM key, Secret Manager, Artifact Registry | ₹300–900 |
+| Logging and monitoring (mostly within free allowance) | ₹0–500 |
+| **Google Cloud total** | **about ₹13,000–17,000** (₹18,000–23,000 with failover) |
+| Email sending (SES/ZeptoMail, a few thousand emails) | under ₹500 |
+| Mailbox for support@ (Workspace/Zoho, 1 user) | ₹100–150 per user |
+| Domain `projecttracker.in` | about ₹800–1,000 a year |
+
+The budget alert defaults to ₹20,000 a month (`monthly_budget`), with emails at 50%, 90% and 100%.

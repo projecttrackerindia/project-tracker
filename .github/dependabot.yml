@@ -19,3 +19,16 @@ updates:
   - package-ecosystem: docker
     directory: /app
     schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /website
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: /website
+    schedule: { interval: weekly }
+    groups:
+      site: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: /e2e
+    schedule: { interval: weekly }
+    groups:
+      e2e: { patterns: ["*"] }

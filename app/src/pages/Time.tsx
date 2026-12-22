@@ -11,7 +11,7 @@ const SHEET_TONE: Record<string, string> = { Draft: 'yellow', Submitted: 'lavend
 const SHEET_LABEL: Record<string, string> = { Draft: 'Not sent', Submitted: 'Waiting for approval', Approved: 'Approved', Returned: 'Sent back' }
 
 function useElapsed(startedAt?: string) {
-  const [now, setNow] = useState(Date.now())
+  const [now, setNow] = useState(() => Date.now())
   useEffect(() => { if (!startedAt) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [startedAt])
   if (!startedAt) return ''
   const s = Math.max(0, Math.floor((now - new Date(startedAt).getTime()) / 1000))

@@ -217,3 +217,7 @@ footer .brand { color: var(--ink); }
   .phone-only { display: block; }
   .strip > div, .tile { min-height: 0; }
 }
+.film { position: relative; }
+.film video { display: block; width: 100%; height: auto; aspect-ratio: 8 / 5; border-radius: 12px; background: #111; }
+.film-toggle { position: absolute; right: 12px; bottom: 12px; width: 40px; height: 40px; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(17,17,17,.82); color: #fff; cursor: pointer; }
+.film-toggle:focus-visible { outline: 3px solid #cdbdff; outline-offset: 2px; }

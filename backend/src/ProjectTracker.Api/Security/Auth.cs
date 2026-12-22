@@ -22,6 +22,10 @@ public sealed class AuthOptions
     public int CodeMaxAttempts { get; set; } = 5;
     public int CodesPerWindow { get; set; } = 5;
     public int CodeWindowMinutes { get; set; } = 15;
+    /// <summary>Wrong codes allowed per address per hour, across all its codes. Caps guessing at a few hundred tries a day.</summary>
+    public int CodeMaxFailuresPerHour { get; set; } = 10;
+    /// <summary>Two tabs renewing at the same moment both present the same refresh token; the second is let through for this long.</summary>
+    public int RefreshReuseGraceSeconds { get; set; } = 30;
     public bool SecureCookies { get; set; } = true;
 }
 
@@ -114,6 +118,9 @@ public sealed class LoginCodeService(AppDbContext db, AuthOptions options, TimeP
             .Where(c => c.Email == email && c.ConsumedAt == null && c.ExpiresAt > now)
             .OrderByDescending(c => c.CreatedAt).FirstOrDefaultAsync(ct);
         if (row is null || row.Attempts >= options.CodeMaxAttempts) return false;
+        var hourAgo = now.AddHours(-1);
+        var recentFailures = await db.LoginCodes.Where(c => c.Email == email && c.CreatedAt > hourAgo).SumAsync(c => c.Attempts, ct);
+        if (recentFailures >= options.CodeMaxFailuresPerHour) return false;
 
         var ok = code.Length == 6 && code.All(char.IsAsciiDigit)
             && CryptographicOperations.FixedTimeEquals(HashCode(code, row.Salt), row.CodeHash);

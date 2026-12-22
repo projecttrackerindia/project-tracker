@@ -91,6 +91,7 @@ export default function Tasks() {
       actions={<>
         <Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn light"><Icon name="plus" />New task</Link>
         {project && (isAdmin(me) || project.leadMemberId === me?.memberId) && <ProjectActions project={project} onChanged={reloadProjects} />}
+        {!project && isLead(me) && <ArchivedProjects onChanged={reloadProjects} />}
       </>} compact>
       <FilterBar projects={projects ?? []} view="list" />
       {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} mine={!!params.get('mine')} onAdded={t => setData(l => [t, ...(l ?? [])])} />}
@@ -127,6 +128,24 @@ export default function Tasks() {
 }
 
 export { STATUSES, STATUS_TONE }
+
+function ArchivedProjects({ onChanged }: { onChanged: () => void }) {
+  const [open, setOpen] = useState(false)
+  const { data, reload } = useData<Project[]>(open ? '/projects?archived=true' : null)
+  const { me } = useAuth()
+  const { run, busy } = useAction()
+  return <>
+    <button className="btn on-dark-ghost" onClick={() => setOpen(true)}>Archived</button>
+    {open && <Modal title="Archived projects" onClose={() => setOpen(false)}>
+      {!data ? <Loading rows={2} /> : data.length === 0 ? <p className="muted" style={{ margin: 0 }}>Nothing archived. Archived projects keep their tasks and hours.</p> : data.map(p => (
+        <div key={p.id} className="card spread" style={{ border: '1px solid var(--line)' }}>
+          <span><b>{p.name}</b> <span className="small muted">· {p.openTasks + p.doneTasks} tasks · {hrs(p.loggedHours)}</span></span>
+          {(isAdmin(me) || p.leadMemberId === me?.memberId) && <button className="btn small ghost" disabled={busy}
+            onClick={() => run(async () => { await post(`/projects/${p.id}/archive?restore=true`); reload(); onChanged() }, `${p.name} is back.`)}>Restore</button>}
+        </div>))}
+    </Modal>}
+  </>
+}
 
 /** Type a title and press Enter: the fastest way to capture work. */
 function QuickAdd({ projects, projectId, mine, onAdded }: { projects: Project[]; projectId?: string; mine: boolean; onAdded: (t: Task) => void }) {

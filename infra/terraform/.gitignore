@@ -2,4 +2,4 @@ terraform.tfvars
 .terraform/
 *.tfstate
 *.tfstate.*
-.terraform.lock.hcl
+# Keep .terraform.lock.hcl in git so everyone uses the same provider versions.
