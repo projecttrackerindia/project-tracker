@@ -56,6 +56,7 @@ test('an invited person joins from the email link and sets their name', async ({
   await page.getByLabel('6-digit code').fill(await codeFor(email, t))
   await page.getByLabel('Your name').fill('Neha Gupta')
   await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).not.toHaveURL(/\/sign-in/)
   await page.goto('/my-work')
   await expect(page.getByRole('heading', { name: /Neha\./ })).toBeVisible()
 })
