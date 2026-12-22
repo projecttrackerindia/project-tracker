@@ -1,0 +1,172 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { get } from './api'
+import { firstName, useAuth, useFestival } from './lib'
+import { Avatar, Icon } from './ui'
+
+const TABS = [
+  { to: '/', label: 'Home', icon: 'home', end: true },
+  { to: '/my-work', label: 'My work', icon: 'user' },
+  { to: '/tasks', label: 'Tasks', icon: 'list' },
+  { to: '/time', label: 'Time', icon: 'clock' },
+  { to: '/messages', label: 'Messages', icon: 'chat' },
+  { to: '/report', label: 'Report', icon: 'chart' },
+]
+
+interface SearchResults {
+  tasks: { id: string; key: string; title: string; status: string; color: string }[]
+  projects: { id: string; name: string; key: string; color: string }[]
+  people: { id: string; name: string; title: string; avatarColor: string }[]
+}
+
+function Search() {
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState(false)
+  const [res, setRes] = useState<SearchResults | null>(null)
+  const [active, setActive] = useState(0)
+  const nav = useNavigate()
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (q.trim().length < 2) { setRes(null); return }
+    const t = setTimeout(() => get<SearchResults>('/search?q=' + encodeURIComponent(q.trim())).then(setRes).catch(() => setRes(null)), 180)
+    return () => clearTimeout(t)
+  }, [q])
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const key = (e: KeyboardEvent) => {
+      if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !(e.target as HTMLElement).closest('input,textarea'))) {
+        e.preventDefault(); setOpen(true); box.current?.querySelector('input')?.focus()
+      }
+    }
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', key) }
+  }, [])
+
+  const links = res ? [
+    ...res.tasks.map(t => ({ to: `/tasks/${t.id}`, node: <><span style={{ width: 10, height: 10, borderRadius: 3, background: t.color }} /><span className="small muted">{t.key}</span>{t.title}</> })),
+    ...res.projects.map(p => ({ to: `/tasks?project=${p.id}`, node: <><span style={{ width: 10, height: 10, borderRadius: 3, background: p.color }} />{p.name}</> })),
+    ...res.people.map(p => ({ to: `/tasks?assignee=${p.id}`, node: <><Avatar name={p.name} color={p.avatarColor} size={24} />{p.name}<span className="small muted">{p.title}</span></> })),
+  ] : []
+  const go = (to: string) => { setOpen(false); setQ(''); nav(to) }
+
+  return (
+    <div ref={box} style={{ position: 'relative' }}>
+      <label className={'search' + (open ? ' open' : '')} onClick={() => setOpen(true)}>
+        <Icon name="search" size={16} />
+        <input value={q} placeholder="Search tasks, people" aria-label="Search tasks, projects and people"
+          onFocus={() => setOpen(true)} onChange={e => { setQ(e.target.value); setActive(0) }}
+          onKeyDown={e => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, links.length - 1)) }
+            if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)) }
+            if (e.key === 'Enter' && links[active]) go(links[active].to)
+            if (e.key === 'Escape') setOpen(false)
+          }} />
+      </label>
+      {open && res && (
+        <div className="search-results" role="listbox">
+          {links.length === 0 && <p className="muted small" style={{ margin: 12 }}>Nothing matches “{q}”.</p>}
+          {res.tasks.length > 0 && <h4>Tasks</h4>}
+          {links.map((l, i) => (
+            <div key={l.to + i}>
+              {i === res.tasks.length && res.projects.length > 0 && <h4>Projects</h4>}
+              {i === res.tasks.length + res.projects.length && res.people.length > 0 && <h4>People</h4>}
+              <a href={l.to} className={i === active ? 'active' : ''} onClick={e => { e.preventDefault(); go(l.to) }} role="option" aria-selected={i === active}>{l.node}</a>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function useUnread() {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    let live = true
+    const load = () => get<{ unread: number }>('/notifications?kind=__count').then(r => live && setN(r.unread)).catch(() => {})
+    load()
+    const t = setInterval(load, 60000)
+    return () => { live = false; clearInterval(t) }
+  }, [])
+  return n
+}
+
+function MeMenu() {
+  const { me, workspaces, signOut, switchTo } = useAuth()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [])
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button className="me-btn" style={{ background: me?.avatarColor ?? 'var(--yellow)', border: 0, cursor: 'pointer' }}
+        aria-haspopup="menu" aria-expanded={open} aria-label="Your menu" onClick={() => setOpen(o => !o)}>
+        {firstName(me?.name).slice(0, 2) || 'You'}
+      </button>
+      {open && (
+        <div className="search-results" role="menu" style={{ width: 260 }}>
+          <div style={{ padding: '8px 10px 10px' }}><div style={{ fontWeight: 700 }}>{me?.name}</div><div className="small muted">{me?.email}</div></div>
+          {[['/settings/profile', 'Your profile'], ['/leave', 'Leave & time off'], ['/org', 'Org chart'], ['/holidays', 'Holidays & festivals'], ['/notifications', 'Notifications'], ['/settings', 'Settings'], ['/settings/privacy', 'Privacy & your data'], ['/help', 'Help & support']].map(([to, label]) => (
+            <Link key={to} to={to} role="menuitem" onClick={() => setOpen(false)}>{label}</Link>
+          ))}
+          {workspaces.length > 1 && <h4>Switch workspace</h4>}
+          {workspaces.length > 1 && workspaces.map(w => (
+            <a key={w.id} href="#" role="menuitem" onClick={e => { e.preventDefault(); if (w.id !== me?.workspaceId) switchTo(w.id) }}>
+              {w.name}{w.id === me?.workspaceId && <span className="small muted">· current</span>}
+            </a>
+          ))}
+          <a href="#" role="menuitem" onClick={e => { e.preventDefault(); signOut() }}>Sign out</a>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
+  eyebrow?: ReactNode; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; compact?: boolean
+}) {
+  const festival = useFestival()
+  const unread = useUnread()
+  useEffect(() => { if (typeof title === 'string') document.title = `${title} · Project Tracker` }, [title])
+  return (
+    <>
+      <a href="#main" className="sr-only">Skip to content</a>
+      <header className={'hdr' + (compact ? ' compact' : '')}>
+        {festival && <>
+          <div className="festival-pattern" style={{ backgroundImage: `radial-gradient(${festival.pattern} 2px, transparent 2.5px)`, backgroundSize: '26px 26px' }} />
+          <div className="garland" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <span key={i} style={{ background: festival.garland[i % festival.garland.length] }} />)}</div>
+        </>}
+        <div className="hdr-row">
+          <Link to="/" className="brand"><span className="brand-mark"><Icon name="list" stroke={2.6} /></span><span className="brand-name">Project Tracker</span></Link>
+          <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}>{t.label}</NavLink>)}</nav>
+          <div className="hdr-right">
+            <Search />
+            <Link to="/notifications" className="icon-btn" aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'}><Icon name="bell" />{unread > 0 && <span className="dot" />}</Link>
+            <MeMenu />
+          </div>
+        </div>
+        {(title || eyebrow) && (
+          <div className="hero">
+            <div className="hero-text">
+              {festival && <span className="eyebrow greeting" style={{ fontWeight: 600 }}>{festival.greeting}</span>}
+              {eyebrow && <span className="eyebrow"><span className="dot" />{eyebrow}</span>}
+              {title && <h1>{title}</h1>}
+              {subtitle && <p>{subtitle}</p>}
+            </div>
+            {actions && <div className="hero-actions">{actions}</div>}
+          </div>
+        )}
+      </header>
+      <main id="main" className="main">{children}</main>
+      <nav className="tabbar" aria-label="Main">
+        {TABS.filter(t => t.to !== '/report').map(t => (
+          <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}><Icon name={t.icon} size={20} />{t.label}</NavLink>
+        ))}
+      </nav>
+    </>
+  )
+}

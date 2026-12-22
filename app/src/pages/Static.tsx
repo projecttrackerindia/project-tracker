@@ -1,0 +1,67 @@
+import { Link, useParams } from 'react-router-dom'
+import { Page } from '../Shell'
+import { useAuth } from '../lib'
+import { Empty, Icon, Section } from '../ui'
+
+const FAQ: [string, string][] = [
+  ['How do I log time?', 'Open a task and press Start timer, or press Log time and type the hours. Both count the same.'],
+  ['Who approves my timesheet?', 'Your manager in the org chart. If they are on leave, their backup approver, then the next manager up.'],
+  ['Why did my target drop this week?', 'Holidays and approved leave lower the hours you are expected to log. Work from home does not.'],
+  ['Can my manager see my screen?', 'No. Project Tracker never records screens, keystrokes, apps or location. It only knows what you log.'],
+  ['How do I bring tasks from Excel?', 'Open a project in Tasks, press Import, and choose a CSV saved from Excel or Google Sheets.'],
+  ['How do I get my data out?', 'Your menu → Privacy & your data → Download my data. Admins can also export hours as CSV from Time.'],
+  ['Does it work on my phone?', 'Yes. Open the same address in your phone browser. On Android and iPhone you can add it to your home screen.'],
+]
+
+export function Help() {
+  return (
+    <Page compact eyebrow="Help" title="How can we help?" subtitle="Quick answers, and a person if you need one.">
+      <div className="row">
+        <Section title="Common questions" white style={{ flex: '2 1 520px' }}>
+          {FAQ.map(([q, a]) => <details key={q} className="card" style={{ border: '1px solid var(--line)' }}><summary style={{ fontWeight: 600, cursor: 'pointer' }}>{q}</summary><p style={{ margin: '10px 0 0' }}>{a}</p></details>)}
+        </Section>
+        <Section title="Talk to us" style={{ flex: '1 1 320px' }}>
+          <p style={{ margin: 0 }}>Write to support and a person replies within one working day (Mon–Sat, 9am–7pm IST).</p>
+          <a className="btn" href="mailto:[SUPPORT EMAIL]"><Icon name="send" size={16} />Email support</a>
+          <p className="small muted" style={{ margin: 0 }}>Please don't send passwords or sign-in codes. We will never ask for them.</p>
+          <Link to="/settings/privacy" className="small">Privacy & your data</Link>
+        </Section>
+      </div>
+    </Page>
+  )
+}
+
+export function Legal() {
+  const { doc } = useParams()
+  const { me } = useAuth()
+  const privacy = doc !== 'terms'
+  const body = privacy ? (
+    <>
+      <p><b>Draft for legal review.</b> Replace the items in [brackets] before launch.</p>
+      <h3>Who we are</h3><p>[COMPANY LEGAL NAME], [REGISTERED ADDRESS]. We act as a Data Processor for your company (the Data Fiduciary) under India's Digital Personal Data Protection Act, 2023.</p>
+      <h3>What we collect</h3><p>Your name, work email, optional mobile number, the tasks, messages, hours and leave you add, and basic security logs (sign-ins, admin actions). We do not collect screenshots, keystrokes, app usage or location.</p>
+      <h3>Why</h3><p>Only to run the service your company signed up for: tracking projects and hours, sending the reports and reminders they set up, and keeping accounts secure. No ads, no selling data, no AI training on your content.</p>
+      <h3>Where and how it is kept</h3><p>In Google Cloud, Mumbai region (India). Messages, comments and leave reasons are encrypted with a key unique to your workspace, held in Google Cloud KMS. Connections use TLS 1.3 with post-quantum key exchange where your browser supports it. Backups are encrypted and kept for [7] days.</p>
+      <h3>How long</h3><p>Sign-in codes: 1 day. Delivered email copies: 30 days. Read notifications: 90 days. Activity logs: 1 year. Work data: as long as your company keeps its workspace, then deleted within [30] days of closing it.</p>
+      <h3>Your rights</h3><p>You can see and download your data (Privacy & your data → Download), correct it (Your profile), ask for erasure, withdraw consent, and nominate someone to act for you. WhatsApp reminders are opt-in and you can turn them off any time.</p>
+      <h3>Who else processes data</h3><p>Google Cloud (hosting, India), our email provider [EMAIL PROVIDER] (sending emails), Meta WhatsApp Business (only if you opt in to reminders).</p>
+      <h3>Grievance Officer</h3><p>[NAME], [EMAIL], [PHONE]. We reply within [7] days. If you are not satisfied, you may complain to the Data Protection Board of India.</p>
+    </>
+  ) : (
+    <>
+      <p><b>Draft for legal review.</b> Replace the items in [brackets] before launch.</p>
+      <h3>The service</h3><p>[COMPANY LEGAL NAME] provides Project Tracker to your company. Your company decides who is invited and controls its workspace.</p>
+      <h3>Acceptable use</h3><p>Don't use the service to monitor people covertly, to store unlawful content, or to attempt to break its security.</p>
+      <h3>Your content</h3><p>Your company owns its data. We process it only to provide the service, as described in the Privacy policy.</p>
+      <h3>Plans and payment</h3><p>[PLAN AND PRICING TERMS — to be added with the pricing page].</p>
+      <h3>Liability and law</h3><p>[LIABILITY TERMS]. These terms are governed by the laws of India; courts at [CITY] have jurisdiction.</p>
+    </>
+  )
+  const content = <article className="panel white" style={{ maxWidth: 820, lineHeight: 1.6 }}>{body}</article>
+  if (!me) return <main className="main" style={{ margin: '0 auto' }}><Link to="/sign-in">← Back</Link><h1 style={{ fontSize: 40 }}>{privacy ? 'Privacy policy' : 'Terms'}</h1>{content}</main>
+  return <Page compact eyebrow="Legal" title={privacy ? 'Privacy policy' : 'Terms'}>{content}</Page>
+}
+
+export function NotFound() {
+  return <Page compact title="Page not found"><Empty title="This page doesn't exist" action={<Link to="/" className="btn">Go home</Link>}>The link may be old, or the item was deleted.</Empty></Page>
+}

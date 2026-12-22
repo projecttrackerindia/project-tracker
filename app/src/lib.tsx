@@ -1,0 +1,158 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ApiError, get, onSignedOut, post, setToken, tryRestoreSession } from './api'
+import type { Me, Member, Session, Theme, WorkspaceChoice } from './types'
+
+/* ---------------- Session ---------------- */
+/** Where to go right after signing in (set by the sign-in page before the session is stored). */
+export const afterSignIn = { path: '/' }
+interface AuthState {
+  me: Me | null; workspaces: WorkspaceChoice[]; ready: boolean
+  signedIn: (s: Session) => void; signOut: () => Promise<void>; switchTo: (id: string) => Promise<void>; reloadMe: () => Promise<void>
+}
+const AuthCtx = createContext<AuthState>(null!)
+export const useAuth = () => useContext(AuthCtx)
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<Me | null>(null)
+  const [workspaces, setWorkspaces] = useState<WorkspaceChoice[]>([])
+  const [ready, setReady] = useState(false)
+
+  const signedIn = useCallback((s: Session) => { setToken(s.accessToken); setMe(s.me); setWorkspaces(s.workspaces) }, [])
+  const reloadMe = useCallback(async () => {
+    setMe(await get<Me>('/me'))
+  }, [])
+
+  useEffect(() => {
+    tryRestoreSession<Session>().then(s => { if (s) signedIn(s); setReady(true) })
+    return onSignedOut(() => setMe(null))
+  }, [signedIn])
+
+  const value = useMemo<AuthState>(() => ({
+    me, workspaces, ready, signedIn, reloadMe,
+    signOut: async () => { try { await post('/auth/logout') } finally { setToken(null); setMe(null) } },
+    switchTo: async (id: string) => { signedIn(await post<Session>('/auth/switch', { workspaceId: id })); location.assign('/') },
+  }), [me, workspaces, ready, signedIn, reloadMe])
+  return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>
+}
+
+export const isAdmin = (me: Me | null) => me?.role === 'Admin' || me?.role === 'Owner'
+export const isLead = (me: Me | null) => isAdmin(me) || me?.role === 'Lead'
+
+/* ---------------- Toasts ---------------- */
+type Toast = { text: string; error?: boolean } | null
+const ToastCtx = createContext<(text: string, error?: boolean) => void>(() => {})
+export const useToast = () => useContext(ToastCtx)
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toast, setToastState] = useState<Toast>(null)
+  const timer = useRef<number>(0)
+  const show = useCallback((text: string, error = false) => {
+    setToastState({ text, error }); clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setToastState(null), 3800)
+  }, [])
+  return (
+    <ToastCtx.Provider value={show}>
+      {children}
+      <div aria-live="polite">{toast && <div className={'toast' + (toast.error ? ' error' : '')} role="status">{toast.text}</div>}</div>
+    </ToastCtx.Provider>
+  )
+}
+
+/* ---------------- Data loading ---------------- */
+export function useData<T>(path: string | null, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    if (!path) { setLoading(false); return }
+    let live = true
+    setLoading(true)
+    get<T>(path).then(d => { if (live) { setData(d); setError(null) } })
+      .catch(e => { if (live) setError(e instanceof ApiError ? e : new ApiError(0, 'Network problem. Check your connection.')) })
+      .finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, tick, ...deps])
+  const reload = useCallback(() => setTick(t => t + 1), [])
+  return { data, setData, error, loading, reload }
+}
+
+/** Runs an action, shows errors as a toast, returns whether it worked. */
+export function useAction() {
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const run = useCallback(async <T,>(fn: () => Promise<T>, success?: string): Promise<T | undefined> => {
+    setBusy(true)
+    try { const r = await fn(); if (success) toast(success); return r }
+    catch (e) { toast(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.', true); return undefined }
+    finally { setBusy(false) }
+  }, [toast])
+  return { run, busy }
+}
+
+/* ---------------- Team directory (names, colours) ---------------- */
+interface Directory { members: Member[]; byId: (id: string | null | undefined) => Member | undefined; reload: () => void }
+const DirCtx = createContext<Directory>({ members: [], byId: () => undefined, reload: () => {} })
+export const useDirectory = () => useContext(DirCtx)
+export function DirectoryProvider({ children }: { children: ReactNode }) {
+  const { data, reload } = useData<Member[]>('/members')
+  const value = useMemo<Directory>(() => {
+    const map = new Map((data ?? []).map(m => [m.id, m]))
+    return { members: (data ?? []).filter(m => m.status !== 'Removed'), byId: id => (id ? map.get(id) : undefined), reload }
+  }, [data, reload])
+  return <DirCtx.Provider value={value}>{children}</DirCtx.Provider>
+}
+
+/* ---------------- Festival theme ---------------- */
+const ThemeCtx = createContext<Theme | null>(null)
+export const useFestival = () => useContext(ThemeCtx)
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const { data } = useData<Theme | null>('/theme')
+  useEffect(() => {
+    const root = document.documentElement.style
+    if (data) { root.setProperty('--header-bg', data.background); root.setProperty('--accent', data.accent) }
+    else { root.removeProperty('--header-bg'); root.removeProperty('--accent') }
+  }, [data])
+  return <ThemeCtx.Provider value={data ?? null}>{children}</ThemeCtx.Provider>
+}
+
+/* ---------------- Formatting (Indian English) ---------------- */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export const parseDate = (d: string) => { const [y, m, day] = d.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, day) }
+export const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+export const addDays = (d: string, n: number) => { const x = parseDate(d); x.setDate(x.getDate() + n); return iso(x) }
+export const weekStartOf = (d: string) => { const x = parseDate(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return iso(x) }
+export const todayIso = () => iso(new Date())
+export const fmtDate = (d: string | null | undefined) => { if (!d) return '—'; const x = parseDate(d); return `${x.getDate()} ${MONTHS[x.getMonth()]}` }
+export const fmtDay = (d: string) => { const x = parseDate(d); return `${DAYS[x.getDay()]}, ${x.getDate()} ${MONTHS[x.getMonth()]}` }
+export const shortDay = (d: string) => DAYS[parseDate(d).getDay()].slice(0, 3)
+export const fmtRange = (a: string | null, b: string | null) => (a || b ? `${fmtDate(a)} – ${fmtDate(b)}` : 'No dates')
+export const hrs = (n: number) => `${Math.round(n * 10) / 10}h`
+export const firstName = (name: string | undefined) => (name ?? '').split(' ')[0]
+export const initials = (name: string | undefined) => (name ?? '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('')
+export function weekNumber(d: string) {
+  const x = parseDate(d); x.setDate(x.getDate() + 3 - ((x.getDay() + 6) % 7))
+  const y = new Date(x.getFullYear(), 0, 4)
+  return 1 + Math.round(((x.getTime() - y.getTime()) / 86400000 - 3 + ((y.getDay() + 6) % 7)) / 7)
+}
+export function ago(ts: string) {
+  const s = (Date.now() - new Date(ts).getTime()) / 1000
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d ago`
+  return fmtDate(ts.slice(0, 10))
+}
+export function dueLabel(t: { dueDate: string | null; isLate: boolean; daysLate: number; status: string }) {
+  if (t.status === 'Done') return { text: 'Done', tone: 'mint' }
+  if (!t.dueDate) return { text: 'No due date', tone: 'sand' }
+  if (t.isLate) return { text: t.daysLate === 1 ? '1 day late' : `${t.daysLate} days late`, tone: 'coral' }
+  const days = Math.round((parseDate(t.dueDate).getTime() - parseDate(todayIso()).getTime()) / 86400000)
+  if (days === 0) return { text: 'Due today', tone: 'yellow' }
+  if (days === 1) return { text: 'Due tomorrow', tone: 'yellow' }
+  if (days <= 6) return { text: `Due ${shortDay(t.dueDate)}`, tone: 'yellow' }
+  return { text: `Due ${fmtDate(t.dueDate)}`, tone: 'sand' }
+}
+export const STATUS_LABEL: Record<string, string> = { ToDo: 'To do', InProgress: 'In progress', InReview: 'In review', Done: 'Done' }
+export const LEAVE_LABEL: Record<string, string> = { Leave: 'Leave', Sick: 'Sick leave', HalfDay: 'Half day', WorkFromHome: 'Work from home' }

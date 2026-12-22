@@ -1,0 +1,80 @@
+import { lazy, Suspense, type ReactNode } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { afterSignIn, AuthProvider, DirectoryProvider, ThemeProvider, ToastProvider, useAuth } from './lib'
+import { Loading } from './ui'
+
+const SignIn = lazy(() => import('./pages/SignIn'))
+const Home = lazy(() => import('./pages/Home'))
+const Welcome = lazy(() => import('./pages/Welcome'))
+const MyWork = lazy(() => import('./pages/MyWork'))
+const Tasks = lazy(() => import('./pages/Tasks'))
+const Board = lazy(() => import('./pages/Board'))
+const TaskDetail = lazy(() => import('./pages/TaskDetail'))
+const NewTask = lazy(() => import('./pages/Create').then(m => ({ default: m.NewTask })))
+const NewProject = lazy(() => import('./pages/Create').then(m => ({ default: m.NewProject })))
+const Time = lazy(() => import('./pages/Time'))
+const TimesheetReview = lazy(() => import('./pages/Time').then(m => ({ default: m.TimesheetReview })))
+const Messages = lazy(() => import('./pages/Messages'))
+const Report = lazy(() => import('./pages/Report'))
+const Notifications = lazy(() => import('./pages/Notifications'))
+const Leave = lazy(() => import('./pages/Leave'))
+const Settings = lazy(() => import('./pages/Settings'))
+const OrgChart = lazy(() => import('./pages/Org').then(m => ({ default: m.OrgChart })))
+const Holidays = lazy(() => import('./pages/Org').then(m => ({ default: m.Holidays })))
+const Help = lazy(() => import('./pages/Static').then(m => ({ default: m.Help })))
+const Legal = lazy(() => import('./pages/Static').then(m => ({ default: m.Legal })))
+const NotFound = lazy(() => import('./pages/Static').then(m => ({ default: m.NotFound })))
+
+function SignedIn({ children }: { children: ReactNode }) {
+  const { me, ready } = useAuth()
+  const loc = useLocation()
+  if (!ready) return <div className="main"><Loading rows={2} /></div>
+  if (!me) return <Navigate to={`/sign-in?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
+  return <DirectoryProvider><ThemeProvider>{children}</ThemeProvider></DirectoryProvider>
+}
+
+function SignedOut({ children }: { children: ReactNode }) {
+  const { me, ready } = useAuth()
+  if (!ready) return null
+  return me ? <Navigate to={afterSignIn.path} replace /> : <>{children}</>
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <ToastProvider>
+        <AuthProvider>
+          <Suspense fallback={<div className="main"><Loading rows={2} /></div>}>
+            <Routes>
+              <Route path="/sign-in" element={<SignedOut><SignIn /></SignedOut>} />
+              <Route path="/sign-up" element={<SignedOut><SignIn initial="signup" /></SignedOut>} />
+              <Route path="/legal/:doc" element={<Legal />} />
+              <Route path="/*" element={<SignedIn><Routes>
+                <Route index element={<Home />} />
+                <Route path="welcome" element={<Welcome />} />
+                <Route path="my-work" element={<MyWork />} />
+                <Route path="tasks" element={<Tasks />} />
+                <Route path="tasks/new" element={<NewTask />} />
+                <Route path="tasks/:id" element={<TaskDetail />} />
+                <Route path="board" element={<Board />} />
+                <Route path="projects/new" element={<NewProject />} />
+                <Route path="time" element={<Time />} />
+                <Route path="time/review" element={<TimesheetReview />} />
+                <Route path="messages" element={<Messages />} />
+                <Route path="report" element={<Report />} />
+                <Route path="notifications" element={<Notifications />} />
+                <Route path="leave" element={<Leave />} />
+                <Route path="settings" element={<Settings />} />
+                <Route path="settings/:section" element={<Settings />} />
+                <Route path="org" element={<OrgChart />} />
+                <Route path="holidays" element={<Holidays />} />
+                <Route path="help" element={<Help />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes></SignedIn>} />
+            </Routes>
+          </Suspense>
+        </AuthProvider>
+      </ToastProvider>
+    </BrowserRouter>
+  )
+}

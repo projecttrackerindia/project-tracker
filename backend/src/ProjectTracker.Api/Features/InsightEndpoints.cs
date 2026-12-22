@@ -170,8 +170,15 @@ public static class InsightEndpoints
         g.MapGet("/audit", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             if (!me.IsAdmin) return Results.Forbid();
-            return Results.Ok(await db.AuditLogs.AsNoTracking().Where(a => a.WorkspaceId == me.WorkspaceId)
-                .OrderByDescending(a => a.CreatedAt).Take(200).ToListAsync(ct));
+            var rows = await db.AuditLogs.AsNoTracking().Where(a => a.WorkspaceId == me.WorkspaceId)
+                .OrderByDescending(a => a.CreatedAt).Take(200).ToListAsync(ct);
+            var actorIds = rows.Where(r => r.ActorUserId != null).Select(r => r.ActorUserId!.Value).Distinct().ToList();
+            var names = await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
+            return Results.Ok(rows.Select(r => new
+            {
+                r.Id, r.Action, at = r.CreatedAt, detail = r.Details, r.TargetType,
+                actorName = r.ActorUserId is { } a ? names.GetValueOrDefault(a) : "System",
+            }));
         });
     }
 }

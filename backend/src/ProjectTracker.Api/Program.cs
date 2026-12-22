@@ -52,6 +52,7 @@ if (config.GetValue("Workers:Enabled", true))
 {
     builder.Services.AddHostedService<OutboxWorker>();
     builder.Services.AddHostedService<SchedulerWorker>();
+    builder.Services.AddHostedService<RetentionWorker>();
 }
 
 // ---------- Web ----------
@@ -97,6 +98,9 @@ builder.Services.AddRateLimiter(o =>
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     o.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("Auth:RateLimitPerMinute", 10), Window = TimeSpan.FromMinutes(1) }));
+    // Session renewal happens on every page load, so it gets a looser limit than sending or checking codes.
+    o.AddPolicy("session", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("Auth:SessionRateLimitPerMinute", 120), Window = TimeSpan.FromMinutes(1) }));
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
         http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new SlidingWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));

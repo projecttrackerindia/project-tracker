@@ -165,3 +165,36 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         await db.SaveChangesAsync(ct);
     }
 }
+
+/// <summary>
+/// Data retention (DPDP Act: keep personal data only as long as needed). Runs once a day:
+/// sign-in codes after 1 day, expired or revoked sessions after 7 days, delivered emails after 30 days,
+/// read notifications after 90 days, audit entries after 1 year.
+/// </summary>
+public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<RetentionWorker> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(24));
+        do
+        {
+            try { await RunOnceAsync(stop); }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Retention round failed"); }
+        } while (await timer.WaitForNextTickAsync(stop));
+    }
+
+    public async Task<int> RunOnceAsync(CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var now = clock.GetUtcNow();
+        var n = 0;
+        n += await db.LoginCodes.IgnoreQueryFilters().Where(c => c.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(ct);
+        n += await db.RefreshTokens.IgnoreQueryFilters().Where(t => t.ExpiresAt < now.AddDays(-7) || (t.RevokedAt != null && t.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
+        n += await db.OutboxEmails.IgnoreQueryFilters().Where(e => (e.SentAt != null && e.SentAt < now.AddDays(-30)) || e.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
+        n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ReadAt != null && x.ReadAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
+        n += await db.AuditLogs.IgnoreQueryFilters().Where(a => a.CreatedAt < now.AddYears(-1)).ExecuteDeleteAsync(ct);
+        if (n > 0) log.LogInformation("Retention removed {Count} old rows", n);
+        return n;
+    }
+}

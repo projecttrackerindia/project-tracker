@@ -20,7 +20,7 @@ public static class AuthEndpoints
 
     public static void Map(WebApplication app)
     {
-        var g = app.MapGroup("/api/auth").RequireRateLimiting("auth");
+        var g = app.MapGroup("/api/auth").RequireRateLimiting("session");
 
         // Always 202, whether or not the address has an account, so the endpoint can't reveal who uses the product.
         g.MapPost("/start", async (StartRequest req, LoginCodeService codes, EmailOutbox outbox, AppDbContext db, CancellationToken ct) =>
@@ -33,7 +33,7 @@ public static class AuthEndpoints
                 await db.SaveChangesAsync(ct);
             }
             return Results.Accepted();
-        });
+        }).RequireRateLimiting("auth");
 
         g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, AppDbContext db,
             TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, Audit audit, TimeProvider clock, CancellationToken ct) =>
@@ -85,7 +85,7 @@ public static class AuthEndpoints
             }
 
             return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user!, member, ct));
-        });
+        }).RequireRateLimiting("auth");
 
         g.MapPost("/refresh", async (HttpContext http, AppDbContext db, TenantContext tenant, TokenService tokens, AuthOptions opts, CancellationToken ct) =>
         {

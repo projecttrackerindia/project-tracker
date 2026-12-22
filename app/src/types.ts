@@ -1,0 +1,104 @@
+export type Role = 'Member' | 'Lead' | 'Admin' | 'Owner'
+export type TaskStatus = 'ToDo' | 'InProgress' | 'InReview' | 'Done'
+export type Priority = 'Low' | 'Normal' | 'High'
+
+export interface Me {
+  userId: string; memberId: string; name: string; email: string; role: Role; workspaceId: string
+  workspaceName: string; avatarColor: string; themeOptOut: boolean
+}
+export interface WorkspaceChoice { id: string; name: string; role: Role }
+export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[] }
+
+export interface Member {
+  id: string; userId: string; name: string; email: string; role: Role; status: 'Invited' | 'Active' | 'Removed'
+  title: string; reportsToMemberId: string | null; backupApproverMemberId: string | null; teamId: string | null
+  officeId: string | null; weeklyHours: number; avatarColor: string; phone: string | null; whatsAppOptIn: boolean
+}
+
+export interface Project {
+  id: string; name: string; key: string; goal: string; color: string; leadMemberId: string | null; memberIds: string[]
+  startDate: string | null; endDate: string | null; hoursBudget: number | null; loggedHours: number; openTasks: number
+  doneTasks: number; progress: number; health: 'Late' | 'AtRisk' | 'OnTrack'; budgetWarning: boolean
+}
+
+export interface Task {
+  id: string; key: string; projectId: string; projectName: string; projectColor: string; title: string; description: string
+  status: TaskStatus; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null
+  estimateHours: number | null; loggedHours: number; checklistDone: number; checklistTotal: number; isLate: boolean
+  daysLate: number; sortOrder: number; completedAt: string | null
+}
+export interface ChecklistItem { id: string; text: string; done: boolean; sortOrder: number }
+export interface Comment { id: string; authorMemberId: string; body: string; createdAt: string }
+export interface TimeLog { id: string; memberId: string; date: string; hours: number; note: string; source: 'Timer' | 'Manual' }
+export interface Dependency { taskId: string; key: string; title: string; status: TaskStatus; direction: 'NeedsFirst' | 'WaitingOnThis' }
+export interface TaskDetail {
+  task: Task; createdByMemberId: string; checklist: ChecklistItem[]; comments: Comment[]; timeLog: TimeLog[]
+  dependencies: Dependency[]; canEdit: boolean
+}
+
+export interface Timer { taskId: string; taskTitle: string; projectName: string; startedAt: string }
+export interface WeekRow { taskId: string | null; title: string; projectName: string; projectColor: string; perDay: number[]; total: number }
+export interface MyWeek {
+  weekStart: string; rows: WeekRow[]; dayTotals: number[]; total: number; expected: number; daysAway: number
+  timerHours: number; manualHours: number; timesheetStatus: 'Draft' | 'Submitted' | 'Approved' | 'Returned'
+  timesheetId: string | null; reviewNote: string; locked: boolean; byProject: { name: string; color: string; hours: number }[]
+}
+export interface TeamRow {
+  memberId: string; perDay: number[]; total: number; expected: number; daysAway: number; overtime: boolean
+  utilization: number; tasksDone: number; timesheetStatus: string; timesheetId: string | null
+}
+
+export interface Leave {
+  id: string; memberId: string; type: 'Leave' | 'Sick' | 'HalfDay' | 'WorkFromHome'; startDate: string; endDate: string
+  status: 'Pending' | 'Approved' | 'Declined' | 'Cancelled'; approverMemberId: string | null; reason: string | null
+  workingDays: number; canDecide: boolean
+}
+
+export interface Conversation {
+  id: string; kind: 'Project' | 'Direct'; projectId: string | null; otherMemberId: string | null; title: string
+  color: string | null; memberIds: string[]; unread: number; preview: string; lastAt: string
+}
+export interface Message {
+  id: string; conversationId: string; authorMemberId: string; body: string; parentMessageId: string | null
+  sharedTask: { id: string; key: string; title: string; status: TaskStatus } | null; createdAt: string; deleted: boolean
+  replyCount: number; lastReplyAt: string | null; repliers: string[]
+}
+
+export interface Notification {
+  id: string; kind: string; title: string; body: string; link: string; createdAt: string; readAt: string | null
+}
+
+export interface Team { id: string; name: string; color: string; headMemberId: string | null }
+export interface Office { id: string; city: string; stateCode: string }
+export interface Holiday { id: string; name: string; date: string; officeId: string | null; isDayOff: boolean; festivalKey: string | null }
+export interface Festival { key: string; name: string; stateCodes: string[]; garland: string[]; enabled: boolean }
+export interface Theme { key: string; name: string; background: string; pattern: string; garland: string[]; accent: string; greeting: string }
+
+export interface WorkspaceSettings {
+  name: string; timeZone: string; hoursVisibility: 'AdminsOnly' | 'ManagersSeeTeam' | 'Everyone'; dailyHours: number
+  overtimeThresholdHours: number; workDays: number; timesheetDueDay: string; timesheetDueTime: string
+  weeklyReportEnabled: boolean; weeklyReportDay: string; weeklyReportTime: string; weeklyReportAudience: string
+  festivalThemesEnabled: boolean; allowThemeOptOut: boolean; disabledFestivals: string[]
+}
+
+export interface Dashboard {
+  today: string; weekStart: string; headline: string; summary: string[]; overdueCount: number; oldestOverdueDays: number
+  overdue: Task[]; dueThisWeek: number; nextDue: string | null; hours: number; capacity: number; done: number; doneDiff: number
+  projects: Project[]
+  team: { memberId: string; name: string; working: string | null; timerRunning: boolean; hours: number; expected: number; overtime: boolean; openTasks: number }[]
+  needs: { kind: string; tone: 'coral' | 'yellow' | 'mint'; text: string; action: string; link: string }[]
+}
+
+export interface MyWork {
+  greeting: string; today: string; weekStart: string; today3: Task[]; allOpen: number
+  week: { perDay: number[]; logged: number; expected: number; daysAway: number }
+  doneThisWeek: number; onTimePercent: number
+  timesheet: { status: string; id: string | null; note: string | null }
+  forYou: Notification[]
+}
+
+export interface PersonWeek { memberId: string; name: string; hours: number; expected: number; done: number; late: number; overtime: boolean; timesheet: string }
+export interface WeeklyReport {
+  workspaceName: string; weekStart: string; hours: number; capacity: number; done: number; doneLastWeek: number; late: number
+  dueNextWeek: number; people: PersonWeek[]; nextWeek: { title: string; person: string; due: string }[]; summary: string[]
+}
