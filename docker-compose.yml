@@ -1,0 +1,33 @@
+# Run everything locally:  docker compose up --build   →  http://localhost:8080
+# Development only: sign-in codes are printed in the api logs (docker compose logs -f api).
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: project_tracker
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Default: Host=db;Database=project_tracker;Username=postgres;Password=postgres
+      App__PublicUrl: http://localhost:8080
+      App__AllowedOrigins: http://localhost:8080
+      Database__AutoMigrate: "true"
+    depends_on:
+      db: { condition: service_healthy }
+
+  app:
+    build: ./app
+    ports: ["8080:8080"]
+    depends_on: [api]
+
+volumes:
+  pgdata:

@@ -1,0 +1,37 @@
+name: Deploy to Google Cloud (Mumbai)
+
+# Runs by hand from the Actions tab. One-time setup is in infra/README.md:
+# repository variables GCP_PROJECT_ID, GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_DEPLOY_SERVICE_ACCOUNT.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # keyless sign-in to Google Cloud (no stored service account keys)
+
+env:
+  REGION: asia-south1
+  REPO: asia-south1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/project-tracker
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker asia-south1-docker.pkg.dev --quiet
+      - name: Build and push images
+        run: |
+          docker build -t $REPO/api:${{ github.sha }} ./backend
+          docker build -t $REPO/app:${{ github.sha }} ./app
+          docker push $REPO/api:${{ github.sha }}
+          docker push $REPO/app:${{ github.sha }}
+      - name: Roll out
+        run: |
+          gcloud run services update pt-api --region $REGION --image $REPO/api:${{ github.sha }}
+          gcloud run services update pt-app --region $REGION --image $REPO/app:${{ github.sha }}

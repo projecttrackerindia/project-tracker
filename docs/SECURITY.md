@@ -1,0 +1,48 @@
+# Security
+
+This page explains how Project Tracker protects data, in plain words first and then in detail. Report a vulnerability to **[SECURITY EMAIL]**; please don't open a public issue.
+
+## In plain words
+
+- Your company's data is walled off from every other company's, in the database itself, not just in the screens.
+- Messages, comments and leave reasons are encrypted with a key that belongs to your workspace only. That key is itself locked by a master key in Google Cloud KMS, which never leaves Google's key service.
+- Connections between browsers and our servers use **post-quantum** encryption where the browser supports it, so recorded traffic can't be decrypted later by a future quantum computer.
+- There are no passwords to steal. You sign in with a one-time code sent to your email.
+- We never record screens, keystrokes, apps or location.
+
+## What "quantum encryption everywhere" means here
+
+"Quantum encryption" can mean two different things:
+
+1. **Quantum key distribution (QKD)** sends keys over special fibre or satellite links using quantum physics. It needs dedicated hardware at both ends and isn't something a web app can use. **We don't use it, and no web product can.**
+2. **Post-quantum cryptography (PQC)** uses new algorithms that stay secure even against large quantum computers, running on normal computers and networks. NIST standardised them in 2024 (ML-KEM, ML-DSA, SLH-DSA). **This is what we use.**
+
+Where each layer stands:
+
+| Layer | Protection | Quantum-safe? |
+|---|---|---|
+| Browser ↔ load balancer | TLS 1.3 with hybrid **X25519MLKEM768** key exchange (classical X25519 plus ML-KEM-768), enabled on the Google Cloud SSL policy (`post_quantum_key_exchange = "ENABLED"`) | **Yes**, for browsers that support it (current Chrome, Edge, Firefox and Safari). Older browsers fall back to classical TLS 1.2/1.3. |
+| Stored sensitive fields | AES-256-GCM with a per-workspace data key | **Yes.** Quantum computers weaken symmetric ciphers far less than public-key ones (Grover's algorithm halves the effective key size), so AES-256 keeps a large safety margin. |
+| Data keys at rest | Wrapped by a Cloud KMS key (AES-256, HSM-backed by default, rotated every 90 days) | **Yes**, symmetric. |
+| Database disks and backups | Google Cloud default encryption (AES-256) | **Yes**, symmetric. |
+| Load balancer ↔ Cloud Run, Cloud Run ↔ Cloud SQL | Inside Google's network; Google encrypts this traffic and is moving its internal links to post-quantum key exchange. Not configurable by us. | Depends on Google's rollout. |
+| Sign-in tokens | HMAC-SHA-512 (symmetric) | **Yes.** |
+| HTTPS certificate signature | RSA-2048 (Google-managed certificates offer nothing else today) | No, but signatures only matter while a connection is live. They can't be broken later from recorded traffic, so this doesn't create a "harvest now, decrypt later" risk. We'll switch to ML-DSA certificates when browsers and Google support them. |
+
+## Details
+
+**Tenant isolation.** Every table that holds company data has a `WorkspaceId`. EF Core global query filters add `WHERE WorkspaceId = <current workspace>` to every query, and default to *no rows* when no workspace is set. A save-time guard refuses to write a row belonging to another workspace (`Cross-workspace write blocked`). Integration tests cover cross-company reads.
+
+**Field encryption.** `Security/Encryption.cs`. Each workspace gets a random 256-bit data key, stored only in wrapped form (wrapped by Cloud KMS in production, or by a local master key in development). Ciphertext format: `version (1) | keyId (16) | nonce (12) | tag (16) | ciphertext`. The workspace ID and key ID are bound in as additional authenticated data, so ciphertext copied into another workspace fails to decrypt. Encrypted fields: comment bodies, message bodies and leave reasons.
+
+**Sign-in.** Six-digit codes, stored as HMAC-SHA-256 with a server-side pepper and a per-code salt. Codes expire after 10 minutes, lock after 5 wrong tries, and at most 5 can be requested per 15 minutes per email. Codes are compared in constant time. Access tokens last 15 minutes and live only in memory in the browser, never in localStorage. The session is a rotating refresh token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie scoped to `/api/auth`. Reusing an old refresh token revokes all of that person's sessions. Removing someone from a workspace cuts their access on their very next request.
+
+**Rate limits.** Code sending and checking are limited to 10 per minute per IP in the API, plus 20 per minute at the edge (Cloud Armor). Session renewal: 120 per minute. Everything else: 600 per minute per user.
+
+**Web hardening.** Strict Content-Security-Policy (only our own origin: no third-party scripts, fonts or analytics), HSTS with preload, `X-Frame-Options: DENY` / `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, a locked-down Permissions-Policy. Fonts are self-hosted, so no visitor IPs go to Google Fonts. Sign-in redirects accept only same-site paths. CSV exports defuse spreadsheet formulas (`=`, `+`, `-`, `@`).
+
+**Least privilege.** The API runs as a dedicated service account with only these roles: KMS encrypt/decrypt on one key, Cloud SQL client, and read access to its own secrets. Cloud Run services accept traffic only from the load balancer. Containers run as non-root, and the API image is distroless (no shell). Secrets live in Secret Manager, replicated only within India. In production the API refuses to start with development keys (`ProductionGuard`).
+
+**Audit and retention.** Admin actions (invites, removals, role changes, exports, settings) are written to an audit log that admins can read. A daily job deletes old sign-in codes (after 1 day), expired sessions (7 days), delivered email copies (30 days), read notifications (90 days) and audit entries (1 year). Email bodies are erased from the outbox as soon as they are delivered.
+
+**Supply chain.** CI fails on known-vulnerable NuGet or npm packages. Dependabot proposes weekly updates. Deploys use keyless Workload Identity Federation, so no long-lived cloud keys are stored in GitHub.

@@ -221,3 +221,30 @@ public sealed class ExtrasTests(ApiFactory factory) : IClassFixture<ApiFactory>,
         Assert.StartsWith("Date,Person", csv.TrimStart('\uFEFF'));
     }
 }
+
+public sealed class RetentionTests(ApiFactory factory) : IClassFixture<ApiFactory>, IAsyncLifetime
+{
+    public Task InitializeAsync() => factory.ResetDatabaseAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task Old_personal_data_is_deleted_and_recent_data_is_kept()
+    {
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            db.AuditLogs.Add(new ProjectTracker.Api.Domain.AuditLog { Action = "old", CreatedAt = DateTimeOffset.UtcNow.AddYears(-2) });
+            db.AuditLogs.Add(new ProjectTracker.Api.Domain.AuditLog { Action = "recent" });
+            db.OutboxEmails.Add(new ProjectTracker.Api.Domain.OutboxEmail { To = "a@b.in", Subject = "x", HtmlBody = "", SentAt = DateTimeOffset.UtcNow.AddDays(-40), CreatedAt = DateTimeOffset.UtcNow.AddDays(-40) });
+            await db.SaveChangesAsync();
+        }
+        var worker = new ProjectTracker.Api.Services.RetentionWorker(factory.Services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectTracker.Api.Services.RetentionWorker>.Instance);
+        Assert.Equal(2, await worker.RunOnceAsync(CancellationToken.None));
+
+        using var check = factory.Services.CreateScope();
+        var after = check.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(["recent"], await after.AuditLogs.IgnoreQueryFilters().Select(a => a.Action).ToListAsync());
+        Assert.Empty(await after.OutboxEmails.IgnoreQueryFilters().ToListAsync());
+    }
+}

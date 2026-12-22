@@ -19,7 +19,13 @@ builder.Services.AddSingleton(config.GetSection("Smtp").Get<SmtpOptions>() ?? ne
 builder.Services.AddSingleton(config.GetSection("WhatsApp").Get<WhatsAppOptions>() ?? new WhatsAppOptions());
 builder.Services.AddSingleton(TimeProvider.System);
 
-if (builder.Environment.IsProduction()) ProductionGuard.Check(config, authOptions);
+if (builder.Environment.IsProduction())
+{
+    ProductionGuard.Check(config, authOptions);
+    // One JSON line per log entry: Cloud Logging indexes it and Error Reporting groups exceptions automatically.
+    builder.Logging.ClearProviders();
+    builder.Logging.AddJsonConsole(o => { o.IncludeScopes = false; o.UseUtcTimestamp = true; });
+}
 
 // ---------- Data ----------
 builder.Services.AddScoped<TenantContext>();
@@ -58,7 +64,9 @@ if (config.GetValue("Workers:Enabled", true))
 // ---------- Web ----------
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddProblemDetails();
-builder.Services.AddSignalR();
+var signalR = builder.Services.AddSignalR();
+// With more than one API instance, live chat events must travel between them: set Redis:ConnectionString (Memorystore).
+if (config["Redis:ConnectionString"] is { Length: > 0 } redis) signalR.AddStackExchangeRedis(redis, o => o.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal("pt"));
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {

@@ -51,6 +51,7 @@ export function Legal() {
     <>
       <p><b>Draft for legal review.</b> Replace the items in [brackets] before launch.</p>
       <h3>The service</h3><p>[COMPANY LEGAL NAME] provides Project Tracker to your company. Your company decides who is invited and controls its workspace.</p>
+      <h3>Who can use it</h3><p>People aged 18 or over, invited by their company.</p>
       <h3>Acceptable use</h3><p>Don't use the service to monitor people covertly, to store unlawful content, or to attempt to break its security.</p>
       <h3>Your content</h3><p>Your company owns its data. We process it only to provide the service, as described in the Privacy policy.</p>
       <h3>Plans and payment</h3><p>[PLAN AND PRICING TERMS — to be added with the pricing page].</p>

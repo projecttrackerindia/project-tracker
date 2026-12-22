@@ -241,7 +241,7 @@ function ProfileSection() {
         <Field label="Email" hint="Sign-in codes go here.">{id => <input id={id} className="input" value={me?.email ?? ''} disabled />}</Field>
         <Field label="Mobile number" hint="With country code, e.g. +91 98765 43210. Used only for WhatsApp reminders.">{id => <input id={id} className="input" type="tel" value={v.phone} onChange={e => setV({ ...v, phone: e.target.value })} autoComplete="tel" />}</Field>
       </div>
-      <SwitchRow title="WhatsApp reminders" desc="Timesheet reminders on WhatsApp. You can stop any time by replying STOP or turning this off." checked={v.whatsAppOptIn} onChange={x => setV({ ...v, whatsAppOptIn: x })} />
+      <SwitchRow title="WhatsApp reminders" desc="Timesheet reminders on WhatsApp. Turn this off here any time." checked={v.whatsAppOptIn} onChange={x => setV({ ...v, whatsAppOptIn: x })} />
       <SwitchRow title="Turn off festival themes for me" checked={v.themeOptOut} onChange={x => setV({ ...v, themeOptOut: x })} />
       <button className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => run(async () => {
         await put('/me/profile', { name: v.name, phone: v.phone || null, whatsAppOptIn: v.whatsAppOptIn && !!v.phone, themeOptOut: v.themeOptOut }); await reloadMe(); reload()
