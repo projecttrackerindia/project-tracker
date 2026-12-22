@@ -6,9 +6,11 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ProjectTracker.Api.Data;
+
+// API tests share one PostgreSQL test database, so they run one at a time.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
 
 namespace ProjectTracker.Tests;
 
@@ -22,13 +24,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
-        builder.ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["ConnectionStrings:Default"] = ConnectionString,
-            ["Database:AutoMigrate"] = "false",
-            ["Workers:Enabled"] = "false",
-            ["Auth:RateLimitPerMinute"] = "1000",
-        }));
+        // UseSetting applies before Program.cs reads configuration (ConfigureAppConfiguration would be too late).
+        builder.UseSetting("ConnectionStrings:Default", ConnectionString);
+        builder.UseSetting("Database:AutoMigrate", "false");
+        builder.UseSetting("Workers:Enabled", "false");
+        builder.UseSetting("Auth:RateLimitPerMinute", "1000");
     }
 
     public async Task ResetDatabaseAsync()
@@ -186,5 +186,38 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>, IA
         var acme = await SignInAsync("owner@acme.in", "Priya", "Acme");
         var export = await Body(await acme.GetAsync("/api/me/export"));
         Assert.Equal("owner@acme.in", export.GetProperty("profile").GetProperty("email").GetString());
+    }
+}
+
+public sealed class ExtrasTests(ApiFactory factory) : IClassFixture<ApiFactory>, IAsyncLifetime
+{
+    public Task InitializeAsync() => factory.ResetDatabaseAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task Sample_project_search_import_and_export_work()
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        await client.PostAsJsonAsync("/api/auth/start", new { email = "owner@acme.in" });
+        var code = await factory.LatestCodeAsync("owner@acme.in");
+        var session = await (await client.PostAsJsonAsync("/api/auth/verify", new { email = "owner@acme.in", code, name = "Priya", workspaceName = "Acme", acceptTerms = true }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.GetProperty("accessToken").GetString());
+
+        var sample = await (await client.PostAsync("/api/sample-project", null)).Content.ReadFromJsonAsync<JsonElement>();
+        var projectId = sample.GetProperty("id").GetGuid();
+        Assert.Equal(6, (await client.GetFromJsonAsync<JsonElement>($"/api/tasks?projectId={projectId}")).GetArrayLength());
+
+        var found = await client.GetFromJsonAsync<JsonElement>("/api/search?q=contact");
+        Assert.Equal("DEMO-3", found.GetProperty("tasks")[0].GetProperty("key").GetString());
+
+        var import = await (await client.PostAsJsonAsync($"/api/projects/{projectId}/import",
+            new { csv = "Title,Assignee email,Due date,Estimate,Priority\r\nWrite FAQ,owner@acme.in,31/12/2026,2,High\r\nTranslate,nobody@acme.in,,,\r\n" }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, import.GetProperty("added").GetInt32());
+        Assert.Single(import.GetProperty("errors").EnumerateArray());
+
+        var csv = await client.GetStringAsync("/api/time/export.csv?from=2026-01-01&to=2026-12-31");
+        Assert.StartsWith("Date,Person", csv.TrimStart('\uFEFF'));
     }
 }

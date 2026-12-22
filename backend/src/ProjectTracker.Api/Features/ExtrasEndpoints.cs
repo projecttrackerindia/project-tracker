@@ -1,0 +1,188 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Domain;
+using ProjectTracker.Api.Security;
+using ProjectTracker.Api.Services;
+using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
+
+namespace ProjectTracker.Api.Features;
+
+public record ImportRequest(string Csv);
+
+/// <summary>Search in the top bar, a sample project for empty workspaces, CSV export and import.</summary>
+public static class ExtrasEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        var g = app.MapGroup("/api").RequireAuthorization("member");
+
+        g.MapGet("/search", async (string q, AppDbContext db, CancellationToken ct) =>
+        {
+            q = (q ?? "").Trim();
+            if (q.Length < 2) return Results.Ok(new { tasks = Array.Empty<object>(), projects = Array.Empty<object>(), people = Array.Empty<object>() });
+            var like = "%" + q.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            var tasks = await db.Tasks.AsNoTracking().Where(t => t.Project!.ArchivedAt == null
+                    && (EF.Functions.ILike(t.Title, like) || EF.Functions.ILike(t.Project!.Key + "-" + t.Number.ToString(), like)))
+                .OrderBy(t => t.Status == TaskStatus.Done).ThenByDescending(t => t.UpdatedAt).Take(8)
+                .Select(t => new { t.Id, key = t.Project!.Key + "-" + t.Number, t.Title, status = t.Status.ToString(), color = t.Project.Color }).ToListAsync(ct);
+            var projects = await db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null && (EF.Functions.ILike(p.Name, like) || EF.Functions.ILike(p.Key, like)))
+                .OrderBy(p => p.Name).Take(5).Select(p => new { p.Id, p.Name, p.Key, p.Color }).ToListAsync(ct);
+            var people = await db.Members.AsNoTracking().Where(m => m.Status != MemberStatus.Removed
+                    && (EF.Functions.ILike(m.User!.Name, like) || EF.Functions.ILike(m.User.Email, like) || EF.Functions.ILike(m.Title, like)))
+                .OrderBy(m => m.User!.Name).Take(5).Select(m => new { m.Id, m.User!.Name, m.Title, m.AvatarColor }).ToListAsync(ct);
+            return Results.Ok(new { tasks, projects, people });
+        });
+
+        // A ready-made project so a new workspace never starts on a blank screen. Clearly named so it's easy to delete.
+        g.MapPost("/sample-project", async (CurrentMember me, AppDbContext db, Audit audit, TimeProvider clock, CancellationToken ct) =>
+        {
+            if (!me.IsLeadOrAbove) return Results.Forbid();
+            if (await db.Projects.AnyAsync(p => p.Key == "DEMO", ct)) return Results.Conflict(new { message = "The sample project already exists." });
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var today = WorkCalendar.Today(ws, clock);
+            var p = new Project
+            {
+                Name = "Sample: Website launch", Key = "DEMO", Color = "#CDBEFF", LeadMemberId = me.Id,
+                Goal = "A sample to explore. Archive it whenever you like.", StartDate = today.AddDays(-7), EndDate = today.AddDays(21), HoursBudget = 80,
+                Members = [new ProjectMember { MemberId = me.Id }],
+            };
+            (string title, TaskStatus status, int due, decimal est, TaskPriority pri)[] seed =
+            [
+                ("Write the homepage text", TaskStatus.Done, -3, 4, TaskPriority.Normal),
+                ("Pick photos for the hero section", TaskStatus.InReview, 1, 2, TaskPriority.Normal),
+                ("Build the contact form", TaskStatus.InProgress, 3, 6, TaskPriority.High),
+                ("Set up the domain and email", TaskStatus.ToDo, 6, 2, TaskPriority.High),
+                ("Test on phones", TaskStatus.ToDo, 12, 3, TaskPriority.Normal),
+                ("Launch and tell customers", TaskStatus.ToDo, 20, 1, TaskPriority.High),
+            ];
+            var i = 0;
+            foreach (var s in seed)
+            {
+                db.Tasks.Add(new TaskItem
+                {
+                    ProjectId = p.Id, Number = ++i, Title = s.title, Status = s.status, Priority = s.pri,
+                    AssigneeMemberId = me.Id, CreatedByMemberId = me.Id, DueDate = today.AddDays(s.due), EstimateHours = s.est, SortOrder = i,
+                    Description = i == 1 ? "This is a sample task. Open it, tick the checklist, log time, or drag it on the board." : "",
+                });
+            }
+            p.NextTaskNumber = i + 1;
+            db.Projects.Add(p);
+            db.Conversations.Add(new Conversation { Kind = ConversationKind.Project, ProjectId = p.Id, Title = p.Name, Members = [new ConversationMember { MemberId = me.Id }] });
+            audit.Log(me.UserId, "project.sample_created", "Project", p.Id);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { p.Id });
+        });
+
+        // Hours as CSV (opens in Excel and Google Sheets). Privacy rules decide whose rows are included.
+        g.MapGet("/time/export.csv", async (DateOnly from, DateOnly to, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        {
+            if (to < from || to.DayNumber - from.DayNumber > 366) return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Pick a range of up to one year."] });
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            var members = await db.Members.AsNoTracking().Include(m => m.User).ToListAsync(ct);
+            var visible = members.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, members)).ToDictionary(m => m.Id);
+            var ids = visible.Keys.ToList();
+            var rows = await db.TimeEntries.AsNoTracking().Where(e => e.Date >= from && e.Date <= to && ids.Contains(e.MemberId))
+                .OrderBy(e => e.Date).Select(e => new
+                {
+                    e.Date, e.MemberId, e.Minutes, e.Note, e.Source,
+                    Project = db.Projects.Where(p => p.Id == e.ProjectId).Select(p => p.Name).FirstOrDefault(),
+                    Task = db.Tasks.Where(t => t.Id == e.TaskId).Select(t => t.Project!.Key + "-" + t.Number + " " + t.Title).FirstOrDefault(),
+                }).ToListAsync(ct);
+            var sb = new StringBuilder("Date,Person,Email,Project,Task,Hours,Source,Note\r\n");
+            foreach (var r in rows)
+            {
+                var m = visible[r.MemberId];
+                sb.AppendJoin(',', Csv.Cell(r.Date.ToString("yyyy-MM-dd")), Csv.Cell(m.User!.Name), Csv.Cell(m.User.Email), Csv.Cell(r.Project),
+                    Csv.Cell(r.Task), (r.Minutes / 60m).ToString("0.##", CultureInfo.InvariantCulture), r.Source.ToString(), Csv.Cell(r.Note)).Append("\r\n");
+            }
+            audit.Log(me.UserId, "time.exported", "Workspace", ws.Id, $"{from}..{to}");
+            await db.SaveChangesAsync(ct);
+            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv; charset=utf-8", $"hours-{from:yyyy-MM-dd}-to-{to:yyyy-MM-dd}.csv");
+        });
+
+        // Bring tasks in from a spreadsheet (saved from Excel or Google Sheets as CSV).
+        // Columns: Title, Assignee email, Due date (YYYY-MM-DD or DD/MM/YYYY), Estimate hours, Priority.
+        g.MapPost("/projects/{id:guid}/import", async (Guid id, ImportRequest req, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        {
+            if (!me.IsLeadOrAbove) return Results.Forbid();
+            if ((req.Csv ?? "").Length > 1_000_000) return Results.Problem("The file is too big. Import up to 2,000 rows at a time.", statusCode: 413);
+            var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.ArchivedAt == null, ct);
+            if (project is null) return Results.NotFound();
+            var byEmail = await db.Members.Where(m => m.Status != MemberStatus.Removed).Select(m => new { m.Id, m.User!.Email })
+                .ToDictionaryAsync(x => x.Email, x => x.Id, StringComparer.OrdinalIgnoreCase, ct);
+            var lines = Csv.Parse(req.Csv ?? "").ToList();
+            if (lines.Count > 0 && lines[0].FirstOrDefault()?.Trim().Equals("title", StringComparison.OrdinalIgnoreCase) == true) lines.RemoveAt(0);
+            var errors = new List<string>();
+            var added = 0;
+            foreach (var (cells, row) in lines.Select((c, i) => (c, i + 2)).Take(2000))
+            {
+                var title = Validation.Clean(cells.ElementAtOrDefault(0), 200);
+                if (title.Length == 0) continue;
+                Guid? assignee = null;
+                var email = cells.ElementAtOrDefault(1)?.Trim();
+                if (!string.IsNullOrEmpty(email))
+                {
+                    if (byEmail.TryGetValue(email, out var mid)) assignee = mid; else errors.Add($"Row {row}: no one in the team has the email {email}. Added without an assignee.");
+                }
+                DateOnly? due = null;
+                var dueText = cells.ElementAtOrDefault(2)?.Trim();
+                if (!string.IsNullOrEmpty(dueText))
+                {
+                    if (DateOnly.TryParseExact(dueText, ["yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)) due = d;
+                    else errors.Add($"Row {row}: couldn't read the date \"{dueText}\".");
+                }
+                decimal? est = decimal.TryParse(cells.ElementAtOrDefault(3), NumberStyles.Number, CultureInfo.InvariantCulture, out var h) && h is > 0 and <= 1000 ? h : null;
+                var pri = Enum.TryParse<TaskPriority>(cells.ElementAtOrDefault(4)?.Trim(), true, out var pr) ? pr : TaskPriority.Normal;
+                db.Tasks.Add(new TaskItem
+                {
+                    ProjectId = project.Id, Number = project.NextTaskNumber++, Title = title, AssigneeMemberId = assignee,
+                    CreatedByMemberId = me.Id, DueDate = due, EstimateHours = est, Priority = pri, SortOrder = project.NextTaskNumber,
+                });
+                added++;
+            }
+            audit.Log(me.UserId, "tasks.imported", "Project", project.Id, added.ToString());
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { added, errors });
+        });
+    }
+}
+
+public static class Csv
+{
+    /// <summary>Quotes a value and defuses spreadsheet formulas (=, +, -, @) so an export can't run code in Excel.</summary>
+    public static string Cell(string? value)
+    {
+        var v = value ?? "";
+        if (v.Length > 0 && "=+-@\t\r".Contains(v[0])) v = "'" + v;
+        return "\"" + v.Replace("\"", "\"\"") + "\"";
+    }
+
+    public static IEnumerable<List<string>> Parse(string text)
+    {
+        var row = new List<string>(); var cell = new StringBuilder(); var quoted = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (quoted)
+            {
+                if (c == '"' && i + 1 < text.Length && text[i + 1] == '"') { cell.Append('"'); i++; }
+                else if (c == '"') quoted = false;
+                else cell.Append(c);
+            }
+            else if (c == '"') quoted = true;
+            else if (c == ',') { row.Add(cell.ToString()); cell.Clear(); }
+            else if (c == '\n' || c == '\r')
+            {
+                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                row.Add(cell.ToString()); cell.Clear();
+                if (row.Any(x => x.Length > 0)) yield return row;
+                row = [];
+            }
+            else cell.Append(c);
+        }
+        row.Add(cell.ToString());
+        if (row.Any(x => x.Length > 0)) yield return row;
+    }
+}

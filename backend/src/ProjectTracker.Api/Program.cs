@@ -139,6 +139,7 @@ WorkEndpoints.Map(app);
 TimeEndpoints.Map(app);
 PeopleEndpoints.Map(app);
 InsightEndpoints.Map(app);
+ExtrasEndpoints.Map(app);
 
 app.Run();
 

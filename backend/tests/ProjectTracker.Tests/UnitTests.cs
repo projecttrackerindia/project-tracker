@@ -138,3 +138,22 @@ public class FestivalTests
         });
     }
 }
+
+public class CsvTests
+{
+    [Fact]
+    public void Formulas_are_defused_in_exports()
+    {
+        Assert.Equal("\"'=HYPERLINK(1)\"", ProjectTracker.Api.Features.Csv.Cell("=HYPERLINK(1)"));
+        Assert.Equal("\"say \"\"hi\"\"\"", ProjectTracker.Api.Features.Csv.Cell("say \"hi\""));
+    }
+
+    [Fact]
+    public void Quoted_commas_and_new_lines_parse_correctly()
+    {
+        var rows = ProjectTracker.Api.Features.Csv.Parse("Title,Email\r\n\"Fix login, again\",a@b.in\n\"Two\nlines\",\n").ToList();
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("Fix login, again", rows[1][0]);
+        Assert.Equal("Two\nlines", rows[2][0]);
+    }
+}
