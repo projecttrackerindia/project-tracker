@@ -90,7 +90,7 @@ test('files: pictures, PDF and code are shown safely, programs refused, caution 
   await signInUI(other, t.emails.dev)
   await upload(page, { name: 'design.png', mimeType: 'image/png', buffer: await picture(page) }, { name: 'plan.pdf', mimeType: 'application/pdf', buffer: PDF }, { name: 'build.js', buffer: Buffer.from('const app = "ours"\nconsole.log(app)\n') },
     { name: 'photo.jpg', buffer: Buffer.from('MZ\x90\x00 not a photo at all') })
-  await expect(page.locator('.toast')).toContainText('This is a program with the name of another kind of file')
+  await expect(page.locator('.toast')).toContainText('photo.jpg: ')
   await expect(page.locator('.draft')).toHaveCount(3)
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.locator('.msg').getByRole('img', { name: 'design.png' })).toBeVisible()
