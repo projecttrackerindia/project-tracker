@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ApiError, put } from './api'
 import { Checkbox, Segmented, TimePicker } from './controls'
 import { useAction, useData, useToast } from './lib'
-import { play, setHere, soundFor, test, turnOff, turnOn, useHere, usePermission, type Kind } from './notify'
+import { play, setHere, soundFor, test, turnOff, turnOn, useHere, usePermission, type Kind, type Tested } from './notify'
 import { ReceiptsSwitch } from './chat/receipts'
 import { setWorkHours, ShareSwitch, useWorkHours } from './presence'
 import { SetRow } from './settings-ui'
@@ -16,13 +16,25 @@ const KINDS: [Kind, string, string][] = [
 ]
 const clock = (t: string) => { const [h, m] = t.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) }
 
+const SAYS: Record<Tested, string> = {
+  shown: 'It works. It also reaches you when Project Tracker is closed, as long as the browser is running.', here: 'It works while Project Tracker is open. This browser gets nothing when it is closed.',
+  hidden: "It arrived, but your computer isn't showing it.", late: "It hasn't arrived yet. Check your connection, turn this off and on again, and try once more.",
+}
+/** Where each system hides the switch. Browsers can't turn it on for you. */
+function howTo() {
+  const b = /Edg\//.test(navigator.userAgent) ? 'Microsoft Edge' : /Firefox\//.test(navigator.userAgent) ? 'Firefox' : /Chrome\//.test(navigator.userAgent) ? 'Google Chrome' : 'your browser'
+  if (/Windows/.test(navigator.userAgent)) return `Open Windows Settings, System, Notifications. Turn on Notifications, and ${b} in the list below. Also turn off Do not disturb. Then send a test again.`
+  if (/Macintosh/.test(navigator.userAgent)) return `Open System Settings, Notifications, ${b}, and turn on Allow notifications. Also check that no Focus is on. Then send a test again.`
+  return `Allow notifications for ${b} in the settings of this device, and check that Do not disturb is off. Then send a test again.`
+}
+
 /** Settings: what reaches you in the app and on this computer. Emails have their own part beside it. */
 export function NotificationSettings() {
   const { data, setData, error } = useData<Choice>('/alerts')
   const here = useHere(), may = usePermission(), hours = useWorkHours()
   const toast = useToast()
   const { run, busy } = useAction()
-  const [tested, setTested] = useState('')
+  const [tested, setTested] = useState<Tested | null>(null)
   if (!data) return error ? <p className="err" role="alert">{error.message}</p> : <Loading rows={3} />
   const save = async (p: Partial<Choice>) => {
     const next = { ...data, ...p }
@@ -38,8 +50,9 @@ export function NotificationSettings() {
           : <SwitchRow title="Desktop notifications" desc={may === 'denied' ? 'Your browser is blocking them.' : 'Even when Project Tracker is in the background or closed.'} checked={on}
             onChange={v => { void run(async () => { if (!v) await turnOff(); else if (await turnOn() === 'granted') toast('Desktop notifications are on.') }) }} />}
       {may === 'denied' && <div className="blocked" role="note"><Icon name="lock" size={17} /><span>To allow them, press the icon to the left of the web address, find Notifications and choose Allow. Then come back here.</span></div>}
-      {on && <div className="set-row act"><span><b>Try it</b><small role="status">{tested || 'Sends one to this computer now.'}</small></span>
-        <button type="button" className="btn small ghost" disabled={busy} onClick={() => run(async () => { await test(); setTested("Sent. If you don't see it, check that your computer allows notifications from this browser.") })}>Send a test</button></div>}
+      {on && <div className="set-row act"><span><b>Try it</b><small role="status">{tested ? SAYS[tested] : 'Sends one to this computer now.'}</small></span>
+        <button type="button" className="btn small ghost" disabled={busy} onClick={() => run(async () => { setTested(null); setTested(await test()) })}>{busy ? 'Checking' : 'Send a test'}</button></div>}
+      {on && tested === 'hidden' && <div className="blocked" role="note"><Icon name="bell" size={17} /><span>{howTo()}</span></div>}
       <SetRow label="Sound" hint="Our own short chimes. One at a time, never for what you do yourself.">{id => <Segmented id={id} label="Sound" value={here.sound} onChange={sound => { setHere({ sound }); void play('message', sound) }} options={[{ value: 'off', label: 'Off' }, { value: 'soft', label: 'Soft' }, { value: 'normal', label: 'Normal' }]} />}</SetRow>
     </div></Section>
 

@@ -15,6 +15,8 @@ self.addEventListener('push', e => {
       body: n.body || '', tag: n.tag || 'pt', renotify: true, requireInteraction: call, icon: '/icon-192.png', data: { link: inside(n.link) },
     }),
     self.navigator.setAppBadge ? self.navigator.setAppBadge().catch(() => {}) : null,
+    // Settings > Send a test waits to hear that it really came through.
+    n.kind === 'test' ? self.clients.matchAll({ type: 'window' }).then(tabs => tabs.forEach(t => t.postMessage({ type: 'pt:test' }))) : null,
   ]))
 })
 

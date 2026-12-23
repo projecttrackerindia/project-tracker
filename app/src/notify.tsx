@@ -112,12 +112,25 @@ async function show(n: Alert['note'], silent: boolean) {
   const reg = await worker()
   await reg.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, silent, requireInteraction: n.group === 'calls', icon: '/icon-192.png', data: { link: n.link } } as NotificationOptions)
 }
-/** True when it went the whole way through the browser's push service, false when only this page showed it. */
-export async function test() {
-  const { sent } = await post<{ sent: boolean }>('/push/test', { device: deviceId() }).catch(() => ({ sent: false }))
-  if (!sent) await show({ id: 'test', kind: 'test', group: 'other', title: 'Notifications work', body: "You'll hear from Project Tracker like this.", link: '/settings/emails', tag: 'test' }, true)
-  void play('message')
-  return sent
+/** shown: it is on the screen. hidden: it came through, but this computer doesn't show it. late: it hasn't come. here: no push in this browser, so only this page showed it. */
+export type Tested = 'shown' | 'hidden' | 'late' | 'here'
+/** Sends one the whole way, server and push service included, and then looks whether it really arrived and is on the screen. */
+export async function test(): Promise<Tested> {
+  const reg = await worker()
+  for (const n of await reg.getNotifications({ tag: 'test' })) n.close()
+  let came: () => void = () => {}
+  const arrived = new Promise<boolean>(ok => { came = () => ok(true); setTimeout(() => ok(false), 12000) })
+  const hear = (e: MessageEvent) => { if (e.data?.type === 'pt:test') came() }
+  navigator.serviceWorker.addEventListener('message', hear)
+  try {
+    const { sent } = await post<{ sent: boolean }>('/push/test', { device: deviceId() }).catch(() => ({ sent: false }))
+    void play('message')
+    if (!sent) await show({ id: 'test', kind: 'test', group: 'other', title: 'Notifications work', body: "You'll hear from Project Tracker like this.", link: '/settings/emails', tag: 'test' }, true)
+    else if (!await arrived) return 'late'
+    // Windows and macOS drop it at once when they don't let the browser show any; otherwise it stays in their list.
+    await new Promise(r => setTimeout(r, 700))
+    return (await reg.getNotifications({ tag: 'test' })).length === 0 ? 'hidden' : sent ? 'shown' : 'here'
+  } finally { navigator.serviceWorker.removeEventListener('message', hear) }
 }
 
 /* ---------------- One tab answers ---------------- */
