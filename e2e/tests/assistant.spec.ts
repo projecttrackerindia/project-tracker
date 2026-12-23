@@ -31,7 +31,7 @@ test('off until an owner reads the notice and turns it on', async ({ page, brows
   await good(dev, 'off-member')
 
   await signInUI(page, t.emails.owner)
-  await page.getByRole('link', { name: 'See what they do' }).click()
+  await page.goto('/assistant')
   await expect(page.getByText('outside India').first()).toBeVisible()
   await good(page, 'off-owner')
   await page.getByRole('button', { name: 'Turn on' }).click()

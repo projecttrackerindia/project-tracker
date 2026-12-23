@@ -248,6 +248,7 @@ public sealed class AccountTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         var renewed = CookieOf(await Post("/api/auth/refresh", phone.Cookie)); Assert.Equal(3, (await List(laptop)).Count);
         await Is(404, stranger.Http.DeleteAsync($"/api/auth/sessions/{other.GetProperty("id").GetGuid()}")); await Is(204, laptop.Http.DeleteAsync($"/api/auth/sessions/{other.GetProperty("id").GetGuid()}"));
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.OK), (await Renew(renewed), await Renew(phone.Cookie), await Renew(third.Cookie)));
+        await Is(401, phone.Http.PostAsJsonAsync("/api/auth/switch", new { workspaceId = phone.Workspace })); // its access token lives a few minutes more, but can't grow a new sign-in
         await Is(409, laptop.Http.DeleteAsync($"/api/auth/sessions/{(await List(laptop)).Single(s => s.GetProperty("current").GetBoolean()).GetProperty("id").GetGuid()}"));
         await Json(await laptop.Http.PostAsync("/api/auth/sessions/end-others", null));
         Assert.Single(await List(laptop)); Assert.Equal(HttpStatusCode.OK, await Renew(laptop.Cookie)); Assert.Equal(HttpStatusCode.OK, await Renew(stranger.Cookie));

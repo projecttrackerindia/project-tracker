@@ -134,7 +134,7 @@ public static class TaskActions
                 if (req.Delete || req.Restore)
                 {
                     if (!WorkEndpoints.CanDelete(me, t, t.Project!)) return No.Role(Perm.DeleteTasks);
-                    if (req.Delete && t.DeletedAt is null) { await TaskBin.PutAsync(db, t, me.Id, now, ct); audit.Log(me.UserId, "task.deleted", "Task", t.Id, t.Title); }
+                    if (req.Delete && t.DeletedAt is null) { await TaskBin.PutAsync(db, t, me, now, ct); audit.Log(me.UserId, "task.deleted", "Task", t.Id, t.Title); }
                     if (req.Restore && t.DeletedAt is not null) { await TaskBin.TakeOutAsync(db, t, ct); audit.Log(me.UserId, "task.restored", "Task", t.Id, t.Title); }
                     return null;
                 }

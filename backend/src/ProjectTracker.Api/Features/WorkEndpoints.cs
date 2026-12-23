@@ -465,7 +465,7 @@ public static class WorkEndpoints
             if (t is null) return Results.NotFound();
             if (!CanDelete(me, t, t.Project!)) return Perm.Denied(Perm.DeleteTasks);
             if (later == true && t.RepeatId is { } r) await Repeats.StopAsync(db, r, ct);
-            await TaskBin.PutAsync(db, t, me.Id, DateTimeOffset.UtcNow, ct);
+            await TaskBin.PutAsync(db, t, me, DateTimeOffset.UtcNow, ct);
             audit.Log(me.UserId, "task.deleted", "Task", id, t.Title);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();

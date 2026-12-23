@@ -14,6 +14,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'report' }]],
   use: {
     baseURL: process.env.APP_URL ?? 'http://localhost:5174', // servers on other ports: set API_URL, APP_URL and E2E_DATABASE
+    timezoneId: 'Asia/Kolkata', // like the people who use it; GitHub's machines are on UTC
     trace: 'retain-on-failure',
     contextOptions: { reducedMotion: 'reduce' }, // colours are checked on the finished page, not halfway through a fade
     actionTimeout: 15_000,

@@ -109,7 +109,7 @@ test('owner admin panel: find a workspace, give a plan, pause and reopen it', as
   await page.getByLabel('Message to everyone').fill('')
   await page.getByRole('button', { name: 'Save announcement' }).click()
 
-  for (const [tab, text] of [['people', 'Sign out everywhere'], ['payments', 'No payments yet'], ['privacy', 'only records it'], ['activity', 'Paused a workspace']]) {
+  for (const [tab, text] of [['people', 'Sign out everywhere'], ['payments', 'No payments yet'], ['privacy', 'Owners approve these themselves'], ['activity', 'Paused a workspace']]) {
     await page.goto('/admin/' + tab)
     await expect(page.getByText(text).first()).toBeVisible()
     await shot(page, 'admin-' + tab)

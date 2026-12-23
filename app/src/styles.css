@@ -59,7 +59,7 @@ html.no-scroll body { overscroll-behavior: contain; }
 .hero h1 > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 2px; }
 .hero h1.long { font-size: 22px; letter-spacing: -.015em; }
 @media (min-width: 761px) and (max-width: 1040px) { .hero-text { max-width: 72%; } .hero h1.mid { font-size: 23px; } .hero h1.long { font-size: 18px; } .hero-line .eyebrow:not(.back):has(+ p) { display: none; } .hero-line .eyebrow:not(.back) + p::before { content: none; } }
-.hero-wait { display: block; width: 260px; max-width: 60vw; height: calc(var(--h1-box) - 6px); margin: 3px 0; border-radius: var(--radius-md); background: rgba(255,255,255,.08); }
+.hero-wait { display: block; width: 260px; max-width: 60vw; height: var(--h1-box); border-block: 3px solid transparent; background-clip: padding-box !important; border-radius: var(--radius-md); background: rgba(255,255,255,.08); }
 .hero p { margin: 0; min-width: 0; line-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hero p a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
 .hero-actions { flex: none; display: flex; align-items: center; gap: var(--s2); }

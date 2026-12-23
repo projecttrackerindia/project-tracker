@@ -1,3 +1,5 @@
+using ProjectTracker.Api.Features;
+using ProjectTracker.Api.Security;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -46,10 +48,12 @@ public static class TaskBin
 {
     public const int Days = 30;
 
-    /// <summary>Puts a task away with its sub-tasks. Everything on it stays as it was. The caller saves.</summary>
-    public static async Task PutAsync(AppDbContext db, TaskItem t, Guid by, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Puts a task away with its sub-tasks. Everything on it stays as it was. Sub-tasks this person may not delete stay, as tasks of their own. The caller saves.</summary>
+    public static async Task PutAsync(AppDbContext db, TaskItem t, CurrentMember me, DateTimeOffset now, CancellationToken ct)
     {
-        var all = (await db.Tasks.Where(x => x.ParentTaskId == t.Id).ToListAsync(ct)).Append(t).ToList();
+        var by = me.Id; var parts = await db.Tasks.Where(x => x.ParentTaskId == t.Id).ToListAsync(ct);
+        foreach (var x in parts.Where(x => !WorkEndpoints.CanDelete(me, x, t.Project!))) x.ParentTaskId = null;
+        var all = parts.Where(x => x.ParentTaskId is not null).Append(t).ToList();
         foreach (var x in all) (x.DeletedAt, x.DeletedByMemberId) = (now, by);
         var ids = all.Select(x => x.Id).ToList();
         db.RunningTimers.RemoveRange(await db.RunningTimers.Where(r => ids.Contains(r.TaskId)).ToListAsync(ct));

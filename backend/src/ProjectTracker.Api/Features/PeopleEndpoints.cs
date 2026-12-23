@@ -294,14 +294,7 @@ public static partial class PeopleEndpoints
             }
             await db.SaveChangesAsync(ct);
             var dto = (await ToDtos([m], db, cipher, ct))[0];
-            // One copy goes to everyone, so a shared task some of them can't see (any more) stays out of it.
-            var live = dto;
-            if (m.SharedTaskId is not null && dto.SharedTask is not null)
-            {
-                var conv = await db.Conversations.AsNoTracking().Include(c => c.Members).FirstAsync(c => c.Id == m.ConversationId, ct);
-                if (!await AllSeeAsync(db, conv, await db.Tasks.Where(t => t.Id == m.SharedTaskId).Select(t => t.ProjectId).FirstAsync(ct), ct)) live = dto with { SharedTask = null };
-            }
-            await hub.Clients.Group(m.ConversationId.ToString()).SendAsync("changed", live, ct);
+            await hub.Clients.Group(m.ConversationId.ToString()).SendAsync("changed", await ForEveryoneAsync(db, m, dto, ct), ct);
             return Results.Ok(dto);
         }).RequireRateLimiting("chat");
 
@@ -378,6 +371,15 @@ public static partial class PeopleEndpoints
                 .ExecuteUpdateAsync(s => s.SetProperty(n => n.ReadAt, DateTimeOffset.UtcNow), ct);
             return Results.NoContent();
         });
+    }
+
+    /// <summary>One copy goes to everyone in the chat, so a shared task some of them can't see (any more) stays out of it.</summary>
+    internal static async Task<MessageDto> ForEveryoneAsync(AppDbContext db, Message m, MessageDto dto, CancellationToken ct)
+    {
+        if (m.SharedTaskId is null || dto.SharedTask is null) return dto;
+        var conv = await db.Conversations.AsNoTracking().Include(c => c.Members).FirstAsync(c => c.Id == m.ConversationId, ct);
+        var project = await db.Tasks.Where(t => t.Id == m.SharedTaskId).Select(t => (Guid?)t.ProjectId).FirstOrDefaultAsync(ct);
+        return project is { } p && await AllSeeAsync(db, conv, p, ct) ? dto : dto with { SharedTask = null };
     }
 
     internal static async Task<bool> AllSeeAsync(AppDbContext db, Conversation c, Guid project, CancellationToken ct)

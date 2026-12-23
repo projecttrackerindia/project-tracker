@@ -19,7 +19,7 @@ public sealed class FileInspector(FileInspector.Limits? limits = null) : IFileIn
     }
 
     private const long Bomb = 10L << 30; // no honest archive of 99 MB unpacks to more than 10 GB
-    private const int Window = 1 << 20, Part = 8 << 20;
+    private const int Window = 1 << 20, Part = 8 << 20, LongestTag = 32 << 10;
     private readonly Limits _limits = limits ?? Limits.Default;
 
     private sealed class Run(FilePolicy policy, long unpacked)
@@ -144,7 +144,10 @@ public sealed class FileInspector(FileInspector.Limits? limits = null) : IFileIn
             return magic.Type;
         }
 
-        // No known first bytes. Is it text?
+        // No known first bytes, but programs that open zips read them from the end: a few bytes in front don't hide one.
+        if (await Archives.ZipAsync(f, ct) is { Entries.Count: > 0 }) return await ZipAsync(f, name, said, depth, where, run, ct);
+
+        // Is it text?
         var text = Plain(head.AsSpan(0, Math.Min(head.Length, 4096)));
         var start = text.TrimStart('\u00ef', '\u00bb', '\u00bf', '\u00ff', '\u00fe', ' ', '\t', '\r', '\n');
         var drawing = ending is "svg" or "svgz" || (start.StartsWith('<') && start.Contains("<svg", StringComparison.OrdinalIgnoreCase) && !start.Contains("<html", StringComparison.OrdinalIgnoreCase));
@@ -268,6 +271,7 @@ public sealed class FileInspector(FileInspector.Limits? limits = null) : IFileIn
             if (await Archives.LocalAsync(f, e, ct) is { } local && local.Name.Length > 0 && local.Name != e.Name && FileRules.KindOf(FileRules.Ending(local.Name)).Runs() && !FileRules.KindOf(FileRules.Ending(e.Name)).Runs())
             { run.Say(FileVerdict.Blocked, "disguised", $"This archive shows one name for a file and unpacks another: {Shown(local.Name)}. It was refused."); return FileRules.Zip; }
             if (e.Locked) continue;
+            if (e.Method is not (0 or 8)) run.Say(FileVerdict.Careful, "archive-unread", $"“{Shown(e.Name)}” in {Shown(name)} is packed in a way we can't look into. Open it only if you know the sender.");
             var kind = FileRules.KindOf(FileRules.Ending(e.Name));
             var inside = $" in {Shown(name)}";
             var nested = kind == FileKind.Archive || FileRules.Ending(e.Name) is "pdf" or "doc" or "docx" or "xls" or "xlsx" or "ppt" or "pptx" or "svg" or "rtf" or "one" || kind == FileKind.MacroDocument;
@@ -282,9 +286,9 @@ public sealed class FileInspector(FileInspector.Limits? limits = null) : IFileIn
             else if (nested || magic?.Kind == FileKind.Archive)
             {
                 if (depth + 1 >= _limits.Depth) { if (magic?.Kind == FileKind.Archive && kind == FileKind.Archive) run.Say(FileVerdict.Blocked, "too-deep", "This is an archive inside an archive inside an archive. That is how harmful files are hidden, so it was refused. Send the inner files in one zip."); continue; }
-                if (e.Size > Part * 2) { if (kind == FileKind.Archive) run.Say(FileVerdict.Careful, "archive-unread", $"“{Shown(e.Name)}”{inside} is too big for us to look into. Open it only if you know the sender."); continue; }
-                var all = await UnpackAsync(f, e, Part * 2, run, ct);
                 if (kind == FileKind.MacroDocument) Macro(run);
+                if (e.Size > Part * 2) { run.Say(FileVerdict.Careful, "archive-unread", $"“{Shown(e.Name)}”{inside} is too big for us to look into. Open it only if you know the sender."); continue; }
+                var all = await UnpackAsync(f, e, Part * 2, run, ct);
                 await LookAsync(new FileReader(new MemoryStream(all, writable: false), all.Length), e.Name, depth + 1, inside, run, ct);
             }
             if (run.Blocked) return FileRules.Zip;
@@ -408,9 +412,13 @@ public sealed class FileInspector(FileInspector.Limits? limits = null) : IFileIn
             if (n.EndsWith(".rels"))
             {
                 var xml = Plain(await UnpackAsync(f, e, Part, run, ct));
-                for (var at = 0; (at = xml.IndexOf("<Relationship ", at, StringComparison.Ordinal)) >= 0; at++)
+                // Each tag is looked at once and is short, so a file made of thousands of unfinished ones can't keep us busy.
+                for (int at = 0, next; (at = xml.IndexOf("<Relationship ", at, StringComparison.Ordinal)) >= 0; at = next)
                 {
-                    var stop = xml.IndexOf('>', at); var r = xml[at..(stop < 0 ? xml.Length : stop)];
+                    ct.ThrowIfCancellationRequested();
+                    var room = Math.Min(LongestTag, xml.Length - at); var stop = xml.IndexOf('>', at, room); next = stop < 0 ? at + room : stop;
+                    if (stop < 0) run.Say(FileVerdict.Careful, "damaged", "Part of this file is damaged, so we couldn't check all of it. Open it only if you know the sender.");
+                    var r = xml[at..next];
                     if (!r.Contains("External", StringComparison.OrdinalIgnoreCase)) continue;
                     if (r.Contains("/oleObject", StringComparison.OrdinalIgnoreCase) || r.Contains("/frame\"", StringComparison.OrdinalIgnoreCase) || r.Contains("ms-msdt:", StringComparison.OrdinalIgnoreCase) || r.Contains("Target=\"mhtml:", StringComparison.OrdinalIgnoreCase)
                         || (r.Contains("/attachedTemplate", StringComparison.OrdinalIgnoreCase) && (r.Contains("http", StringComparison.OrdinalIgnoreCase) && Target(r).StartsWith("http", StringComparison.OrdinalIgnoreCase) || Target(r).StartsWith(@"\\", StringComparison.Ordinal) || Target(r).StartsWith("file://", StringComparison.OrdinalIgnoreCase) && !Target(r).StartsWith("file:///", StringComparison.OrdinalIgnoreCase))))
@@ -449,16 +457,20 @@ public sealed class FileInspector(FileInspector.Limits? limits = null) : IFileIn
     /// <summary>Word cuts a field's text into many pieces; attackers use that to hide the word DDE. So the pieces are put together first.</summary>
     private static bool WordFields(string xml)
     {
+        const int Longest = 1000;
         var b = new StringBuilder();
+        int Find(char c, int from, int within) => xml.IndexOf(c, from, Math.Min(within, xml.Length - from)); // never far, so unfinished tags can't add up
         for (var at = 0; (at = xml.IndexOf("instr", at, StringComparison.Ordinal)) >= 0; at += 5)
         {
             if (xml.AsSpan(at).StartsWith("instrText")) // <w:instrText ...>text</w:instrText>
             {
                 if (at < 1 || xml.LastIndexOf('<', at, Math.Min(at + 1, 8)) is var open && (open < 0 || xml[open + 1] == '/')) continue;
-                int from = xml.IndexOf('>', at), to = from < 0 ? -1 : xml.IndexOf('<', from);
-                if (to > 0) b.Append(xml, from + 1, Math.Min(to - from - 1, 1000));
+                var from = Find('>', at, 4096);
+                if (from < 0) continue;
+                var to = Find('<', from, Longest + 1);
+                b.Append(xml, from + 1, (to < 0 ? Math.Min(from + 1 + Longest, xml.Length) : to) - from - 1);
             }
-            else if (xml.AsSpan(at).StartsWith("instr=\"")) { var to = xml.IndexOf('"', at + 7); if (to > 0) b.Append(' ').Append(xml, at + 7, Math.Min(to - at - 7, 1000)); }
+            else if (xml.AsSpan(at).StartsWith("instr=\"")) { var to = Find('"', at + 7, Longest + 1); b.Append(' ').Append(xml, at + 7, (to < 0 ? Math.Min(at + 7 + Longest, xml.Length) : to) - at - 7); }
             if (b.Length > 1_000_000) break;
         }
         return b.Length > 0 && FileRules.WordCommand.IsMatch(b.ToString());

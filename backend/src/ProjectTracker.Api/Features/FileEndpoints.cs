@@ -32,9 +32,12 @@ public static partial class FileEndpoints
     private const int UnfinishedEach = 20, OldTabBytes = 25 * 1024 * 1024;
     private const string TooBig = "Files can be up to 99 MB.";
 
+    /// <summary>Sent before files were checked: nobody has looked inside, and people are told so.</summary>
+    private static bool NeverChecked(Attachment a) => a is { State: FileState.Ready, CheckedBy: "", Protected: false };
+
     internal static async Task<AttachmentDto> ToDto(Attachment a, IFieldCipher cipher, CancellationToken ct) =>
         new(a.Id, await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct), a.ContentType, a.Size, a.Protected, a.ExpiresAt, a.ExpiresAt <= DateTimeOffset.UtcNow,
-            a.State.ToString(), a.CheckMessage, a.RealType, a.HasThumb, a.CheckedBy == FileChecker.RulesOnly, a.UploaderMemberId, a.CreatedAt);
+            NeverChecked(a) ? nameof(FileState.Careful) : a.State.ToString(), NeverChecked(a) ? "This file was sent before we checked files, so nobody has looked inside it. Open it only if you know the sender." : a.CheckMessage, a.RealType, a.HasThumb, a.CheckedBy == FileChecker.RulesOnly, a.UploaderMemberId, a.CreatedAt);
 
     /// <summary>Just the file name: no folders, no control or text-direction characters that could disguise the ending.</summary>
     internal static string CleanName(string? name)
@@ -156,9 +159,13 @@ public static partial class FileEndpoints
         // ---------- Sending ----------
         g.MapPost("/uploads", async (StartUploadRequest req, CurrentMember me, AppDbContext db, IFieldCipher cipher, IConfiguration config, CancellationToken ct) =>
         {
+            // Starts in one workspace wait for each other, so together they can't go over the space or the number allowed.
+            await using var turn = await db.Database.BeginTransactionAsync(ct);
+            await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended({me.WorkspaceId.ToString()}, 7))", ct);
             var (a, bad) = await NewAsync(req, me, db, cipher, config, ct);
             if (a is null) return bad!;
             await db.SaveChangesAsync(ct);
+            await turn.CommitAsync(ct);
             return Results.Ok(new UploadDto(a.Id, a.Size, a.PartBytes, FileVault.PartsOf(a.Size), [], a.State.ToString()));
         }).RequireRateLimiting("files");
 
@@ -213,9 +220,16 @@ public static partial class FileEndpoints
         {
             if (http.ContentLength is not { } size) return Results.Problem("The file's size is missing.", statusCode: 411);
             if (size > OldTabBytes) return Bad("Reload this page to send files up to 99 MB.");
-            var (a, bad) = await NewAsync(new StartUploadRequest(name, size, type, id, null, locked == true, expiresInDays), me, db, cipher, config, ct);
-            if (a is null) return bad!;
-            await db.SaveChangesAsync(ct);
+            Attachment a;
+            await using (var turn = await db.Database.BeginTransactionAsync(ct))
+            {
+                await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended({me.WorkspaceId.ToString()}, 7))", ct);
+                var (made, bad) = await NewAsync(new StartUploadRequest(name, size, type, id, null, locked == true, expiresInDays), me, db, cipher, config, ct);
+                if (made is null) return bad!;
+                await db.SaveChangesAsync(ct);
+                await turn.CommitAsync(ct);
+                a = made;
+            }
             db.ChangeTracker.Clear();
             for (var n = 0; n < FileVault.PartsOf(size); n++)
             {
@@ -345,7 +359,7 @@ public static partial class FileEndpoints
                 var empty = m.Sticker is null && m.CallUrlCipher is null && !await db.Attachments.AnyAsync(x => x.MessageId == mid, ct) && (await cipher.DecryptAsync(m.WorkspaceId, m.BodyCipher, ct)).Length == 0;
                 if (empty) m.DeletedAt = DateTimeOffset.UtcNow;
                 await db.SaveChangesAsync(ct);
-                await hub.Clients.Group(m.ConversationId.ToString()).SendAsync(empty ? "deleted" : "changed", empty ? new { m.Id } : (await PeopleEndpoints.ToDtos([m], db, cipher, ct))[0], ct);
+                await hub.Clients.Group(m.ConversationId.ToString()).SendAsync(empty ? "deleted" : "changed", empty ? new { m.Id } : await PeopleEndpoints.ForEveryoneAsync(db, m, (await PeopleEndpoints.ToDtos([m], db, cipher, ct))[0], ct), ct);
             }
             else await db.SaveChangesAsync(ct);
             return Results.NoContent();

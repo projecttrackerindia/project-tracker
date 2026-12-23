@@ -109,6 +109,17 @@ public sealed class TaskTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
     }
 
     [Fact]
+    public async Task Deleting_your_task_never_takes_someone_elses_sub_task_with_it()
+    {
+        var theirs = await New("Not yours", to: devId); await Refused(dev.DeleteAsync($"/api/tasks/{theirs}"), HttpStatusCode.Forbidden);
+        var mine = Id(await Ok(dev.PostAsJsonAsync("/api/tasks", new { projectId = project, title = "Mine" }))); var part = Id(await Ok(dev.PostAsJsonAsync("/api/tasks", new { projectId = project, title = "My part", parentTaskId = mine })));
+        await Patch(theirs, new { parentTaskId = mine }, dev);
+        await Ok(dev.DeleteAsync($"/api/tasks/{mine}"));
+        Assert.Equal(JsonValueKind.Null, (await Get($"/tasks/{theirs}")).GetProperty("task").GetProperty("parentTaskId").ValueKind);
+        await Refused(owner.GetAsync($"/api/tasks/{part}"), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task Comments_can_be_fixed_by_who_wrote_them_and_removed_by_the_lead()
     {
         var t = await New("Talk"); var c = Id(await Ok(dev.PostAsJsonAsync($"/api/tasks/{t}/comments", new { body = "Tpyo" })));

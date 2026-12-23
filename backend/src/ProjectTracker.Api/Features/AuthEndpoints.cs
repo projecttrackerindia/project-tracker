@@ -155,7 +155,9 @@ public static class AuthEndpoints
             // Moving to another workspace stays the same sign-in: the old row is replaced, or it would live on as a device nobody can name.
             RefreshToken? row = null;
             if (http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw)) { var hash = TokenService.Hash(raw); row = await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == hash && r.UserId == user.Id && r.RevokedAt == null, ct); }
-            if (row is not null) row.RevokedAt = DateTimeOffset.UtcNow;
+            // Only from a sign-in that still stands. An access token lives a few minutes longer than one that was ended from another device, and must not grow a new one.
+            if (row is null || row.ExpiresAt < DateTimeOffset.UtcNow) return Results.Unauthorized();
+            row.RevokedAt = DateTimeOffset.UtcNow;
             return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user, member, ct, row, sameAs: row));
         }).RequireAuthorization();
 
