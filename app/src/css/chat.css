@@ -1,10 +1,4 @@
 /* ---------- Messages: the page is exactly as tall as the window, and only the lists inside it scroll ---------- */
-#root:has(.msgr, .msgr-none) .hero-slot { min-height: 0; }
-#root:has(.msgr, .msgr-none) .hdr-in { padding-bottom: 20px; gap: 16px; }
-#root:has(.msgr, .msgr-none) .hero h1 { font-size: 30px; }
-#root:has(.msgr, .msgr-none) .hero { align-items: center; }
-#root:has(.msgr, .msgr-none) .eyebrow.none { display: none; }
-#root:has(.msgr, .msgr-none) .hero-actions .btn { height: 44px; }
 #root:has(.msgr.fit) { height: var(--vvh, 100dvh); min-height: 460px; display: flex; flex-direction: column; }
 #root:has(.msgr.fit) > .hdr { flex: none; }
 #root:has(.msgr.fit) > .main { flex: 1; min-height: 0; width: 100%; padding-top: 16px; padding-bottom: 16px; }

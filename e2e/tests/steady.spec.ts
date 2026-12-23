@@ -8,7 +8,7 @@ import { Api, seedTeam, signInUI, today } from './helpers'
    - the second time round, no grey placeholders are shown. */
 
 const SLOW = 400
-interface Look { cross?: boolean; /** Only blank content and placeholders count: Back on a phone returns to where you were in the list. */ back?: boolean; /** Messages has a low header, to leave room for the chat. On phones, pages without buttons have a lower one too. */ low?: boolean; warm?: boolean; scrolls?: boolean }
+interface Look { cross?: boolean; /** Only blank content and placeholders count: Back on a phone returns to where you were in the list. */ back?: boolean; warm?: boolean; scrolls?: boolean }
 
 /** Runs in the page: notes the place of everything that should stay, in every frame, until stopped. */
 function recorder() {
@@ -56,7 +56,7 @@ function recorder() {
 function tools(page: Page, tag: string) {
   const problems: string[] = []
   const note = (x: string) => { problems.push(x); if (process.env.STEADY_LOG) appendFileSync(process.env.STEADY_LOG, x + '\n') }
-  const measure = async (name: string, act: () => Promise<unknown>, { cross, back, low, warm, scrolls, quick }: Look & { quick?: boolean } = {}) => {
+  const measure = async (name: string, act: () => Promise<unknown>, { cross, back, warm, scrolls, quick }: Look & { quick?: boolean } = {}) => {
     if (cross && scrolls) await page.evaluate(() => window.scrollTo(0, 0))
     await page.evaluate(c => (window as any).__watch(c), !!cross)
     await act()
@@ -64,7 +64,7 @@ function tools(page: Page, tag: string) {
     await page.waitForFunction(() => !document.querySelector('#main .skeleton, #main [aria-busy=true], .hero-wait'), undefined, { timeout: 8000 }).catch(() => note(`${tag} ${name}: still waiting after 8 s`))
     await page.waitForTimeout(quick ? 60 : SLOW)
     const r = await page.evaluate(() => (window as any).__stop())
-    for (const b of (r.bad as string[]).filter(b => !(back && / moved |layout shift/.test(b)) && !(low && /^(\.hdr #|\.hero h1|#main)/.test(b))).slice(0, 6)) note(`${tag} ${name}: ${b}`)
+    for (const b of (r.bad as string[]).filter(b => !(back && / moved |layout shift/.test(b))).slice(0, 6)) note(`${tag} ${name}: ${b}`)
     if (!scrolls && (Math.abs(r.minY - r.y0) > 1 || Math.abs(r.maxY - r.y0) > 1)) note(`${tag} ${name}: scrolled from ${r.y0} (${r.minY} to ${r.maxY})`)
     if (warm && r.wait) note(`${tag} ${name}: placeholders for ${r.wait} of ${r.frames} frames on a repeat visit`)
   }
@@ -120,11 +120,11 @@ for (const [name, viewport] of sizes) {
     for (const warm of [false, true]) {
       const t = warm ? 'again' : 'first'
       for (const l of ['My work', 'Projects', 'Tasks', 'Calendar', 'Time', 'Messages', 'Report', 'Home']) {
-        await measure(`${t} ${l}`, () => open(page, l), { cross: true, low: /Messages|Report/.test(l) || (small && warm && l === 'My work'), warm, scrolls: true })
+        await measure(`${t} ${l}`, () => open(page, l), { cross: true, warm, scrolls: true })
         if (l !== 'Messages' && l !== 'Home') await poke(`${t} ${l}`, warm)
       }
       for (const l of ['Leave & time off', 'Holidays & festivals', 'Org chart', 'Notifications', 'Help & support']) {
-        await measure(`${t} ${l}`, () => place(page, l), { cross: true, low: small, warm, scrolls: true })
+        await measure(`${t} ${l}`, () => place(page, l), { cross: true, warm, scrolls: true })
         await poke(`${t} ${l}`, warm)
       }
     }

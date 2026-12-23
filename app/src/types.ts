@@ -95,12 +95,12 @@ export interface WorkspaceSettings {
 }
 
 export interface Dashboard {
-  today: string; weekStart: string; headline: string; summary: string[]; overdueCount: number; oldestOverdueDays: number
+  today: string; weekStart: string; headline: string; /** Where to act on the headline. */ headlineLink?: string | null; headlineAction?: string | null; summary: string[]; overdueCount: number; oldestOverdueDays: number
   overdue: Task[]; dueThisWeek: number; nextDue: string | null; hours: number; capacity: number; done: number; doneDiff: number
   /** Up to 50, the ones that need a look first. The counts are of all of them. */
-  projects: Project[]; projectCount?: number; teamCount?: number
+  projects: Project[]; projectCount?: number; lateProjectCount?: number; teamCount?: number
   team: { memberId: string; name: string; working: string | null; timerRunning: boolean; hours: number; expected: number; overtime: boolean; openTasks: number }[]
-  needs: { kind: string; tone: 'coral' | 'yellow' | 'mint'; text: string; action: string; link: string; /** People who can be reminded now. */ remind?: string[] }[]
+  needs: { kind: string; tone: 'coral' | 'yellow' | 'mint' | 'sand'; text: string; action: string; link: string; /** People who can be reminded now. */ remind?: string[] }[]
 }
 
 export interface MyWork {
