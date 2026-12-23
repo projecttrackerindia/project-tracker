@@ -6,6 +6,8 @@ using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.EntityFrameworkCore;
 using MimeKit;
+using MimeKit.Utils;
+using System.Text.RegularExpressions;
 using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Domain;
 
@@ -35,6 +37,7 @@ public sealed class SmtpOptions
     public string User { get; set; } = "";
     public string Password { get; set; } = "";
     public string From { get; set; } = "Project Tracker <no-reply@example.com>";
+    public string ReplyTo { get; set; } = "support@projecttracker.in";
 }
 
 /// <summary>Any SMTP provider (Google Workspace, Amazon SES, SendGrid, Zoho). Requires STARTTLS.</summary>
@@ -43,10 +46,15 @@ public sealed class SmtpEmailSender(SmtpOptions options) : IEmailSender
     public async Task SendAsync(string to, string subject, string html, CancellationToken ct)
     {
         var msg = new MimeMessage();
-        msg.From.Add(MailboxAddress.Parse(options.From));
+        var from = MailboxAddress.Parse(options.From);
+        if (string.IsNullOrEmpty(from.Name)) from.Name = "Project Tracker";
+        msg.From.Add(from);
         msg.To.Add(MailboxAddress.Parse(to));
+        if (options.ReplyTo.Length > 0) msg.ReplyTo.Add(MailboxAddress.Parse(options.ReplyTo));
         msg.Subject = subject;
-        msg.Body = new BodyBuilder { HtmlBody = html }.ToMessageBody();
+        msg.MessageId = MimeUtils.GenerateMessageId(from.Domain); // ours, not the container's made-up name
+        msg.Headers.Add("Auto-Submitted", "auto-generated"); msg.Headers.Add("X-Auto-Response-Suppress", "All"); // no out-of-office replies
+        msg.Body = new BodyBuilder { HtmlBody = html, TextBody = EmailTemplates.PlainText(html) }.ToMessageBody();
         using var client = new SmtpClient();
         await client.ConnectAsync(options.Host, options.Port, SecureSocketOptions.StartTls, ct);
         if (!string.IsNullOrEmpty(options.User)) await client.AuthenticateAsync(options.User, options.Password, ct);
@@ -167,41 +175,111 @@ public sealed class Notifier(AppDbContext db, EmailOutbox outbox, IConfiguration
         var to = await db.Members.AsNoTracking().Where(m => m.Id == recipientMemberId)
             .Select(m => m.User!.Email).FirstOrDefaultAsync(ct);
         if (to is null) return;
-        outbox.Queue(to, title, EmailTemplates.Simple(title, body, AppUrl + link, "Open Project Tracker"));
+        outbox.Queue(to, title, EmailTemplates.Notification(kind, title, body, AppUrl + link));
     }
 }
 
+/// <summary>
+/// Every email the app sends. Outlook on Windows draws email with Word: it ignores padding, width and rounded corners on
+/// divs and anything flexible. So the layout is only tables, with colours and spacing on the cells; rounded corners are a
+/// bonus elsewhere. Links and colours never carry meaning alone, and nothing is loaded from the internet.
+/// </summary>
 public static class EmailTemplates
 {
-    private static string E(string s) => WebUtility.HtmlEncode(s);
+    private const string Font = "font-family:'Segoe UI',Arial,Helvetica,sans-serif;";
+    private const string Support = "support@projecttracker.in";
+    public static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
 
-    public static string Shell(string inner) => $"""
-        <!doctype html><html><body style="margin:0;background:#ECECE8;font-family:Inter,Arial,sans-serif;color:#111111">
-        <div style="max-width:620px;margin:0 auto;padding:24px">
-        <div style="background:#FFFFFF;border-radius:28px;overflow:hidden">{inner}</div>
-        <p style="font-size:12px;color:#4A4A4A;text-align:center;margin-top:16px">Project Tracker</p>
-        </div></body></html>
+    /// <summary>One row of the white card.</summary>
+    public static string Row(string inner, string padding = "0 32px 20px 32px", string style = "") =>
+        $"""<tr><td style="{Font}padding:{padding};font-size:15px;line-height:23px;color:#333333;{style}">{inner}</td></tr>""";
+
+    public static string Paragraph(string text) => Row(E(text));
+
+    /// <summary>A solid table button: the whole area is coloured in Outlook too.</summary>
+    public static string Button(string text, string url) => Row(
+        $"""<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#111111" align="center" style="background-color:#111111;border-radius:24px;padding:13px 26px;{Font}font-size:15px;line-height:20px;font-weight:bold"><a href="{E(url)}" style="color:#FFFFFF;text-decoration:none;{Font}font-size:15px;font-weight:bold"><span style="color:#FFFFFF">{E(text)}</span></a></td></tr></table>""", "4px 32px 28px 32px");
+
+    /// <summary>A tinted box with label and value lines.</summary>
+    public static string Facts(params (string label, string value)[] facts)
+    {
+        var rows = string.Concat(facts.Where(f => !string.IsNullOrWhiteSpace(f.value)).Select(f =>
+            $"""<tr><td width="120" valign="top" style="{Font}padding:7px 0 7px 18px;font-size:13px;line-height:20px;color:#5C5C5C">{E(f.label)}</td><td valign="top" style="{Font}padding:7px 18px 7px 8px;font-size:15px;line-height:20px;color:#111111;font-weight:bold">{E(f.value)}</td></tr>"""));
+        return rows.Length == 0 ? "" : Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F4F4F1" style="background-color:#F4F4F1;border-radius:14px"><tr><td colspan="2" height="8" style="font-size:0;line-height:8px">&nbsp;</td></tr>{rows}<tr><td colspan="2" height="8" style="font-size:0;line-height:8px">&nbsp;</td></tr></table>""");
+    }
+
+    /// <param name="label">What kind of email this is, on a coloured tag.</param>
+    /// <param name="preview">The line inboxes show after the subject.</param>
+    /// <param name="why">Why this person got it.</param>
+    public static string Shell(string label, string color, string title, string preview, string body, string why) => $"""
+        <!DOCTYPE html>
+        <html lang="en" xmlns="http://www.w3.org/1999/xhtml"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>{E(title)}</title>
+        <style>table,td{"{border-collapse:separate}"} @media (max-width:620px){"{.pt-card{width:100% !important}.pt-num{font-size:20px !important}}"}</style></head>
+        <body bgcolor="#ECECE8" style="margin:0;padding:0;background-color:#ECECE8">
+        <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#ECECE8">{E(preview)}</div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ECECE8" style="background-color:#ECECE8"><tr><td align="center" style="padding:28px 12px">
+        <table role="presentation" class="pt-card" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="width:600px;max-width:600px;background-color:#FFFFFF;border-radius:20px">
+        <tr><td bgcolor="#111111" style="background-color:#111111;border-radius:20px 20px 0 0;padding:20px 32px">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+        <td width="32" height="32" align="center" valign="middle" bgcolor="#8A5CF0" style="width:32px;height:32px;background-color:#8A5CF0;border-radius:8px;font-family:'Segoe UI Symbol',Arial,sans-serif;font-size:17px;line-height:32px;font-weight:bold;color:#FFFFFF">&#10003;</td>
+        <td valign="middle" style="{Font}padding-left:12px;font-size:17px;line-height:32px;font-weight:bold;color:#FFFFFF">Project Tracker</td>
+        </tr></table></td></tr>
+        <tr><td style="padding:30px 32px 0 32px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="{color}" style="background-color:{color};border-radius:12px;padding:4px 12px;{Font}font-size:12px;line-height:18px;font-weight:bold;color:#111111">{E(label)}</td></tr></table></td></tr>
+        <tr><td style="{Font}padding:14px 32px 14px 32px;font-size:26px;line-height:33px;font-weight:bold;color:#111111">{E(title)}</td></tr>
+        {body}
+        <tr><td style="padding:0 32px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" bgcolor="#E4E4E0" style="background-color:#E4E4E0;font-size:0;line-height:1px">&nbsp;</td></tr></table></td></tr>
+        <tr><td style="{Font}padding:16px 32px 24px 32px;font-size:12px;line-height:18px;color:#5C5C5C">{E(why)} Need help? Write to <a href="mailto:{Support}" style="color:#111111">{Support}</a>.</td></tr>
+        </table></td></tr></table></body></html>
         """;
 
-    public static string Header(string kicker, string title) => $"""
-        <div style="background:#111111;color:#FFFFFF;border-radius:0 0 28px 28px;padding:26px 28px 30px">
-        <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:18px"><tr>
-        <td style="width:30px;height:30px;border-radius:8px;background:#9A6EF0;background-image:linear-gradient(135deg,#7B4FE8,#B78CF7);color:#FFFFFF;font-size:18px;font-weight:800;text-align:center;line-height:30px">&#10003;</td>
-        <td style="padding-left:10px;font-size:16px;font-weight:700;color:#FFFFFF">Project Tracker</td>
-        </tr></table>
-        <div style="font-size:13px;color:#A3A3A3">{E(kicker)}</div>
-        <div style="font-size:32px;font-weight:800;letter-spacing:-1px;line-height:1.1;margin-top:8px">{E(title)}</div>
-        </div>
-        """;
+    public static string LoginCode(string code) => Shell("Sign in", "#CDBEFF", "Your sign-in code", "Use it within 10 minutes to sign in to Project Tracker.",
+        Paragraph("Type this code on the sign-in page:") +
+        Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F4F4F1" style="background-color:#F4F4F1;border-radius:14px"><tr><td align="center" style="padding:20px 12px;font-family:Consolas,'Courier New',monospace;font-size:38px;line-height:46px;font-weight:bold;color:#111111;letter-spacing:8px">{E(code)}</td></tr></table>""") +
+        Paragraph("It works for 10 minutes and only once. We will never ask you for it by phone, chat or email."),
+        "You got this because someone asked to sign in with this address. If it wasn't you, ignore this email: nobody can get in without the code.");
 
-    public static string Button(string text, string url) =>
-        $"""<a href="{E(url)}" style="display:inline-block;background:#111111;color:#FFFFFF;text-decoration:none;font-weight:600;padding:14px 22px;border-radius:999px">{E(text)}</a>""";
+    public static string Welcome(string name, string workspace, string appUrl) => Shell("Welcome", "#8DE5BE", $"{workspace} is ready", "Three steps to get your team going.",
+        Paragraph($"Hello {name}, your workspace is set up and you are its owner. Most teams start like this:") +
+        Facts(("Step 1", "Create your first project"), ("Step 2", "Invite your team"), ("Step 3", "Choose when the weekly report goes out")) +
+        Button("Open your workspace", appUrl + "/welcome"),
+        "You got this because you created a workspace on Project Tracker.");
 
-    public static string Simple(string title, string body, string url, string button) => Shell(
-        Header("Update", title) +
-        $"""<div style="padding:24px 28px 28px"><p style="font-size:15px;line-height:1.6">{E(body)}</p>{Button(button, url)}</div>""");
+    public static string Invitation(string inviter, string workspace, string role, string email, string url) => Shell("Invitation", "#CDBEFF", $"Join {workspace}", $"{inviter} invited you to work together on Project Tracker.",
+        Paragraph($"{inviter} invited you to {workspace} on Project Tracker, where the team keeps its projects, tasks, hours and messages.") +
+        Facts(("Workspace", workspace), ("Your role", role), ("Sign in with", email)) +
+        Button("Accept and sign in", url) +
+        Row("There is no password to set. We email you a code when you sign in.", style: "font-size:13px;line-height:20px;color:#5C5C5C;"),
+        $"You got this because {inviter} entered your email address. If you don't know them, you can ignore it.");
 
-    public static string LoginCode(string code) => Shell(
-        Header("Sign in", "Your sign-in code") +
-        $"""<div style="padding:24px 28px 28px"><div style="font-size:40px;font-weight:800;letter-spacing:8px">{E(code)}</div><p style="font-size:14px;color:#4A4A4A">It works for 10 minutes. If you didn't ask for it, you can ignore this email.</p></div>""");
+    /// <summary>Emails that go with an in-app notification.</summary>
+    public static string Notification(string kind, string title, string body, string url)
+    {
+        var (label, color, factLabel, button) = kind switch
+        {
+            "assigned" => ("New task", "#CDBEFF", "Project", "Open the task"),
+            "approve-leave" => ("Leave request", "#FFD54A", "Dates", "Review the request"),
+            "leave-approved" => ("Leave approved", "#8DE5BE", "Note", "Open leave"),
+            "leave-declined" => ("Leave declined", "#FF8A65", "Note", "Open leave"),
+            "approve-timesheet" => ("Timesheet to approve", "#FFD54A", "Period", "Review the timesheet"),
+            "timesheet-approved" => ("Timesheet approved", "#8DE5BE", "Note", "Open your timesheet"),
+            "timesheet-returned" => ("Timesheet sent back", "#FF8A65", "Note", "Fix and send again"),
+            "timesheet-reminder" => ("Reminder", "#FFD54A", "What to do", "Check my week"),
+            "privacy" => ("Privacy request", "#FF8A65", "What to do", "Open settings"),
+            _ => ("Update", "#CDBEFF", "Details", "Open Project Tracker"),
+        };
+        return Shell(label, color, title, body.Length > 0 ? body : "Open Project Tracker to see it.", Facts((factLabel, body)) + Button(button, url),
+            "You got this because you are part of this workspace on Project Tracker.");
+    }
+
+    /// <summary>The same content without layout, for text-only readers. Mail filters also trust an email more when it has one.</summary>
+    public static string PlainText(string html)
+    {
+        var t = Regex.Replace(html, "(?s)<head.*?</head>|<div style=\"display:none.*?</div>", "");
+        t = Regex.Replace(t, "(?s)<a href=\"(?:mailto:)?([^\"]+)\"[^>]*>(.*?)</a>", m => { var text = Regex.Replace(m.Groups[2].Value, "<[^>]+>", ""); return text == m.Groups[1].Value ? text : $"{text}: {m.Groups[1].Value}"; });
+        t = Regex.Replace(t, "\\s*\\n\\s*", " ");
+        t = Regex.Replace(t, "</t[dh]>\\s*<t([dh])", "  <t$1");
+        t = Regex.Replace(t, "</tr>|<br ?/?>", "\n");
+        t = WebUtility.HtmlDecode(Regex.Replace(t, "<[^>]+>", "")).Replace('\u00A0', ' ');
+        return Regex.Replace(string.Join("\n", t.Split('\n').Select(l => Regex.Replace(l, " {3,}", "  ").Trim())), "\n{3,}", "\n\n").Trim() + "\n";
+    }
 }

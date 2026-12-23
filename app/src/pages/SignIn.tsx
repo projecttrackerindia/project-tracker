@@ -58,7 +58,7 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
           </h1>
           <p style={{ margin: 0, color: 'var(--muted-on-dark)', fontSize: 17 }}>Projects, hours and a weekly report, built for Indian teams.</p>
           <div className="chips" style={{ marginTop: 8 }}>
-            {['Data stays in India', 'Messages encrypted when stored', 'No screen or keystroke tracking'].map(t =>
+            {['Data stored in India', 'Messages encrypted when stored', 'No screen or keystroke tracking'].map(t =>
               <span key={t} className="pill" style={{ background: 'var(--ink-3)', color: '#e5e5e5', fontWeight: 500 }}><Icon name="shield" size={14} />{t}</span>)}
           </div>
         </div>

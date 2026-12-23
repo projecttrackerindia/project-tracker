@@ -115,8 +115,8 @@ public static class WorkspaceEndpoints
                 member.User = user;
                 created.Add(member);
                 outbox.Queue(email, $"{inviter.Name} invited you to {ws.Name} on Project Tracker",
-                    EmailTemplates.Simple($"Join {ws.Name}", $"{inviter.Name} added you to {ws.Name}. Sign in with this email address to join.",
-                        (config["App:PublicUrl"] ?? "http://localhost:5173") + "/sign-in?email=" + Uri.EscapeDataString(email), "Join now"));
+                    EmailTemplates.Invitation(inviter.Name, ws.Name, role.ToString(), email,
+                        (config["App:PublicUrl"] ?? "http://localhost:5173") + "/sign-in?email=" + Uri.EscapeDataString(email)));
                 audit.Log(me.UserId, "member.invited", "Member", member.Id, role.ToString());
             }
             await db.SaveChangesAsync(ct);

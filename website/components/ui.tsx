@@ -59,7 +59,7 @@ export function Footer() {
         <div className="cols">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <Brand />
-            <p className="muted small" style={{ maxWidth: 320 }}>Projects, fair timesheets, team chat and a weekly report, for Indian teams. Your data stays in India.</p>
+            <p className="muted small" style={{ maxWidth: 320 }}>Projects, fair timesheets, team chat and a weekly report, for Indian teams. Your data is stored in India.</p>
             <a href={`mailto:${SITE.supportEmail}`} className="small" style={{ fontWeight: 600 }}>{SITE.supportEmail}</a>
           </div>
           <div><h4>Product</h4><ul><li><Link href="/#features">Features</Link></li><li><Link href="/pricing/">Pricing</Link></li><li><Link href="/security/">Security</Link></li><li><a href={SITE.signIn}>Sign in</a></li></ul></div>

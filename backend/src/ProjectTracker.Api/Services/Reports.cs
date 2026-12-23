@@ -82,24 +82,28 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
     public static string RenderHtml(WeeklyReport r, string appUrl)
     {
         static string E(string s) => WebUtility.HtmlEncode(s);
-        var tile = (string bg, string num, string label) =>
-            $"""<td style="padding:4px"><div style="background:{bg};border-radius:18px;padding:14px"><div style="font-size:26px;font-weight:800">{E(num)}</div><div style="font-size:12px">{E(label)}</div></div></td>""";
-        var rows = string.Join("", r.People.Select(p =>
-            $"""<tr><td style="padding:9px 0;border-bottom:1px solid #EDEDEA">{E(p.Name)}</td><td style="text-align:right;border-bottom:1px solid #EDEDEA;{(p.Overtime ? "color:#B3261E;font-weight:700" : "")}">{p.Hours:0.#}</td><td style="text-align:right;border-bottom:1px solid #EDEDEA">{p.Done}</td><td style="text-align:right;border-bottom:1px solid #EDEDEA">{p.Late}</td></tr>"""));
-        var due = string.Join("", r.NextWeek.Select(d =>
-            $"""<div style="background:#FFF4CC;border-radius:14px;padding:10px 14px;margin-top:6px;font-size:14px">{E(d.Title)} · {E(d.Person)} <b style="float:right">{d.Due:ddd d}</b></div>"""));
+        const string font = "font-family:'Segoe UI',Arial,Helvetica,sans-serif;";
+        static string Tile(string color, string number, string label) =>
+            $"""<td width="25%" valign="top" style="padding:0 3px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{color}" style="background-color:{color};border-radius:12px"><tr><td class="pt-num" style="{font}padding:14px 12px 0 12px;font-size:24px;line-height:28px;font-weight:bold;color:#111111">{E(number)}</td></tr><tr><td style="{font}padding:2px 12px 14px 12px;font-size:12px;line-height:16px;color:#111111">{E(label)}</td></tr></table></td>""";
+        static string Cell(string text, bool number = false, string style = "") =>
+            $"""<td{(number ? " align=\"right\"" : "")} style="{font}padding:10px 6px;border-bottom:1px solid #E4E4E0;font-size:14px;line-height:20px;color:#111111;{style}">{E(text)}</td>""";
+        static string Head(string text, bool number = false) =>
+            $"""<th align="{(number ? "right" : "left")}" style="{font}padding:0 6px 6px 6px;border-bottom:1px solid #111111;font-size:12px;line-height:16px;font-weight:normal;color:#5C5C5C">{E(text)}</th>""";
+        static string Heading(string text) => EmailTemplates.Row(E(text), "6px 32px 10px 32px", "font-size:17px;line-height:24px;font-weight:bold;color:#111111;");
+        static string Table(string rows) => EmailTemplates.Row($"""<table width="100%" cellpadding="0" cellspacing="0" border="0">{rows}</table>""");
+
+        var people = string.Concat(r.People.Select(p => $"<tr>{Cell(p.Name)}{Cell($"{p.Hours:0.#}", true, p.Overtime ? "color:#B3261E;font-weight:bold;" : "")}{Cell(p.Done.ToString(), true)}{Cell(p.Late.ToString(), true, p.Late > 0 ? "color:#B3261E;font-weight:bold;" : "")}</tr>"));
+        var due = string.Concat(r.NextWeek.Select(d => $"<tr>{Cell(d.Title)}{Cell(d.Person, false, "color:#5C5C5C;")}{Cell($"{d.Due:ddd d MMM}", true)}</tr>"));
         var title = r.Late > 0 || r.People.Any(p => p.Overtime) ? "A busy week. A few things to fix." : "A good week.";
-        return EmailTemplates.Shell(
-            EmailTemplates.Header($"{r.WorkspaceName} · {r.WeekStart:d MMM} – {r.WeekStart.AddDays(6):d MMM}", title) +
-            $"""
-            <div style="padding:22px 24px 28px">
-            <table style="width:100%;border-collapse:collapse"><tr>{tile("#CDBEFF", $"{r.Hours:0.#}h", "logged")}{tile("#8DE5BE", r.Done.ToString(), "tasks done")}{tile("#FF8A65", r.Late.ToString(), "overdue")}{tile("#FFD54A", r.DueNextWeek.ToString(), "due next week")}</tr></table>
-            <p style="font-size:15px;line-height:1.6">{E(string.Join(" ", r.Summary))}</p>
-            <table style="width:100%;border-collapse:collapse;font-size:14px"><tr style="color:#4A4A4A;font-size:12px"><th style="text-align:left">Person</th><th style="text-align:right">Hours</th><th style="text-align:right">Done</th><th style="text-align:right">Late</th></tr>{rows}</table>
-            <h3 style="margin:22px 0 4px">Due next week</h3>{(due.Length == 0 ? "<p style=\"font-size:14px\">Nothing due.</p>" : due)}
-            <div style="margin-top:22px">{EmailTemplates.Button("Open Project Tracker", appUrl)}</div>
-            </div>
-            """);
+        var summary = string.Join(" ", r.Summary);
+        return EmailTemplates.Shell("Weekly report", "#8DE5BE", title, summary,
+            EmailTemplates.Row($"{E(r.WorkspaceName)} &middot; {r.WeekStart:d MMM} to {r.WeekStart.AddDays(6):d MMM}", style: "font-size:14px;color:#5C5C5C;") +
+            EmailTemplates.Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>{Tile("#CDBEFF", $"{r.Hours:0.#}h", "logged")}{Tile("#8DE5BE", r.Done.ToString(), "tasks done")}{Tile("#FF8A65", r.Late.ToString(), "overdue")}{Tile("#FFD54A", r.DueNextWeek.ToString(), "due next")}</tr></table>""", "0 29px 20px 29px") +
+            EmailTemplates.Paragraph(summary) +
+            Heading("People") + Table($"<tr>{Head("Person")}{Head("Hours", true)}{Head("Done", true)}{Head("Late", true)}</tr>{people}") +
+            Heading("Due next week") + (due.Length == 0 ? EmailTemplates.Paragraph("Nothing is due.") : Table(due)) +
+            EmailTemplates.Button("Open the full report", appUrl + "/report"),
+            "You get this every week as part of this workspace. An admin can change the day or turn it off under Settings, Weekly report.");
     }
 }
 
@@ -178,7 +182,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         var whatsapp = sp.GetRequiredService<IWhatsAppSender>();
         foreach (var m in due)
         {
-            await notify.NotifyAsync(m.Id, "timesheet-reminder", $"Your timesheet is due at {ws.TimesheetDueTime:h:mm tt}", "Check your week and send it.", "/my-work", ct: ct);
+            await notify.NotifyAsync(m.Id, "timesheet-reminder", $"Your timesheet is due at {ws.TimesheetDueTime:h:mm tt}", "Check your week and send it.", "/my-work", email: true, ct: ct);
             if (m.WhatsAppOptIn && m.Phone is { } phone)
                 try { await whatsapp.SendTemplateAsync(phone, "timesheet_reminder", [ws.TimesheetDueTime.ToString("h:mm tt")], ct); }
                 catch { /* WhatsApp is best effort; the in-app reminder is already there */ }

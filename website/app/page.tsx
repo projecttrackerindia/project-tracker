@@ -23,7 +23,7 @@ export default function Home() {
       <main id="main">
         <section className="hero">
           <div className="wrap reveal">
-            <span className="eyebrow"><i />Built for Indian teams · Data stays in India</span>
+            <span className="eyebrow"><i />Built for Indian teams · Data stored in India</span>
             <h1>Know who&apos;s doing what, and who needs help.</h1>
             <p className="sub">Projects, tasks, fair timesheets, team chat and a weekly report in everyone&apos;s inbox. One simple app your whole team will actually use.</p>
             <div className="ctas">
@@ -42,7 +42,7 @@ export default function Home() {
 
         <section className="block" style={{ paddingTop: 72, paddingBottom: 40 }}>
           <div className="wrap strip">
-            <div className="lavender"><span className="ico"><Icon name="pin" /></span><h3>Your data stays in India</h3><p>Database, backups and encryption keys are kept in secure data centres in India.</p></div>
+            <div className="lavender"><span className="ico"><Icon name="pin" /></span><h3>Your data is stored in India</h3><p>Database, backups and encryption keys are kept in secure data centres in India.</p></div>
             <div className="mint"><span className="ico"><Icon name="eye" /></span><h3>No spying, ever</h3><p>No screenshots, keystrokes or app tracking. Hours come only from what people log.</p></div>
             <div className="yellow"><span className="ico"><Icon name="rupee" /></span><h3>Priced in rupees</h3><p>Plans from ₹{team.yearly} per person a month, plus GST.</p></div>
             <div className="pink"><span className="ico"><Icon name="sun" /></span><h3>Knows Indian holidays</h3><p>National and state holidays, leave and festivals, by office.</p></div>

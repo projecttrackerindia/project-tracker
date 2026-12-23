@@ -156,4 +156,39 @@ public class CsvTests
         Assert.Equal("Fix login, again", rows[1][0]);
         Assert.Equal("Two\nlines", rows[2][0]);
     }
+
+    /// <summary>Outlook on Windows ignores spacing and colour on divs, so an email may use them only for the hidden preview line. Set EMAIL_PREVIEWS to a folder to save every email.</summary>
+    [Fact]
+    public void Emails_are_built_from_tables_and_escape_what_people_typed()
+    {
+        const string app = "https://app.projecttracker.in";
+        var people = new List<PersonWeek> { new(Guid.NewGuid(), "Ananya Rao", 38.5m, 40, 6, 0, false, "Approved"), new(Guid.NewGuid(), "Karan <b>Mehta", 47, 40, 4, 2, true, "Submitted") };
+        var report = new WeeklyReport(Guid.NewGuid(), "Acme & Sons", new DateOnly(2026, 12, 21), 85.5m, 80, 10, 7, 2, 3, people,
+            [new("Offline cart sync", "Karan Mehta", new DateOnly(2026, 12, 29)), new("Payment retry rules for failed UPI payments", "Ananya Rao", new DateOnly(2026, 12, 31))], ["10 tasks were finished, 3 more than last week.", "2 are overdue."]);
+        var all = new Dictionary<string, string>
+        {
+            ["1-sign-in"] = EmailTemplates.LoginCode("640042"),
+            ["2-welcome"] = EmailTemplates.Welcome("Prasanna", "Acme & Sons", app),
+            ["3-invitation"] = EmailTemplates.Invitation("Ananya Rao", "Acme & Sons", "Member", "karan@acme.in", app + "/sign-in?email=karan%40acme.in"),
+            ["4-new-task"] = EmailTemplates.Notification("assigned", "You have a new task: <script>alert(1)</script> Offline cart sync", "Mobile app \u00B7 due Tue 29 Dec", app + "/tasks/1"),
+            ["5-leave-request"] = EmailTemplates.Notification("approve-leave", "Karan Mehta asked for leave", "Mon 4 Jan \u2013 Wed 6 Jan", app + "/leave"),
+            ["6-leave-approved"] = EmailTemplates.Notification("leave-approved", "Your time off on 4 Jan is approved", "Enjoy your break!", app + "/leave"),
+            ["7-timesheet"] = EmailTemplates.Notification("timesheet-returned", "Your timesheet for 21 Dec was sent back", "Please add Thursday's hours.", app + "/my-work"),
+            ["8-reminder"] = EmailTemplates.Notification("timesheet-reminder", "Your timesheet is due at 4:00 PM", "Check your week and send it.", app + "/my-work"),
+            ["9-weekly-report"] = WeeklyReportService.RenderHtml(report, app),
+        };
+        var folder = Environment.GetEnvironmentVariable("EMAIL_PREVIEWS");
+        foreach (var (name, html) in all)
+        {
+            Assert.DoesNotContain("<script", html); Assert.DoesNotContain("<b>", html);
+            Assert.DoesNotContain("linear-gradient", html); Assert.DoesNotContain("<img", html);
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "<div")); // the preview line
+            Assert.Contains("support@projecttracker.in", html);
+            var text = EmailTemplates.PlainText(html);
+            Assert.DoesNotContain("style=", text); Assert.DoesNotContain("&nbsp;", text);
+            if (folder is not null) { File.WriteAllText(Path.Combine(folder, name + ".html"), html); File.WriteAllText(Path.Combine(folder, name + ".txt"), text); }
+        }
+        Assert.Contains("640042", EmailTemplates.PlainText(all["1-sign-in"]));
+        Assert.Contains(app + "/tasks/1", EmailTemplates.PlainText(all["4-new-task"]));
+    }
 }

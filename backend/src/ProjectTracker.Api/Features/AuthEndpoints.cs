@@ -37,7 +37,7 @@ public static class AuthEndpoints
         }).RequireRateLimiting("auth");
 
         g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, AppDbContext db,
-            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, PlatformAdmins platform, Audit audit, TimeProvider clock, CancellationToken ct) =>
+            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, PlatformAdmins platform, EmailOutbox outbox, IConfiguration config, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
             var email = LoginCodeService.Normalize(req.Email ?? "");
             if (!Validation.IsEmail(email) || !await codes.VerifyAsync(email, req.Code ?? "", ct))
@@ -68,6 +68,7 @@ public static class AuthEndpoints
                 foreach (var h in Seed.NationalHolidays(WorkCalendar.Today(ws, clock).Year)) db.Holidays.Add(h);
                 db.ConsentRecords.Add(new ConsentRecord { UserId = user.Id, Document = "terms-and-privacy", Version = TermsVersion });
                 audit.Log(user.Id, "workspace.created", "Workspace", ws.Id);
+                outbox.Queue(email, $"{ws.Name} is ready on Project Tracker", EmailTemplates.Welcome(user.Name.Split(' ')[0], ws.Name, config["App:PublicUrl"] ?? "http://localhost:5173"));
                 await db.SaveChangesAsync(ct);
                 await cipher.EnsureWorkspaceKeyAsync(ws.Id, ct);
             }
