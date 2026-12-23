@@ -71,7 +71,7 @@ export default function Security() {
                 'Clear notice and recorded consent at sign-up',
                 'Download all your data in one click',
                 'Correct your details in your profile',
-                'Request deletion; done within 30 days',
+                'Ask for your account to be deleted; done 7 days after your workspace owner approves',
                 'Old data deleted automatically: sign-in codes after 1 day, emails after 30 days, activity logs after 1 year',
                 'Admin activity log for invites, removals, exports and settings',
                 'Grievance Officer named in the Privacy policy',

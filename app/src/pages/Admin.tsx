@@ -217,15 +217,15 @@ function Payments() {
 }
 
 function Privacy() {
-  const { data, error, reload } = useData<{ id: string; kind: string; createdAt: string; completedAt: string | null; name: string; email: string }[]>('/platform/privacy-requests')
+  const { data, error, reload } = useData<{ id: string; kind: string; createdAt: string; completedAt: string | null; name: string; email: string; due: string; waiting: number; eraseAfter: string | null }[]>('/platform/privacy-requests')
   const { run, busy } = useAction()
   const confirm = useConfirm()
-  const done = async (r: { id: string; name: string }) => { if (await confirm({ title: `Mark ${r.name}'s request as done?`, body: 'This only records it. Erase the data first.', confirm: 'Mark as done' })) run(async () => { await post(`/platform/privacy-requests/${r.id}/done`); reload() }, 'Marked as done.') }
+  const done = async (r: { id: string; name: string }) => { if (await confirm({ title: `Approve the deletion of ${r.name}?`, body: 'The owner of their workspace has not answered in time. Their details are erased 7 days from now, and they get an email when it is done.', confirm: 'Approve', danger: true })) run(async () => { await post(`/platform/privacy-requests/${r.id}/approve`); reload() }, 'Approved.') }
   if (error) return <ErrorState error={error} retry={reload} />
   return <Section title="Privacy requests" white>
     {!data ? <Loading rows={2} /> : data.length === 0 ? <Empty title="No requests">When someone asks for their data to be erased, it shows here.</Empty> : <Table label="Privacy requests" cols={[{ label: 'Person', width: '36%' }, { label: 'Asked for', width: '18%' }, { label: 'Asked on', width: '18%' }, { label: 'Status' }]} rows={data.map(r => ({ key: r.id, cells: [<PersonCell name={r.name} sub={r.email} />, planName(r.kind), fmtMoment(r.createdAt),
-      r.completedAt ? <Pill tone="mint">Done {fmtMoment(r.completedAt)}</Pill> : <button className="btn small ghost" disabled={busy} onClick={() => done(r)}>Mark as done</button>] }))} />}
-    <p className="small muted s-flat">Marking a request as done only records it. Erase the data first.</p>
+      r.completedAt ? <Pill tone="mint">Done {fmtMoment(r.completedAt)}</Pill> : r.waiting ? <span className="chips"><span className="muted">Owner answers by {fmtMoment(r.due)}</span><button className="btn small ghost" disabled={busy} onClick={() => done(r)}>Approve</button></span> : <Pill tone="yellow">Erased {fmtMoment(r.eraseAfter)}</Pill>] }))} />}
+    <p className="small muted s-flat">Owners approve these themselves. You can approve one for them from day 23 on, so that it is done within 30 days.</p>
   </Section>
 }
 
@@ -248,7 +248,7 @@ function Controls() {
   </>
 }
 
-const DID: Record<string, string> = { meet_connected: 'Connected Google Meet', meet_disconnected: 'Disconnected Google Meet', plan_given: 'Changed a given plan', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
+const DID: Record<string, string> = { meet_connected: 'Connected Google Meet', meet_disconnected: 'Disconnected Google Meet', plan_given: 'Changed a given plan', erasure_approved: 'Approved a deletion', workspace_deleted: 'Deleted a closed workspace', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
 function Activity() {
   const { data, error, reload } = useData<{ id: number; action: string; at: string; detail: string; actor: string; workspace: string }[]>('/platform/audit')
   if (error) return <ErrorState error={error} retry={reload} />

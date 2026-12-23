@@ -348,3 +348,14 @@
 .person-name b, .s-two > b { font-weight: 600; }
 @media (min-width: 640px) { .s-three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .org-grid .org-fold { display: none; }
+
+/* ---------- Account, leave rules, closing ---------- */
+.input.ac-code { max-width: 220px; font-variant-numeric: tabular-nums; letter-spacing: 3px; }
+.input.ac-code::placeholder { letter-spacing: 0; }
+.ac-confirm { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; } .ac-confirm > .field { flex: 1 1 220px; }
+.ac-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; } .ac-two h3, .ac-h { font: 700 14px var(--body); margin: 0 0 6px; }
+.ac-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.ac-end { margin-left: auto; }
+.ac-rules { display: flex; flex-direction: column; } .ac-rules > div { display: flex; flex-direction: column; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); } .ac-rules > :last-child { border-bottom: 0; }
+.ac-rule { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } .ac-save { display: flex; gap: 10px; min-height: 48px; }
+@media (max-width: 760px) { .ac-two, .ac-rule { grid-template-columns: minmax(0, 1fr); } }

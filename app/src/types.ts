@@ -61,7 +61,16 @@ export interface Leave {
   id: string; memberId: string; type: 'Leave' | 'Sick' | 'HalfDay' | 'WorkFromHome'; startDate: string; endDate: string
   status: 'Pending' | 'Approved' | 'Declined' | 'Cancelled'; approverMemberId: string | null; reason: string | null
   workingDays: number; canDecide: boolean
+  /** Which allowance. Only for the person and whoever decides. */ kind?: LeaveKind | null; /** Days they would have left after this one. Empty when leave isn't counted. */ leftAfter?: number | null
 }
+export type LeaveKind = 'Paid' | 'Casual' | 'Sick' | 'CompOff' | 'Unpaid'
+export interface LeaveRules { on: boolean; yearStartMonth: number; rules: { kind: LeaveKind; label: string; active: boolean; daysPerYear: number; monthly: boolean; carryOver: number }[] }
+/** `left` is empty for leave without a limit. */
+export interface LeaveBalance { kind: LeaveKind; label: string; allowance: number; carried: number; corrections: number; taken: number; waiting: number; left: number | null }
+export interface LeaveBalances { on: boolean; year: string | null; balances: LeaveBalance[]; lines: { id: string; kind: LeaveKind; days: number; reason: 'CarriedOver' | 'Correction'; note: string; by: string | null; on: string }[] }
+/** What still hangs on someone before they are removed. */
+export interface Handover { tasks: number; leads: string[]; reports: number; reportsMoveTo: string | null; approvals: number; backupFor: number; timerRunning: boolean; elsewhere: boolean }
+export interface HolidayList { code: string; name: string; year: number; source: string; days: { name: string; date: string; check: boolean; festivalKey: string | null }[] }
 
 export interface Conversation {
   id: string; kind: 'Project' | 'Direct'; projectId: string | null; otherMemberId: string | null; title: string
