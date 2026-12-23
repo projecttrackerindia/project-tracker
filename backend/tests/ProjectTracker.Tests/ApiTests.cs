@@ -36,6 +36,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await db.Database.EnsureDeletedAsync();
+        Npgsql.NpgsqlConnection.ClearAllPools(); // presence may have opened one meanwhile, which the drop has cut off
         await db.Database.MigrateAsync();
     }
 

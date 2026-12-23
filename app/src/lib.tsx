@@ -7,6 +7,8 @@ import type { Me, Member, Session, Theme, WorkspaceChoice } from './types'
 /* ---------------- Session ---------------- */
 /** Where to go right after signing in (set by the sign-in page before the session is stored). */
 export const afterSignIn = { path: '/' }
+/** Things to finish while still signed in, such as stopping this browser's notifications. */
+export const beforeSignOut: (() => Promise<unknown>)[] = []
 interface AuthState {
   me: Me | null; workspaces: WorkspaceChoice[]; ready: boolean
   signedIn: (s: Session) => void; signOut: () => Promise<void>; switchTo: (id: string) => Promise<void>; reloadMe: () => Promise<void>
@@ -31,7 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthState>(() => ({
     me, workspaces, ready, signedIn, reloadMe,
-    signOut: async () => { try { await post('/auth/logout') } finally { forget(); setToken(null); setMe(null) } },
+    signOut: async () => { await Promise.allSettled(beforeSignOut.map(f => f())); try { await post('/auth/logout') } finally { forget(); setToken(null); setMe(null) } },
     switchTo: async (id: string) => { signedIn(await post<Session>('/auth/switch', { workspaceId: id })); location.assign('/') },
   }), [me, workspaces, ready, signedIn, reloadMe])
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>

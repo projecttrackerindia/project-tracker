@@ -4,8 +4,9 @@ import { post, put } from './api'
 import { useAi } from './ai'
 import { Checkbox, DatePicker, Dot, matches, NumberField, Segmented, Select } from './controls'
 import { changed, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory, useToast } from './lib'
+import { Face } from './presence'
 import type { Priority, Project, Task } from './types'
-import { Avatar, Empty, Field, Icon, Loading, Modal } from './ui'
+import { Empty, Field, Icon, Loading, Modal } from './ui'
 
 const LogTimeModal = lazy(() => import('./pages/TaskDetail').then(m => ({ default: m.LogTimeModal })))
 const RequestModal = lazy(() => import('./pages/Leave').then(m => ({ default: m.RequestModal })))
@@ -40,7 +41,7 @@ export function useMemberOptions(none?: string) {
   const { members } = useDirectory()
   const { me } = useAuth()
   return useMemo(() => [...(none ? [{ value: '', label: none }] : []), ...[...members.filter(m => m.id === me?.memberId), ...members.filter(m => m.id !== me?.memberId)].map(m => ({
-    value: m.id, label: m.name, kind: 'person' as const, hint: m.status === 'Invited' ? 'Invited' : m.id === me?.memberId ? 'You' : m.title || undefined, icon: <Avatar name={m.name} color={m.avatarColor} size={24} /> }))], [members, none, me?.memberId])
+    value: m.id, label: m.name, kind: 'person' as const, hint: m.status === 'Invited' ? 'Invited' : m.id === me?.memberId ? 'You' : m.title || undefined, icon: <Face id={m.id} name={m.name} color={m.avatarColor} size={24} /> }))], [members, none, me?.memberId])
 }
 
 /* ---------------- Task ---------------- */
@@ -127,7 +128,7 @@ function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectIn
       {members.length <= 1 ? <p className="small muted" style={{ margin: 0 }}>No one else yet. <Link to="/settings/team">Invite your team</Link>.</p>
         : <div className="people-pick">{some.map(m => { const on = v.memberIds.includes(m.id); return (
           <button key={m.id} type="button" role="checkbox" aria-checked={on} aria-label={m.name} className={on ? 'on' : ''} onClick={() => set({ memberIds: on ? v.memberIds.filter(x => x !== m.id) : [...v.memberIds, m.id] })}>
-            <Avatar name={m.name} color={m.avatarColor} size={26} /><span>{m.name}</span>{on && <Icon name="check" size={15} />}</button>) })}
+            <Face id={m.id} name={m.name} color={m.avatarColor} size={26} /><span>{m.name}</span>{on && <Icon name="check" size={15} />}</button>) })}
           {team.length > some.length && <p className="small muted">{team.length - some.length} more. Type a name to find them.</p>}{!team.length && <p className="small muted">No one matches “{q.trim()}”.</p>}</div>}
       <span className="hint">They see the project and join its chat. You can change this later.</span></div>
   </>

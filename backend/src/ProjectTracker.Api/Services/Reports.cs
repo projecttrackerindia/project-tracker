@@ -287,6 +287,7 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         n += await db.RefreshTokens.IgnoreQueryFilters().Where(t => t.ExpiresAt < now.AddDays(-7) || (t.RevokedAt != null && t.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
         n += await db.OutboxEmails.IgnoreQueryFilters().Where(e => (e.SentAt != null && e.SentAt < now.AddDays(-30)) || e.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ReadAt != null && x.ReadAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
+        n += await db.Set<PushDevice>().IgnoreQueryFilters().Where(d => d.LastUsedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.AuditLogs.IgnoreQueryFilters().Where(a => a.CreatedAt < now.AddYears(-1)).ExecuteDeleteAsync(ct);
         n += await db.AiUsage.IgnoreQueryFilters().Where(u => u.Day < DateOnly.FromDateTime(now.AddYears(-1).UtcDateTime)).ExecuteDeleteAsync(ct);
         // Expired files, and files that were added but never sent.

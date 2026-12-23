@@ -6,6 +6,7 @@ import { useShown } from '../lists'
 import { Page } from '../Shell'
 import { isAdmin, useAction, useAuth, useData, useDirectory } from '../lib'
 import { below, managerOptions, peopleOptions, useParam } from '../settings-ui'
+import { Face, PresenceLine } from '../presence'
 import type { Member, Office, Team } from '../types'
 import { Avatar, Empty, Field, Icon, Loading, Modal, Pill } from '../ui'
 
@@ -47,7 +48,7 @@ export function OrgChart() {
   const card = (m: Member) => {
     const under = kids.get(m.id)?.length ?? 0, shut = closed.has(m.id)
     return <div id={'org-' + m.id} className={'org-card' + (m.id === found ? ' found' : '')}>
-      <button type="button" className="org-person" aria-label={`${m.name}, ${m.title || m.role}`} onClick={() => { if (!drag.current?.moved) setOpen(m.id) }}><Avatar name={m.name} color={m.avatarColor} size={40} />
+      <button type="button" className="org-person" aria-label={`${m.name}, ${m.title || m.role}`} onClick={() => { if (!drag.current?.moved) setOpen(m.id) }}><Face id={m.id} name={m.name} color={m.avatarColor} size={40} />
         <span className="s-cut"><b className="s-cut" title={m.name}>{m.name}</b><small className="s-cut">{m.status === 'Invited' ? 'Invited' : [m.title || m.role, teams?.find(t => t.id === m.teamId)?.name].filter(Boolean).join(' · ')}</small></span></button>
       {under > 0 && <button type="button" className="org-fold" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} ${under} ${under === 1 ? 'person' : 'people'} under ${m.name}`}
         onClick={() => setClosed(s => { const n = new Set(s ?? start); if (!n.delete(m.id)) n.add(m.id); return n })}>{under}<Icon name="down" size={12} stroke={3} /></button>}
@@ -106,7 +107,7 @@ function PersonModal({ m, team, onClose, onOpen, onSaved }: { m: Member; team?: 
     <Link to={`/tasks?assignee=${m.id}`} className="btn ghost">See tasks</Link>
     {isAdmin(me) ? <button className="btn" onClick={() => setMoving(true)}>Change manager</button>
       : m.id !== me?.memberId && <button className="btn" disabled={busy} onClick={() => run(async () => { const c = await post<{ id: string }>('/conversations/direct', { memberId: m.id }); nav(`/messages?c=${c.id}`) })}>Message</button>}</>}>
-    <div className="profile-head"><Avatar name={m.name} color={m.avatarColor} size={60} /><span className="s-cut"><b className="s-cut">{m.title || m.role}</b><a className="small s-cut" href={`mailto:${m.email}`}>{m.email}</a></span>{m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}</div>
+    <div className="profile-head"><Face id={m.id} quiet name={m.name} color={m.avatarColor} size={60} /><span className="s-cut"><b className="s-cut">{m.title || m.role}</b><span className="small muted s-cut"><PresenceLine id={m.id} /></span><a className="small s-cut" href={`mailto:${m.email}`}>{m.email}</a></span>{m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}</div>
     <dl className="facts">
       <dt>Reports to</dt><dd>{who(boss)}</dd>
       {reports.length > 0 && <><dt>Reports</dt><dd className="org-links">{reports.map(r => <span key={r.id}>{who(r)}</span>)}</dd></>}

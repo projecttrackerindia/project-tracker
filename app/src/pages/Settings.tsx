@@ -10,6 +10,7 @@ import { Page } from '../Shell'
 import { ago, changed, firstName, fmtDate, isAdmin, prefetch, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { useShown } from '../lists'
 import { managerOptions, peopleOptions, PersonCell, SaveBar, SearchBox, SetRow, Table, useDraft, useParam, usePhone } from '../settings-ui'
+import { NotificationSettings, WorkHoursRow } from '../notify-settings'
 import type { Me, Member, Office, Role, Team, WorkspaceSettings } from '../types'
 import Billing from './Billing'
 import { EmailSettings } from './Emails'
@@ -19,7 +20,7 @@ interface Item { key: string; label: string; icon: string; about: string; admin?
 const GROUPS: [string, Item[]][] = [
   ['You', [
     { key: 'profile', label: 'Your profile', icon: 'user', about: 'Your name, mobile number and reminders.' },
-    { key: 'emails', label: 'Notifications & email', icon: 'bell', about: 'Which emails you get. The app always shows everything.' },
+    { key: 'emails', label: 'Notifications & email', icon: 'bell', about: 'What reaches you, how, and when to stay quiet.' },
     { key: 'privacy', label: 'Privacy & your data', icon: 'lock', about: 'What we keep, and how to download or delete it.' },
   ]],
   ['Workspace', [
@@ -54,7 +55,7 @@ export default function Settings() {
   const section = param ?? ''
   const item = GROUPS.flatMap(g => g[1]).find(i => i.key === section && !i.to)
   const body: Record<string, ReactNode> = {
-    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, emails: <EmailSettings />, privacy: <PrivacySection />,
+    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />,
   }
   const menu = groups.map(([name, items]) => <div key={name} className="set-group"><h2>{name}</h2>
     {items.map(i => <NavLink key={i.key} to={i.to ?? `/settings/${i.key}`} className={!small && i.key === section ? 'on' : ''} aria-current={!small && i.key === section ? 'page' : undefined}>
@@ -125,6 +126,7 @@ function WorkspaceSection() {
       <div className="set-row wide"><div className="field"><span className="label" id="work-days">Work days</span><span className="hint">Weekly targets count these days only.</span>
         <div className="set-ctl s-days" role="group" aria-labelledby="work-days">{DAYS.map((d, i) => { const bit = 1 << i, on = (f.workDays & bit) !== 0; return (
           <button key={d} type="button" aria-label={d} aria-pressed={on} disabled={on && f.workDays === bit} onClick={() => set({ workDays: f.workDays ^ bit })}>{d.slice(0, 3)}</button>) })}</div></div></div>
+      <WorkHoursRow />
       <SetRow label="Hours in a work day">{id => <NumberField id={id} value={String(f.dailyHours)} onChange={v => set({ dailyHours: v as unknown as number })} min={1} max={16} step={0.5} suffix="hours" />}</SetRow>
       <SetRow label="Overtime above (hours a week)" hint="Shown in coral on reports.">{id => <NumberField id={id} value={String(f.overtimeThresholdHours)} onChange={v => set({ overtimeThresholdHours: v as unknown as number })} min={20} max={80} suffix="hours" />}</SetRow>
     </div></Section>

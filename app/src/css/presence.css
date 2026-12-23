@@ -1,0 +1,61 @@
+/* Presence marks, your status, the bell, and notification settings. */
+.face { position: relative; display: inline-flex; flex: none; }
+.pres { flex: none; display: inline-block; line-height: 0; }
+.face .pres, .me-btn .pres { position: absolute; right: -2px; bottom: -2px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #fff; }
+.pres[data-state='call'] { border-radius: 30%; }
+.me-btn { position: relative; }
+.me-btn .pres { background: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+
+.away-line { display: flex; align-items: center; gap: 8px; margin: 0 14px; padding: 8px 12px; border-radius: 14px; background: var(--sand); font-size: 13px; line-height: 1.4; color: #3d3d3d; }
+.away-line > span:nth-of-type(2) { flex: 1; min-width: 0; }
+.away-line .link-btn { flex: none; font-size: 13px; min-height: 28px; }
+.away-line .link-btn[aria-pressed='true'] { color: var(--muted); }
+
+.my-status { display: flex; align-items: center; gap: 6px; padding-right: 6px; }
+.my-status > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 12px; border: 0; border-radius: 14px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.my-status > button:first-child:hover, .my-status > button:first-child:focus-visible { background: var(--sand); }
+.my-status b { display: block; font-size: 14px; } .my-status small { display: block; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.my-status .btn { flex: none; }
+
+.status-form { display: flex; flex-direction: column; gap: 18px; }
+.status-text { display: flex; gap: 8px; align-items: center; } .status-text .input:first-child { width: 58px; flex: none; text-align: center; padding-inline: 6px; } .status-text .input + .input { flex: 1; min-width: 0; }
+.status-form .chips { margin-top: 8px; }
+.status-picks { display: flex; flex-direction: column; gap: 8px; }
+.status-pick { border: 1px solid var(--line); border-radius: 18px; } .status-pick.on { border-color: var(--ink); }
+.status-pick label { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; cursor: pointer; } .status-pick label input { margin-top: 3px; flex: none; }
+.status-pick small { display: block; font-size: 13px; color: var(--muted); }
+.status-for { display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px 46px; } .status-when { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.icon-btn .bell-n { position: absolute; top: -3px; right: -5px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--coral); color: var(--ink); font-size: 11px; font-weight: 700; line-height: 19px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--ink); }
+.popover.bell-pop { max-height: min(620px, 82dvh) !important; }
+.bell { display: flex; flex-direction: column; gap: 8px; padding: 8px; min-height: 0; outline: none; }
+.bell header { display: flex; align-items: center; gap: 12px; padding: 2px 4px; } .bell header h2 { flex: 1; font-size: 18px; } .bell header .round-btn { width: 36px; height: 36px; }
+.bell-list { display: flex; flex-direction: column; gap: 2px; min-height: 220px; }
+.bell-item { position: relative; display: flex; align-items: center; border-radius: 16px; } .bell-item:hover { background: var(--sand); }
+.bell-item a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 9px 44px 9px 8px; color: var(--ink); text-decoration: none; }
+.bell-item .tile-icon { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 12px; } .bell-item .tile-icon.lavender { background: var(--lavender); } .bell-item .tile-icon.mint { background: var(--mint); } .bell-item .tile-icon.yellow { background: var(--yellow); } .bell-item .tile-icon.pink { background: var(--pink); } .bell-item .tile-icon.sand { background: var(--sand); }
+.bell-item a > span:last-child { min-width: 0; } .bell-item b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.35; font-weight: 500; } .bell-item.new b { font-weight: 700; }
+.bell-item small { display: block; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bell-item > button { position: absolute; right: 0; top: 0; bottom: 0; width: 42px; border: 0; background: none; cursor: pointer; display: grid; place-items: center; } .bell-item > button i { width: 10px; height: 10px; border-radius: 50%; background: #7b4fe8; } .bell-item > button:hover i { box-shadow: 0 0 0 4px var(--lavender); }
+.bell-none { margin: auto; padding: 24px; text-align: center; color: var(--muted); } .bell-none b { display: block; color: var(--ink); margin-bottom: 4px; }
+
+.ask-card { position: fixed; left: 24px; bottom: 24px; z-index: 60; width: min(420px, calc(100vw - 32px)); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; padding: 16px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1px rgba(17,17,17,.06), 0 20px 60px rgba(17,17,17,.22); }
+.ask-card .tile-icon { background: var(--lavender); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 14px; } .ask-card small { display: block; font-size: 13px; color: var(--muted); line-height: 1.4; margin-top: 2px; } .ask-do { grid-column: 2; display: flex; gap: 8px; margin-top: 8px; }
+
+.blocked { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; padding: 12px 14px; border-radius: 14px; background: #fff4cf; font-size: 14px; line-height: 1.45; } .blocked svg { flex: none; margin-top: 2px; }
+.kinds { display: flex; flex-direction: column; }
+.kinds > div { display: grid; grid-template-columns: minmax(0, 1fr) 72px 72px 96px; align-items: center; min-height: 60px; border-bottom: 1px solid var(--line); } .kinds > div:last-child { border-bottom: 0; }
+.kinds > .kinds-head { min-height: 32px; font-size: 13px; font-weight: 600; color: var(--muted); } .kinds > div > span:not(:first-child) { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.kinds small { display: block; font-size: 13px; color: var(--muted); } .kinds .round-btn { width: 36px; height: 36px; }
+.kinds .check { min-width: 40px; min-height: 40px; display: grid; place-items: center; }
+.set-row.quiet { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; } .set-row.quiet .hint { font-size: 13px; color: var(--muted); }
+.quiet-times { display: flex; align-items: center; gap: 10px; } .quiet-times .select-btn { width: 138px; flex: 0 1 138px; }
+
+@media (max-width: 760px) {
+  .ask-card { left: 16px; bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .kinds > div { grid-template-columns: minmax(0, 1fr) 46px 58px 46px; } .kinds .round-btn { display: none; } .kinds small { font-size: 12.5px; }
+  .away-line { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: no-preference) { .ask-card { animation: slide-up .2s ease-out; } }
+@media (min-width: 761px) { .set-row .set-ctl > .segmented { width: fit-content; margin-left: auto; } }
+@media (max-width: 760px) { .away-line > span:nth-of-type(2) { flex: 1 1 calc(100% - 24px); } .away-line .link-btn { margin-left: 21px; } .kinds > div:not(.kinds-head) { padding: 8px 0; } }

@@ -128,6 +128,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<Timesheet>().HasIndex(x => new { x.WorkspaceId, x.WeekStart });
         b.Entity<TaskDependency>().HasIndex(x => x.DependsOnTaskId);
 
+        b.AddPresence();
+
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))
         {

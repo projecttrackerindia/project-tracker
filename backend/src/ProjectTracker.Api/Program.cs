@@ -68,6 +68,7 @@ builder.Services.AddScoped<EmailOutbox>();
 builder.Services.AddScoped<MailGroups>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddScoped<Audit>();
+builder.Services.AddLive();
 if (config["Email:Provider"] == "Smtp") builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 else builder.Services.AddSingleton<IEmailSender, LogEmailSender>();
 if (config["WhatsApp:Provider"] == "CloudApi") builder.Services.AddHttpClient<IWhatsAppSender, CloudApiWhatsAppSender>();
@@ -203,6 +204,7 @@ BillingEndpoints.Map(app);
 PlatformEndpoints.Map(app);
 AiEndpoints.Map(app);
 EmailEndpoints.Map(app);
+PresenceEndpoints.Map(app);
 
 app.Run();
 
