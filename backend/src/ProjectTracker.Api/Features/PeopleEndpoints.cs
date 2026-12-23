@@ -242,7 +242,7 @@ public static partial class PeopleEndpoints
             // @mentions notify by first name; the message text isn't copied into the notification.
             var people = await db.Members.AsNoTracking().Include(m => m.User).Where(m => conv.Members.Select(c => c.MemberId).Contains(m.Id)).ToListAsync(ct);
             var author = people.First(p => p.Id == me.Id).User!.Name;
-            var title = conv.Kind == ConversationKind.Project ? (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? "a project") : "a direct message";
+            var title = conv.Kind == ConversationKind.Project ? (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? GroupName(conv)) : "a direct message";
             foreach (var p in people.Where(p => p.Id != me.Id))
             {
                 var first = p.User!.Name.Split(' ')[0];
@@ -328,6 +328,9 @@ public static partial class PeopleEndpoints
             return Results.NoContent();
         });
     }
+
+    /// <summary>A group chat is a chat without a project: it goes by its own title.</summary>
+    internal static string GroupName(Conversation c) => c.Title.Length > 0 ? c.Title : "a project";
 
     internal static async Task<List<MessageDto>> ToDtos(List<Message> msgs, AppDbContext db, IFieldCipher cipher, CancellationToken ct)
     {
