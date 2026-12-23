@@ -299,7 +299,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             [Perm.Invite] = "POST /api/members/invite", [Perm.ManagePeople] = "PUT /api/members/{id:guid}", [Perm.ManagePlaces] = "POST /api/teams", [Perm.SeeReport] = "GET /api/reports/weekly",
             [Perm.Export] = "GET /api/time/export.csv", [Perm.Calls] = "POST /api/conversations/{id:guid}/call", [Perm.UseAi] = "POST /api/ai/ask", [Perm.Settings] = "POST /api/reports/weekly/test",
         };
-        Assert.Empty(Perm.All.Where(p => !p.Fixed && !probe.ContainsKey(p.Key)));
+        Assert.DoesNotContain(Perm.All, p => !p.Fixed && !probe.ContainsKey(p.Key));
         var all = Perm.All.Select(p => p.Key).ToArray();
         foreach (var on in new[] { true, false })
         {

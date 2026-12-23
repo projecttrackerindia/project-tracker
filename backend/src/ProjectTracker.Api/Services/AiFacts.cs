@@ -59,11 +59,18 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
 
     public IQueryable<TaskItem> Live => db.Tasks.Where(t => t.Project!.ArchivedAt == null);
 
-    public async Task<List<object>> ProjectsAsync(CancellationToken ct)
+    /// <summary>Late first, then by finish date. Goals are cut short, so a long list still fits whole in one lookup.</summary>
+    public async Task<List<object>> ProjectsAsync(CancellationToken ct, bool lateOnly = false)
     {
         var names = (await PeopleAsync(ct)).ToDictionary(m => m.Id, m => m.User!.Name);
-        return [.. (await WorkEndpoints.ProjectDtosAsync(db, db.Projects.Where(p => p.ArchivedAt == null).OrderBy(p => p.Name).Take(60), await TodayAsync(ct), ct))
-            .Select(p => new { p.Key, p.Name, p.Goal, lead = p.LeadMemberId is { } l ? names.GetValueOrDefault(l) : null, p.StartDate, p.EndDate, p.OpenTasks, p.DoneTasks, percentDone = p.Progress, p.Health })];
+        var today = await TodayAsync(ct);
+        return [.. (await WorkEndpoints.ProjectDtosAsync(db, db.Projects.Where(p => p.ArchivedAt == null).OrderBy(p => p.Name).Take(60), today, ct))
+            .Where(p => !lateOnly || p.Health == "Late").OrderBy(p => p.Health != "Late").ThenBy(p => p.EndDate ?? DateOnly.MaxValue)
+            .Select(p => new
+            {
+                p.Key, p.Name, goal = p.Goal.Length > 0 ? Cut(p.Goal, 80) : null, lead = p.LeadMemberId is { } l ? names.GetValueOrDefault(l) : null, p.StartDate, p.EndDate,
+                p.OpenTasks, p.DoneTasks, percentDone = p.Progress, p.Health, daysLate = p.Health == "Late" ? today.DayNumber - p.EndDate!.Value.DayNumber : (int?)null,
+            })];
     }
 
     public async Task<List<object>> CommentsAsync(Guid taskId, int count, int length, CancellationToken ct)
@@ -99,10 +106,10 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
     public static JsonArray Tools() => new(
         Tool("find_tasks", "Lists tasks with owner, status, due date, days late and which unfinished tasks they wait for. Use filters; leave out the ones you don't need. Most urgent first, 40 at most.",
             ("project", "string", "Project key or part of its name"), ("person", "string", "Part of the owner's name, 'me' for the person asking, or 'nobody' for tasks without an owner"),
-            ("status", "string", "ToDo, InProgress, InReview, Done or Open (everything not done). Open unless given"), ("late", "boolean", "Only tasks past their due date"),
+            ("status", "string", "ToDo, InProgress, InReview, Done or Open (everything not done). Open unless given"), ("late", "boolean", "Only tasks past their due date. The answer then also has the projects past their finish date"),
             ("waiting", "boolean", "Only tasks that wait for another unfinished task"), ("due_before", "string", "Due on or before this date, yyyy-mm-dd"), ("words", "string", "Words in the title")),
         Tool("get_task", "One task in full: description, checklist, comments, what it waits for and what waits for it.", ("key", "string", "The task key, such as MA-12")),
-        Tool("list_projects", "Every running project with its goal, lead, dates, open and done tasks and health."),
+        Tool("list_projects", "Every running project with its goal, lead, dates, open and done tasks, health and days late. A project can be late while none of its tasks are."),
         Tool("workload", "For each person this week or next: open tasks, tasks due, estimated hours of work due, days away, and hours planned and logged where the person asking may see them. Use it for who has room. It is about load, never about how well someone works.",
             ("week", "string", "this or next. This week unless given")),
         Tool("what_changed", "Tasks added, finished or edited since a date. The app keeps no list of each edit, only when a task last changed.",
@@ -141,7 +148,7 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
                         q = q.Where(t => t.AssigneeMemberId != null && ids.Contains(t.AssigneeMemberId.Value));
                     }
                 }
-                result = new { total = await q.CountAsync(ct), tasks = await TasksAsync(q.OrderBy(t => t.DueDate == null).ThenBy(t => t.DueDate).ThenByDescending(t => t.Priority).Take(40), ct) };
+                result = new { total = await q.CountAsync(ct), tasks = await TasksAsync(q.OrderBy(t => t.DueDate == null).ThenBy(t => t.DueDate).ThenByDescending(t => t.Priority).Take(40), ct), lateProjects = B("late") && S("project").Length + S("person").Length == 0 ? await ProjectsAsync(ct, lateOnly: true) : null };
                 break;
             }
             case "get_task":

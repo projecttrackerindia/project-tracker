@@ -105,7 +105,7 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         await Current(owner); await Current(owner);
         using var scope = factory.Services.CreateScope();
         var mails = scope.ServiceProvider.GetRequiredService<ProjectTracker.Api.Data.AppDbContext>().OutboxEmails.Where(e => e.To == "o@acme.in" && e.Subject.Contains("payment")).ToList();
-        Assert.Single(mails.Where(m => m.Subject == "We couldn't take the payment for Acme"));
+        Assert.Single(mails, m => m.Subject == "We couldn't take the payment for Acme");
         Assert.Equal(1, scope.ServiceProvider.GetRequiredService<ProjectTracker.Api.Data.AppDbContext>().OutboxEmails.Count(e => e.To == "o@acme.in" && e.Subject == "Payment received for Acme"));
     }
 

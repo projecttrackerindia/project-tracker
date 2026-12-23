@@ -228,11 +228,13 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
         var first = await NewTask(t.lead, t.project, "Payment gateway", t.devId, Day(-3));
         var second = await NewTask(t.lead, t.project, "Checkout page", t.leadId, Day(2));
         await Ok(await t.lead.PostAsync($"/api/tasks/{second}/dependencies/{first}", null));
+        await Ok(await t.lead.PostAsJsonAsync("/api/projects", new { name = "Website refresh", key = "WR", startDate = Day(-30), endDate = Day(-5) }));
         ai.Script.Enqueue(_ => FakeAi.Call(("find_tasks", new { late = true }), ("get_task", new { key = "MA-2" }), ("list_projects", new { }), ("workload", new { week = "this" }), ("what_changed", new { since = Day(-1) })));
         ai.Script.Enqueue(r =>
         {
             Assert.Equal("thinking", (string?)r.Messages[1]!["content"]![0]!["type"]); // handed back unchanged, as the API requires
             var results = r.Messages[2]!["content"]!.AsArray().Select(x => (string)x!["content"]!).ToList();
+            Assert.Contains("\"lateProjects\":[{", results[0]); Assert.Contains("Website refresh", results[0]); // late as a project, though none of its tasks are
             Assert.Contains("\"key\":\"MA-1\"", results[0]); Assert.Contains("\"daysLate\":3", results[0]); Assert.DoesNotContain("MA-2", results[0]);
             Assert.Contains("\"waitingFor\":[\"MA-1\"]", results[1]);
             Assert.Contains("Mobile app", results[2]);
