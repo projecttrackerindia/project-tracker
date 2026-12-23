@@ -47,6 +47,8 @@ public class PushDevice : ITenantOwned
     public required byte[] PublicKey { get; set; }
     public required byte[] Auth { get; set; }
     public DateTimeOffset LastUsedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>The sign-in it belongs to, so ending that one also stops its notifications.</summary>
+    public Guid? SessionId { get; set; }
 }
 
 /// <summary>"Tell me when they're back." Used once, then removed.</summary>

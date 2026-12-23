@@ -62,6 +62,9 @@ builder.Services.AddScoped<MeetHost>();
 // ---------- Domain services ----------
 builder.Services.AddScoped<HoursCalculator>();
 builder.Services.AddScoped<ApprovalRouter>();
+builder.Services.AddScoped<LeaveBook>();
+builder.Services.AddScoped<Leaving>();
+builder.Services.AddScoped<Erasure>();
 builder.Services.AddScoped<WeeklyReportService>();
 builder.Services.AddSingleton<EmailLinks>();
 builder.Services.AddScoped<EmailOutbox>();
@@ -192,13 +195,16 @@ app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapHealthChecks("/health");
-app.MapHub<ChatHub>("/hubs/chat").RequireAuthorization("member");
+// A live connection ends with the token it came with; the page connects again by itself if it is still signed in.
+app.MapHub<ChatHub>("/hubs/chat", o => o.CloseOnAuthenticationExpiration = true).RequireAuthorization("member");
 AuthEndpoints.Map(app);
 WorkspaceEndpoints.Map(app);
 WorkEndpoints.Map(app);
 TimeEndpoints.Map(app);
 PeopleEndpoints.Map(app);
 LeaveEndpoints.Map(app);
+AccountEndpoints.Map(app);
+HolidayEndpoints.Map(app);
 InsightEndpoints.Map(app);
 ExtrasEndpoints.Map(app);
 FileEndpoints.Map(app);

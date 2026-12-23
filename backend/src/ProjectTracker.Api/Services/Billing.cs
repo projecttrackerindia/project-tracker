@@ -273,7 +273,7 @@ public sealed class BillingService(AppDbContext db, IRazorpay razorpay, BillingO
         var paid = db.ChangeTracker.Entries<Payment>().Where(e => e.State == EntityState.Added && e.Entity.SubscriptionId == s.Id && e.Entity.PaidAt > recent).Sum(e => e.Entity.AmountPaise);
         var failed = s.Status != was && (s.Status is "pending" or "halted");
         if (paid == 0 && !failed) return;
-        var name = await db.Workspaces.Where(w => w.Id == s.WorkspaceId).Select(w => w.Name).FirstAsync(ct);
+        var name = await db.Workspaces.Where(w => w.Id == s.WorkspaceId).Select(w => w.Name).FirstOrDefaultAsync(ct) ?? ""; // empty: closed and deleted since, so there is nobody to tell
         var owners = await db.Members.IgnoreQueryFilters().Where(m => m.WorkspaceId == s.WorkspaceId && m.Role == MemberRole.Owner && m.Status == MemberStatus.Active).Select(m => m.User!.Email).ToListAsync(ct);
         foreach (var to in owners)
         {

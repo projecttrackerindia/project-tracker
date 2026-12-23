@@ -33,6 +33,7 @@ public static class Claims
 {
     public const string Workspace = "ws";
     public const string Member = "mid";
+    public const string Session = "sid";
 }
 
 public sealed class TokenService(AuthOptions options)
@@ -42,7 +43,8 @@ public sealed class TokenService(AuthOptions options)
     public SymmetricSecurityKey SigningKey { get; } = new(Convert.FromBase64String(
         string.IsNullOrWhiteSpace(options.JwtKey) ? throw new InvalidOperationException("Auth:JwtKey is not set.") : options.JwtKey));
 
-    public string CreateAccessToken(User user, Member member)
+    /// <param name="session">Which sign-in it belongs to, so "this device" can be told apart from the others.</param>
+    public string CreateAccessToken(User user, Member member, Guid? session = null)
     {
         if (SigningKey.KeySize < 512) throw new InvalidOperationException("Auth:JwtKey must be at least 64 bytes.");
         var creds = new SigningCredentials(SigningKey, SecurityAlgorithms.HmacSha512);
@@ -53,6 +55,7 @@ public sealed class TokenService(AuthOptions options)
                 new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
                 new Claim(Claims.Workspace, member.WorkspaceId.ToString()),
                 new Claim(Claims.Member, member.Id.ToString()),
+                .. session is { } s ? new[] { new Claim(Claims.Session, s.ToString()) } : [],
             ],
             expires: DateTime.UtcNow.AddMinutes(options.AccessTokenMinutes),
             signingCredentials: creds);
@@ -110,7 +113,8 @@ public sealed class LoginCodeService(AppDbContext db, AuthOptions options, TimeP
         return code;
     }
 
-    public async Task<bool> VerifyAsync(string email, string code, CancellationToken ct)
+    /// <param name="use">False only checks: wrong tries count, but a right code can be used again. For steps that need two codes at once.</param>
+    public async Task<bool> VerifyAsync(string email, string code, CancellationToken ct, bool use = true)
     {
         email = Normalize(email);
         var now = clock.GetUtcNow();
@@ -124,7 +128,7 @@ public sealed class LoginCodeService(AppDbContext db, AuthOptions options, TimeP
 
         var ok = code.Length == 6 && code.All(char.IsAsciiDigit)
             && CryptographicOperations.FixedTimeEquals(HashCode(code, row.Salt), row.CodeHash);
-        if (ok) row.ConsumedAt = now; else row.Attempts++;
+        if (ok) { if (use) row.ConsumedAt = now; } else row.Attempts++;
         await db.SaveChangesAsync(ct);
         return ok;
     }
@@ -135,6 +139,7 @@ public sealed class CurrentMember
 {
     public Member? Member { get; set; }
     public Guid UserId { get; set; }
+    public Guid? SessionId { get; set; }
     public bool IsSignedIn => Member is not null;
     public Guid Id => Member?.Id ?? throw new UnauthorizedAccessException();
     public Guid WorkspaceId => Member?.WorkspaceId ?? throw new UnauthorizedAccessException();
@@ -171,7 +176,9 @@ public sealed class CurrentMemberMiddleware(RequestDelegate next)
             var row = await db.Members.AsNoTracking().Where(m => m.Id == mid && m.UserId == uid)
                 .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { Member = m, Workspace = w }).FirstOrDefaultAsync();
             var member = row?.Member;
-            if (row is { Workspace.SuspendedAt: not null } && !ctx.Request.Path.StartsWithSegments("/api/auth") && !ctx.Request.Path.StartsWithSegments("/api/platform"))
+            if (row is { Workspace.SuspendedAt: not null } && !ctx.Request.Path.StartsWithSegments("/api/auth") && !ctx.Request.Path.StartsWithSegments("/api/platform")
+                // Closed by its owner: it can still be looked at from outside, downloaded and opened again. The handlers check who asks.
+                && !(row.Workspace.SuspendedReason == Services.Erasure.ClosedReason && Features.AccountEndpoints.WhileClosed.Contains((ctx.Request.Path.Value ?? "").TrimEnd('/'))))
             {
                 await Results.Problem("This workspace is paused. Write to support@projecttracker.in and we will help.", statusCode: 403, title: "WORKSPACE_PAUSED").ExecuteAsync(ctx);
                 return;
@@ -181,6 +188,7 @@ public sealed class CurrentMemberMiddleware(RequestDelegate next)
             {
                 current.Member = member;
                 current.UserId = uid;
+                current.SessionId = Guid.TryParse(principal.FindFirstValue(Claims.Session), out var sid) ? sid : null;
                 current.Workspace = row!.Workspace;
                 await Services.Viewer.LoadAsync(db, tenant, member, row.Workspace, clock, ctx.RequestAborted);
             }

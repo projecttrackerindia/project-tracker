@@ -100,7 +100,8 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         if (sent) await Json(await http['D'].PostAsJsonAsync($"/api/conversations/{openChat}/messages", new { body = "file", attachmentIds = new[] { a } }));
         return a;
     }
-    private async Task<Guid> NewPerson() { var u = new User { Email = $"x{++n}@roles.test", Name = $"Extra {n}" }; await Add(u, x => x.Id); return await Add(new Member { UserId = u.Id, Status = MemberStatus.Active }, m => m.Id); }
+    private Task<Guid> NewErasure() => Add(new ErasureRequest { MemberId = Guid.NewGuid(), UserId = Guid.NewGuid() }, r => r.Id);
+    private async Task<Guid> NewPerson(MemberStatus status = MemberStatus.Active) { var u = new User { Email = $"x{++n}@roles.test", Name = $"Extra {n}" }; await Add(u, x => x.Id); return await Add(new Member { UserId = u.Id, Status = status }, m => m.Id); }
     private Task<Guid> NewStep(Guid task) => Add(new ChecklistItem { TaskId = task, Text = "Step" }, c => c.Id);
 
     /// <summary>Route: as registered, plus an optional note after #. Who: everyone who may. Call: address and body for one try by that person.</summary>
@@ -172,6 +173,10 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/leave/{id:guid}/approve", approves, async _ => ($"/api/leave/{await NewLeave()}/approve", note)),
             R("POST /api/leave/{id:guid}/decline", approves, async _ => ($"/api/leave/{await NewLeave()}/decline", note)),
             R("POST /api/leave/{id:guid}/cancel", "D", async _ => ($"/api/leave/{await NewLeave()}/cancel", null)),
+            R("GET /api/leave/rules", Everyone), R("PUT /api/leave/rules", Admins, body: new { on = false, yearStartMonth = 1 }), R("POST /api/leave/adjust", Admins, body: new { memberId = id['D'], kind = "Paid", days = 1, note = "x" }),
+            R("GET /api/leave/balances", Everyone), R("GET /api/leave/balances #of someone", line, $"/api/leave/balances?memberId={id['D']}"), R("GET /api/leave/team", Everyone),
+            R("GET /api/leave/export.csv", Admins, $"/api/leave/export.csv?from={Week:yyyy-MM-dd}&to={Today:yyyy-MM-dd}"),
+            R("POST /api/leave #for someone else", Admins, _ => Task.FromResult<(string, object?)>(("/api/leave", new { type = "Leave", startDate = Today.AddDays(400 + 7 * ++n), endDate = Today.AddDays(400 + 7 * n), onBehalfOf = id['P'] }))),
             // Chats, files, calls
             R("GET /api/conversations", Everyone),
             R("POST /api/conversations/direct", Everyone, body: new { memberId = id['D'] }),
@@ -217,7 +222,13 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("GET /api/me", Everyone), R("GET /api/my-work", Everyone), R("GET /api/dashboard", Everyone), R("GET /api/theme", Everyone), R("GET /api/festivals", Everyone),
             R("GET /api/search", Everyone, "/api/search?q=web"),
             R("PUT /api/me/profile", Everyone, body: new { themeOptOut = false }),
-            R("GET /api/me/export", Everyone), R("POST /api/me/delete-request", Everyone),
+            R("GET /api/me/export", Everyone), R("GET /api/me/delete-request", Everyone), R("POST /api/me/delete-request", Everyone), R("DELETE /api/me/delete-request", Everyone),
+            R("POST /api/me/email/start", Everyone, body: new { email = "not an address" }), R("POST /api/me/email/verify", Everyone, body: new { email = "q@roles.test", currentCode = "", newCode = "" }),
+            // What can't be undone: owners only, each time with a fresh code
+            R("POST /api/me/confirm-code", "O", body: new { @for = "nothing" }), R("GET /api/privacy/requests", "O"),
+            R("POST /api/privacy/requests/{id:guid}/approve", "O", async _ => ($"/api/privacy/requests/{await NewErasure()}/approve", new { code = "" })),
+            R("POST /api/privacy/requests/{id:guid}/undo", "O", async _ => ($"/api/privacy/requests/{await NewErasure()}/undo", null)),
+            R("GET /api/workspace/closure", Everyone), R("POST /api/workspace/close", "O", body: new { name = "", code = "" }), R("POST /api/workspace/reopen", "O"), R("GET /api/workspace/export", "O"),
             R("GET /api/notifications", Everyone), R("POST /api/notifications/read-all", Everyone),
             R("POST /api/notifications/{id:guid}/read", Everyone, $"/api/notifications/{Guid.NewGuid()}/read"),
             // Reports and the assistant (not set up here, so whoever may use it is told so)
@@ -239,6 +250,8 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("PUT /api/members/{id:guid}", Admins, $"/api/members/{id['D']}", new { title = "Designer" }),
             R("PUT /api/members/{id:guid} #the owner", "O", $"/api/members/{id['O']}", new { title = "Founder" }),
             R("DELETE /api/members/{id:guid}", Admins, async _ => ($"/api/members/{await NewPerson()}", null)),
+            R("GET /api/members/{id:guid}/handover", Admins, $"/api/members/{id['D']}/handover"), R("GET /api/members/{id:guid}/handover #the owner", "O", $"/api/members/{id['O']}/handover"),
+            R("GET /api/members/former", Admins), R("POST /api/members/{id:guid}/restore", Admins, async _ => ($"/api/members/{await NewPerson(MemberStatus.Removed)}/restore", null)),
             R("GET /api/members/{id:guid}/access", line, $"/api/members/{id['D']}/access"),
             R("GET /api/teams", Everyone), R("GET /api/offices", Everyone), R("GET /api/holidays", Everyone),
             R("POST /api/teams", Admins, body: new { name = "Design" }),
@@ -246,6 +259,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("DELETE /api/teams/{id:guid}", Admins, $"/api/teams/{Guid.NewGuid()}"),
             R("POST /api/offices", Admins, body: new { city = "Chennai", stateCode = "TN" }), R("DELETE /api/offices/{id:guid}", Admins, $"/api/offices/{Guid.NewGuid()}"),
             R("POST /api/holidays", Admins, body: new { name = "Pongal", date = "2027-01-15", isDayOff = true }), R("DELETE /api/holidays/{id:guid}", Admins, $"/api/holidays/{Guid.NewGuid()}"),
+            R("GET /api/holidays/lists", Admins), R("POST /api/holidays/many", Admins, body: new { days = new[] { new { name = "Pongal", date = "2027-01-15" } } }),
             R("GET /api/roles", Admins), R("PUT /api/roles", Admins, body: new { }), R("PUT /api/roles/projects", Admins, body: new { visibility = "" }),
             R("POST /api/roles/transfer-ownership", "O", body: new { memberId = id['A'], confirmName = "wrong on purpose" }),
             // Money

@@ -9,6 +9,8 @@ public interface IBlobStore
     Task PutAsync(string name, byte[] data, CancellationToken ct = default);
     Task<byte[]?> GetAsync(string name, CancellationToken ct = default);
     Task DeleteAsync(string name, CancellationToken ct = default);
+    /// <summary>Every file of one workspace: all names start with its id. Only for deleting a closed workspace.</summary>
+    Task DeleteWorkspaceAsync(Guid workspaceId, CancellationToken ct = default);
 }
 
 /// <summary>Development and self-hosting: a private folder on disk.</summary>
@@ -31,6 +33,13 @@ public sealed class LocalBlobStore(IConfiguration config) : IBlobStore
     public Task DeleteAsync(string name, CancellationToken ct = default)
     {
         if (File.Exists(PathOf(name))) File.Delete(PathOf(name));
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteWorkspaceAsync(Guid workspaceId, CancellationToken ct = default)
+    {
+        if (workspaceId == Guid.Empty) throw new ArgumentException("No workspace.", nameof(workspaceId));
+        if (Directory.Exists(PathOf(workspaceId.ToString("N")))) Directory.Delete(PathOf(workspaceId.ToString("N")), recursive: true);
         return Task.CompletedTask;
     }
 }
@@ -59,5 +68,11 @@ public sealed class GcsBlobStore(IConfiguration config) : IBlobStore
     {
         try { await _client.Value.DeleteObjectAsync(_bucket, name, cancellationToken: ct); }
         catch (GoogleApiException e) when (e.HttpStatusCode == System.Net.HttpStatusCode.NotFound) { /* already gone */ }
+    }
+
+    public async Task DeleteWorkspaceAsync(Guid workspaceId, CancellationToken ct = default)
+    {
+        if (workspaceId == Guid.Empty) throw new ArgumentException("No workspace.", nameof(workspaceId));
+        await foreach (var o in _client.Value.ListObjectsAsync(_bucket, $"{workspaceId:N}/").WithCancellation(ct)) await DeleteAsync(o.Name, ct);
     }
 }

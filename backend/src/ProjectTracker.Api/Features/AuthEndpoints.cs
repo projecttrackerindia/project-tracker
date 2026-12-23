@@ -109,6 +109,7 @@ public static class AuthEndpoints
                 await db.SaveChangesAsync(ct);
             }
 
+            await Sessions.TellAboutNewDeviceAsync(db, outbox, notify.App, user!, member, Sessions.Device(http), clock, ct);
             return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user!, member, ct, welcome: welcome));
         }).RequireRateLimiting("auth");
 
@@ -139,7 +140,7 @@ public static class AuthEndpoints
             if (member is null) return Results.Unauthorized();
             var inGrace = row.RevokedAt is not null;
             row.RevokedAt ??= DateTimeOffset.UtcNow;
-            var session = await IssueSessionAsync(http, db, tokens, opts, user, member, ct, inGrace ? null : row);
+            var session = await IssueSessionAsync(http, db, tokens, opts, user, member, ct, inGrace ? null : row, sameAs: row);
             return Results.Ok(session);
         });
 
@@ -151,7 +152,11 @@ public static class AuthEndpoints
             var member = await db.Members.FirstOrDefaultAsync(m => m.UserId == current.UserId && m.Status == MemberStatus.Active, ct);
             if (member is null) return Results.NotFound();
             var user = await db.Users.FirstAsync(u => u.Id == current.UserId, ct);
-            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user, member, ct));
+            // Moving to another workspace stays the same sign-in: the old row is replaced, or it would live on as a device nobody can name.
+            RefreshToken? row = null;
+            if (http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw)) { var hash = TokenService.Hash(raw); row = await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == hash && r.UserId == user.Id && r.RevokedAt == null, ct); }
+            if (row is not null) row.RevokedAt = DateTimeOffset.UtcNow;
+            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user, member, ct, row, sameAs: row));
         }).RequireAuthorization();
 
         g.MapPost("/logout", async (HttpContext http, AppDbContext db, CancellationToken ct) =>
@@ -195,11 +200,12 @@ public static class AuthEndpoints
             m.Role == MemberRole.Owner ? null : await db.Members.Where(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active).OrderBy(x => x.CreatedAt).Select(x => x.User!.Name).FirstOrDefaultAsync(ct), WorkCalendar.Zone(ws).Id);
 
     private static async Task<SessionResponse> IssueSessionAsync(HttpContext http, AppDbContext db, TokenService tokens,
-        AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null, string? welcome = null)
+        AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null, string? welcome = null, RefreshToken? sameAs = null)
     {
         var (raw, hash) = TokenService.NewRefreshToken();
         var expires = DateTimeOffset.UtcNow.AddDays(opts.RefreshTokenDays);
-        var row = new RefreshToken { UserId = user.Id, WorkspaceId = member.WorkspaceId, TokenHash = hash, ExpiresAt = expires };
+        var row = new RefreshToken { UserId = user.Id, WorkspaceId = member.WorkspaceId, TokenHash = hash, ExpiresAt = expires,
+            SessionId = sameAs is null ? Guid.NewGuid() : Sessions.IdOf(sameAs), SignedInAt = sameAs is null ? DateTimeOffset.UtcNow : sameAs.SignedInAt ?? sameAs.CreatedAt, Device = Sessions.Device(http) };
         db.RefreshTokens.Add(row);
         if (replaces is not null) replaces.ReplacedById = row.Id;
         await db.SaveChangesAsync(ct);
@@ -210,7 +216,7 @@ public static class AuthEndpoints
             .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new WorkspaceChoice(w.Id, w.Name, m.Role.ToString()))
             .ToListAsync(ct);
         var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == member.WorkspaceId, ct);
-        return new SessionResponse(tokens.CreateAccessToken(user, member), await ToMeAsync(db, user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email), ct), workspaces, welcome);
+        return new SessionResponse(tokens.CreateAccessToken(user, member, row.SessionId), await ToMeAsync(db, user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email), ct), workspaces, welcome);
     }
 }
 

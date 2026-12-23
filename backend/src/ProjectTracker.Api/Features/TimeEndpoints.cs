@@ -37,7 +37,7 @@ public static class TimeEndpoints
             && (t.Status == TimesheetStatus.Submitted || t.Status == TimesheetStatus.Approved), ct);
     }
 
-    private static async Task<TimeEntry?> StopTimerAsync(AppDbContext db, Workspace ws, Guid memberId, TimeProvider clock, CancellationToken ct)
+    internal static async Task<TimeEntry?> StopTimerAsync(AppDbContext db, Workspace ws, Guid memberId, TimeProvider clock, CancellationToken ct)
     {
         var timer = await db.RunningTimers.FirstOrDefaultAsync(r => r.MemberId == memberId, ct);
         if (timer is null) return null;
