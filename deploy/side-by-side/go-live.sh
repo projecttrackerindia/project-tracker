@@ -55,10 +55,20 @@ fi
 
 echo "== 3/6 Building version $TAG (about 5 minutes the first time)"
 "${G[@]}" auth configure-docker "$REGION-docker.pkg.dev"
-build() { docker build -t "$IMAGES/$1:$TAG" "${@:2}" && docker push -q "$IMAGES/$1:$TAG"; }
-build pt2-api --target api ../../backend
-build pt2-migrate --target migrate ../../backend
-build pt2-app ../../app
+build() { # <image> <target or -> <folder>. Cloud Shell's connection to the registry sometimes refuses uploads: retry, then build in Google Cloud.
+  local image="$IMAGES/$1:$TAG" target=(); [ "$2" = - ] || target=(--target "$2")
+  if docker build -t "$image" "${target[@]}" "$3"; then
+    for try in 1 2 3 4; do docker push -q "$image" && return; echo "Upload of $1 failed (try $try)"; sleep $((try * 5)); done
+  fi
+  echo "Building $1 in Google Cloud instead"
+  local config; config=$(mktemp --suffix=.json)
+  python3 -c 'import json,sys; i,t=sys.argv[1:]; json.dump({"steps":[{"name":"gcr.io/cloud-builders/docker","env":["DOCKER_BUILDKIT=1"],"args":["build","-t",i]+(["--target",t] if t!="-" else [])+["."]}],"images":[i]},sys.stdout)' "$image" "$2" > "$config"
+  "${G[@]}" builds submit "$3" --config "$config" --region "$REGION" || "${G[@]}" builds submit "$3" --config "$config"
+  rm -f "$config"
+}
+build pt2-api api ../../backend
+build pt2-migrate migrate ../../backend
+build pt2-app - ../../app
 
 echo "== 4/6 Settings (email is taken from the current site; keys are made on the server and never shown)"
 upload
