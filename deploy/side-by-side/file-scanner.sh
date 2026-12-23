@@ -85,7 +85,8 @@ json.dump({"source": {"storageSource": {"bucket": bucket, "object": "source.tgz"
 PY
 }
 recipe | python3 -c 'import json,sys; b=json.load(sys.stdin); del b["source"]; json.dump(b,sys.stdout)' > "$BUILD"
-build() { ID=$("${G[@]}" builds submit "gs://$BUCKET/source.tgz" --config "$BUILD" --region "$REGION" --async --format 'value(id)') && [ -n "$ID" ]; }
+build() { ID=$("${G[@]}" builds submit "gs://$BUCKET/source.tgz" --gcs-source-staging-dir "gs://$BUCKET/staging" --config "$BUILD" --region "$REGION" --async --format 'value(id)') && [ -n "$ID" ]; }
+# The staging folder is ours: gcloud's default one is a bucket the build account can't (and shouldn't) read.
 again build
 while :; do
   STATUS=$("${G[@]}" builds describe "$ID" --region "$REGION" --format 'value(status)' || echo UNKNOWN)
