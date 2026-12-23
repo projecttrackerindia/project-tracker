@@ -99,7 +99,10 @@ secret() { "${G[@]}" secrets versions access latest --secret "$1" 2>/dev/null ||
   if [ "${AI:-on}" = off ]; then echo "Ai__AnthropicApiKey="
   else
     CLAUDE=$(secret ANTHROPIC_API_KEY)
-    if [ -n "$CLAUDE" ]; then printf 'Ai__AnthropicApiKey=%s\n' "$CLAUDE"; echo "Assistant: Claude key found. Each workspace still has to turn it on." >&2
+    if [ -n "$CLAUDE" ]; then printf 'Ai__AnthropicApiKey=%s\n' "$CLAUDE"; 
+      # Finding a key isn't enough: it may have been deleted at Anthropic. (claude-key.sh tests and swaps it.)
+      CODE=$(printf 'header = "x-api-key: %s"\n' "$CLAUDE" | curl -s -K - -m 15 -o /dev/null -w '%{http_code}' https://api.anthropic.com/v1/models -H 'anthropic-version: 2026-10-21' || true)
+      if [ "$CODE" = 200 ]; then echo "Assistant: Claude accepts the key. Each workspace still has to turn it on." >&2; else echo "WARNING: Claude refuses the saved key (answer $CODE), so the AI agents can't answer. Save a new one and run claude-key.sh." >&2; fi
     else echo "No ANTHROPIC_API_KEY in Secret Manager: the assistant stays as it was, or hidden if it was never set up." >&2; fi
   fi
 } | server extras

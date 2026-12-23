@@ -44,7 +44,7 @@ function Stat({ label, value, note, tone }: { label: string; value: ReactNode; n
 interface OverviewData {
   workspaces: number; suspended: number; newWorkspaces: number; people: number; activeWorkspaces: number; plans: { plan: string; count: number }[]; paying: number
   monthlyPaise: number; collectedPaise: number; failedPayments: number; signUps: { from: string; count: number }[]; fileBytes: number
-  assistant: { configured: boolean; on: boolean; budgetUsd: number; spentUsd: number; requests: number; workspaces: number }
+  assistant: { configured: boolean; refused?: boolean; on: boolean; budgetUsd: number; spentUsd: number; requests: number; workspaces: number }
   health: { emailsWaiting: number; emailsSentToday: number; lastEmailError: string; payments: 'off' | 'test' | 'live'; paymentNotices: boolean; gst: boolean; encryption: string; openPrivacyRequests: number; calls?: HostState }
 }
 function Overview() {
@@ -53,6 +53,7 @@ function Overview() {
   if (!d) return <Loading rows={3} />
   const max = Math.max(1, ...d.signUps.map(s => s.count)), h = d.health, a = d.assistant
   const checks: [string, boolean, string][] = [
+    ['AI agents', a.configured && !a.refused, !a.configured ? 'No Claude key is saved.' : a.refused ? 'Claude refused the saved key. Make a new one at platform.claude.com, save it in Secret Manager and run claude-key.sh.' : 'Claude accepts the key.'],
     ['Sign-in and report emails', h.emailsWaiting === 0, h.emailsWaiting ? `${h.emailsWaiting} stuck for over 15 minutes. ${h.lastEmailError}` : `${h.emailsSentToday} sent in the last day, none stuck.`],
     ['Payments', h.payments === 'live' && d.failedPayments === 0, h.payments === 'off' ? 'Switched off: no Razorpay key is set.' : h.payments === 'test' ? 'Test key: no real money moves.' : d.failedPayments ? `${d.failedPayments} renewal${d.failedPayments === 1 ? '' : 's'} failing.` : 'Live key, no failing renewals.'],
     ['Payment notices from Razorpay', h.paymentNotices, h.paymentNotices ? 'A webhook secret is set.' : 'No webhook secret: changes are picked up by a regular check instead, within a few hours.'],

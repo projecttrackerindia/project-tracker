@@ -59,7 +59,7 @@ public static class PlatformEndpoints
                 fileBytes = await db.Attachments.IgnoreQueryFilters().SumAsync(a => (long?)a.Size, ct) ?? 0,
                 assistant = new
                 {
-                    configured = ai.Configured, on = !await meter.SwitchedOffAsync(ct), budgetUsd = ai.MonthlyBudgetUsd, spentUsd = await meter.SpentAsync(ct) / 1_000_000m,
+                    configured = ai.Configured, refused = AnthropicClient.Refused, on = !await meter.SwitchedOffAsync(ct), budgetUsd = ai.MonthlyBudgetUsd, spentUsd = await meter.SpentAsync(ct) / 1_000_000m,
                     requests = await db.AiUsage.IgnoreQueryFilters().Where(u => u.Day >= meter.MonthStart).SumAsync(u => (int?)u.Requests, ct) ?? 0,
                     workspaces = spaces.Count(w => w.AiEnabledAt != null),
                 },

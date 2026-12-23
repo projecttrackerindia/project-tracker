@@ -594,12 +594,14 @@ public sealed class AnthropicClientTests
         var log = new Lines(); var net = new Net(((HttpStatusCode)status, error));
         var ex = await Assert.ThrowsAsync<AiException>(() => new AnthropicClient(new HttpClient(net), new AiOptions { AnthropicApiKey = "KEY123" }, log).SendAsync(Ask(), default));
         Assert.Equal(calls, net.Seen.Count);
-        Assert.Contains("try again", ex.Message);
+        Assert.Contains(status == 401 ? "owner of Project Tracker" : "try again", ex.Message); // a refused key doesn't mend itself in a few minutes
+        Assert.Equal(status == 401, AnthropicClient.Refused);
         Assert.Contains("some_error", string.Join('\n', log.All));
         Assert.DoesNotContain("SECRETTEXT", string.Join('\n', log.All)); Assert.DoesNotContain("KEY123", string.Join('\n', log.All));
 
         net = new Net((HttpStatusCode.ServiceUnavailable, "busy"), (HttpStatusCode.OK, Good));
         Assert.Equal("Hi", (await new AnthropicClient(new HttpClient(net), new AiOptions(), log).SendAsync(Ask(), default)).Text);
+        Assert.False(AnthropicClient.Refused);
         await Assert.ThrowsAsync<AiException>(() => new AnthropicClient(new HttpClient(new Net((HttpStatusCode.OK, "<html>"))), new AiOptions(), log).SendAsync(Ask(), default));
     }
 

@@ -92,6 +92,8 @@ public sealed class AiException(string message, int status = 503, string? code =
 /// <summary>Anthropic's Messages API. Neither the key nor anything people wrote is ever logged.</summary>
 public sealed class AnthropicClient(HttpClient http, AiOptions options, ILogger<AnthropicClient> log) : IAiClient
 {
+    /// <summary>The last answer said the key is refused or out of credit. Shown on the owner's Health page.</summary>
+    public static bool Refused { get; private set; }
     private const string Unavailable = "The assistant can't answer right now. Nothing was changed. Please try again in a few minutes.";
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -129,11 +131,13 @@ public sealed class AnthropicClient(HttpClient http, AiOptions options, ILogger<
             {
                 using var res = await http.SendAsync(req, ct);
                 var text = await res.Content.ReadAsStringAsync(ct);
-                if (res.IsSuccessStatusCode) return Read(text);
+                if (res.IsSuccessStatusCode) { Refused = false; return Read(text); }
                 var status = (int)res.StatusCode;
                 // The error's type and Anthropic's request ID are enough to look it up; its text could repeat what a customer wrote.
                 log.LogWarning("Claude answered {Status} {Type}, request {Id}", status, ErrorType(text), res.Headers.TryGetValues("request-id", out var ids) ? ids.First() : "unknown");
-                if (attempt > 0 || (res.StatusCode != HttpStatusCode.TooManyRequests && status < 500)) throw new AiException(Unavailable);
+                // A refused key, no credit or no access won't fix itself: say so, so nobody waits "a few minutes" for it.
+                if (status is 401 or 402 or 403) { Refused = true; throw new AiException("The AI agents are switched off at the moment: the connection to Claude needs the owner of Project Tracker. Nothing was changed.", code: "AI_KEY"); }
+                if (attempt > 0 || (res.StatusCode != HttpStatusCode.TooManyRequests && status < 500)) { if (status < 500) Refused = false; throw new AiException(Unavailable); }
                 var wait = res.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(1.5);
                 await Task.Delay(wait > TimeSpan.FromSeconds(6) ? TimeSpan.FromSeconds(6) : wait, ct);
             }
