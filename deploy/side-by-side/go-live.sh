@@ -54,17 +54,16 @@ fi
 "${G[@]}" storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAccount:$SA" --role roles/storage.objectUser >/dev/null
 
 echo "== 3/6 Building version $TAG (about 5 minutes the first time)"
-"${G[@]}" auth configure-docker "$REGION-docker.pkg.dev"
-build() { # <image> <target or -> <folder>. Cloud Shell's connection to the registry sometimes refuses uploads: retry, then build in Google Cloud.
-  local image="$IMAGES/$1:$TAG" target=(); [ "$2" = - ] || target=(--target "$2")
-  if docker build -t "$image" "${target[@]}" "$3"; then
-    for try in 1 2 3 4; do docker push -q "$image" && return; echo "Upload of $1 failed (try $try)"; sleep $((try * 5)); done
-  fi
-  echo "Building $1 in Google Cloud instead"
-  local config; config=$(mktemp --suffix=.json)
+build() { # <image> <target or -> <folder>. Built inside Google Cloud: Cloud Shell's own connection is often too slow or refuses uploads.
+  local image="$IMAGES/$1:$TAG" config try
+  if "${G[@]}" artifacts docker images describe "$image" >/dev/null 2>&1; then echo "$1 is already built."; return; fi
+  config=$(mktemp --suffix=.json)
   python3 -c 'import json,sys; i,t=sys.argv[1:]; json.dump({"steps":[{"name":"gcr.io/cloud-builders/docker","env":["DOCKER_BUILDKIT=1"],"args":["build","-t",i]+(["--target",t] if t!="-" else [])+["."]}],"images":[i]},sys.stdout)' "$image" "$2" > "$config"
-  "${G[@]}" builds submit "$3" --config "$config" --region "$REGION" || "${G[@]}" builds submit "$3" --config "$config"
-  rm -f "$config"
+  for try in 1 2 3; do
+    "${G[@]}" builds submit "$3" --config "$config" --region "$REGION" && { rm -f "$config"; return; }
+    echo "Building $1 failed (try $try)"; sleep 10
+  done
+  rm -f "$config"; return 1
 }
 build pt2-api api ../../backend
 build pt2-migrate migrate ../../backend
