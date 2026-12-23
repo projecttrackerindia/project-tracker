@@ -155,7 +155,7 @@ export default function Home() {
                 <p>Not as an add-on: it&apos;s how the product is built.</p>
               </div>
               <div className="promise">
-                <div><span className="ico"><Icon name="pin" /></span><h3>Stored in India</h3><p>Secure data centres in India, with nightly encrypted backups and point-in-time recovery.</p></div>
+                <div><span className="ico"><Icon name="pin" /></span><h3>Stored in India</h3><p>Secure data centres in India, with an encrypted backup every 6 hours, kept for 30 days.</p></div>
                 <div><span className="ico"><Icon name="key" /></span><h3>Encrypted, per company</h3><p>Messages, files, comments and leave reasons are encrypted with a key only your workspace uses.</p></div>
                 <div><span className="ico"><Icon name="shield" /></span><h3>Quantum-safe connections</h3><p>Post-quantum key exchange (ML-KEM) on every connection from modern browsers.</p></div>
                 <div><span className="ico"><Icon name="download" /></span><h3>DPDP Act ready</h3><p>Consent, data download, correction and deletion are built into the product.</p></div>
