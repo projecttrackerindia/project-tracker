@@ -9,11 +9,11 @@ namespace ProjectTracker.Api.Features;
 
 public record GrantRequest(string? Plan, int? Seats, DateOnly? Until);
 public record SuspendRequest(string? Reason);
-public record PlatformSettingsRequest(bool SignUpsOpen, string? Announcement);
+public record PlatformSettingsRequest(bool SignUpsOpen, string? Announcement, bool? AssistantOn = null);
 
 /// <summary>
 /// The owner's panel, for the people who run the product (Platform:Admins). It shows accounts, plans, payments and health.
-/// It never returns tasks, messages, files, hours or anything else customers write.
+/// It never returns tasks, messages, files, hours, questions to the assistant or anything else customers write.
 /// </summary>
 public static class PlatformEndpoints
 {
@@ -32,7 +32,7 @@ public static class PlatformEndpoints
             return sp.GetRequiredService<PlatformAdmins>().Has(email) ? await BillingEndpoints.Guarded(ctx, next) : Results.NotFound();
         });
 
-        g.MapGet("/overview", async (AppDbContext db, BillingOptions opts, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
+        g.MapGet("/overview", async (AppDbContext db, BillingOptions opts, AiOptions ai, AiMeter meter, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
         {
             var now = clock.GetUtcNow();
             DateTimeOffset day = now.AddDays(-1), week = now.AddDays(-7), month = now.AddDays(-30), eight = now.AddDays(-56);
@@ -55,6 +55,12 @@ public static class PlatformEndpoints
                 failedPayments = subs.Count(s => s.Status is "pending" or "halted"),
                 signUps = Enumerable.Range(0, 8).Select(i => new { from = eight.AddDays(i * 7), count = spaces.Count(w => w.CreatedAt > eight.AddDays(i * 7) && w.CreatedAt <= eight.AddDays(i * 7 + 7)) }),
                 fileBytes = await db.Attachments.IgnoreQueryFilters().SumAsync(a => (long?)a.Size, ct) ?? 0,
+                assistant = new
+                {
+                    configured = ai.Configured, on = !await meter.SwitchedOffAsync(ct), budgetUsd = ai.MonthlyBudgetUsd, spentUsd = await meter.SpentAsync(ct) / 1_000_000m,
+                    requests = await db.AiUsage.IgnoreQueryFilters().Where(u => u.Day >= meter.MonthStart).SumAsync(u => (int?)u.Requests, ct) ?? 0,
+                    workspaces = spaces.Count(w => w.AiEnabledAt != null),
+                },
                 health = new
                 {
                     database = true,
@@ -100,7 +106,7 @@ public static class PlatformEndpoints
             });
         });
 
-        g.MapGet("/workspaces/{id:guid}", async (Guid id, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        g.MapGet("/workspaces/{id:guid}", async (Guid id, AppDbContext db, AiMeter meter, TimeProvider clock, CancellationToken ct) =>
         {
             var w = await db.Workspaces.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
             if (w is null) return Results.NotFound();
@@ -109,6 +115,9 @@ public static class PlatformEndpoints
             {
                 w.Id, w.Name, w.CreatedAt, w.SuspendedAt, w.SuspendedReason, w.GrantedPlan, w.GrantedSeats, w.GrantedUntil, w.BillingName, w.BillingGstin,
                 current = BillingService.Resolve(w, subs, clock.GetUtcNow()),
+                assistantOn = w.AiEnabledAt != null,
+                assistantRequests = await db.AiUsage.IgnoreQueryFilters().Where(u => u.WorkspaceId == id && u.Day >= meter.MonthStart).SumAsync(u => (int?)u.Requests, ct) ?? 0,
+                assistantCostUsd = (await db.AiUsage.IgnoreQueryFilters().Where(u => u.WorkspaceId == id && u.Day >= meter.MonthStart).SumAsync(u => (long?)u.CostMicroUsd, ct) ?? 0) / 1_000_000m,
                 people = await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => m.WorkspaceId == id && m.Status != MemberStatus.Removed)
                     .OrderByDescending(m => m.Role).ThenBy(m => m.User!.Name).Take(500)
                     .Select(m => new { m.UserId, m.User!.Name, m.User.Email, role = m.Role.ToString(), status = m.Status.ToString() }).ToListAsync(ct),
@@ -222,17 +231,18 @@ public static class PlatformEndpoints
         g.MapGet("/settings", async (AppDbContext db, CancellationToken ct) =>
         {
             var s = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value, ct);
-            return Results.Ok(new { signUpsOpen = s.GetValueOrDefault("signUps") != "closed", announcement = s.GetValueOrDefault("announcement") ?? "" });
+            return Results.Ok(new { signUpsOpen = s.GetValueOrDefault("signUps") != "closed", announcement = s.GetValueOrDefault("announcement") ?? "", assistantOn = s.GetValueOrDefault(AiMeter.SwitchKey) != "off" });
         });
         g.MapPut("/settings", async (PlatformSettingsRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             var text = Validation.Clean(req.Announcement, 240);
-            foreach (var (key, value) in new[] { ("signUps", req.SignUpsOpen ? "open" : "closed"), ("announcement", text) })
+            foreach (var (key, value) in new[] { ("signUps", req.SignUpsOpen ? "open" : "closed"), ("announcement", text), (AiMeter.SwitchKey, req.AssistantOn is { } on ? on ? "on" : "off" : null) })
             {
+                if (value is null) continue;
                 var row = await db.PlatformSettings.FindAsync([key], ct);
                 if (row is null) db.PlatformSettings.Add(new PlatformSetting { Key = key, Value = value }); else row.Value = value;
             }
-            Log(db, me, "platform.settings_changed", null, $"sign-ups {(req.SignUpsOpen ? "open" : "closed")}; announcement {(text.Length > 0 ? "on" : "off")}");
+            Log(db, me, "platform.settings_changed", null, $"sign-ups {(req.SignUpsOpen ? "open" : "closed")}; announcement {(text.Length > 0 ? "on" : "off")}{(req.AssistantOn is { } a ? $"; assistant {(a ? "on" : "off")}" : "")}");
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });

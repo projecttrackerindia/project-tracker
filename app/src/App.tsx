@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { afterSignIn, AuthProvider, DirectoryProvider, ThemeProvider, ToastProvider, useAuth } from './lib'
+import { AiProvider } from './ai'
 import { Loading } from './ui'
 
 const SignIn = lazy(() => import('./pages/SignIn'))
@@ -19,6 +20,7 @@ const MeetConnected = lazy(() => import('./pages/Messages').then(m => ({ default
 const OldChatLink = lazy(() => import('./pages/Messages').then(m => ({ default: m.OldChatLink })))
 const Report = lazy(() => import('./pages/Report'))
 const Notifications = lazy(() => import('./pages/Notifications'))
+const Assistant = lazy(() => import('./pages/Assistant'))
 const Leave = lazy(() => import('./pages/Leave'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Admin = lazy(() => import('./pages/Admin'))
@@ -37,7 +39,7 @@ function SignedIn({ children }: { children: ReactNode }) {
   if (!ready) return <div className="main"><Loading rows={2} /></div>
   if (!me) return <Navigate to={`/sign-in?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
   if (paused && !loc.pathname.startsWith('/admin')) return <Paused />
-  return <DirectoryProvider><ThemeProvider>{children}</ThemeProvider></DirectoryProvider>
+  return <DirectoryProvider><ThemeProvider><AiProvider>{children}</AiProvider></ThemeProvider></DirectoryProvider>
 }
 
 function SignedOut({ children }: { children: ReactNode }) {
@@ -71,6 +73,7 @@ export default function App() {
                 <Route path="messages/:id" element={<OldChatLink />} />
                 <Route path="meet/connected" element={<MeetConnected />} />
                 <Route path="report" element={<Report />} />
+                <Route path="assistant" element={<Assistant />} />
                 <Route path="notifications" element={<Notifications />} />
                 <Route path="leave" element={<Leave />} />
                 <Route path="settings" element={<Settings />} />

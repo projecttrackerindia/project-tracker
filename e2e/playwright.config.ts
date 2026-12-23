@@ -25,6 +25,7 @@ export default defineConfig({
     { name: 'phone', use: { ...devices['Pixel 7'], browserName: 'chromium' }, testMatch: /phone\.spec/ },
   ],
   webServer: [
+    { command: 'node tests/fake-claude.mjs', url: 'http://localhost:5082/', reuseExistingServer: !process.env.CI },
     {
       command: 'dotnet run --project ../backend/src/ProjectTracker.Api --no-launch-profile',
       url: 'http://localhost:5081/health',
@@ -35,6 +36,8 @@ export default defineConfig({
         ConnectionStrings__Default: DB, Database__AutoMigrate: 'true', Workers__Enabled: 'false',
         App__PublicUrl: 'http://localhost:5174', App__AllowedOrigins: 'http://localhost:5174',
         Auth__RateLimitPerMinute: '10000', Auth__SessionRateLimitPerMinute: '10000', Auth__CodesPerWindow: '10000', Platform__Admins: 'boss@e2e.test',
+        // The assistant talks to tests/fake-claude.mjs, never to the real API.
+        Ai__AnthropicApiKey: 'test-key', Ai__BaseUrl: 'http://localhost:5082', RateLimits__AiPerMinute: '1000', RateLimits__HeavyPerMinute: '1000',
       },
     },
     {

@@ -2,7 +2,7 @@
 
 ## Done in this version
 
-Everything in the approved mockups: sign up and sign in, invites, home dashboard, My work, tasks (list and board), task detail, new task and new project, time and timer, timesheets and approvals, messages with threads, weekly report (screen and email), notifications, leave, org chart, holidays and festival themes, settings, privacy and your data, help. Also: the public website and pricing page (`website/`), search on every screen, a sample project, CSV export of hours, CSV import of tasks, WhatsApp reminders (opt-in), phone-browser layout, India hosting, encryption, post-quantum TLS, DPDP features, uptime and error alerts, CI.
+Everything in the approved mockups: sign up and sign in, invites, home dashboard, My work, tasks (list and board), task detail, new task and new project, time and timer, timesheets and approvals, messages with threads, weekly report (screen and email), notifications, leave, org chart, holidays and festival themes, settings, privacy and your data, help. Also: the public website and pricing page (`website/`), search on every screen, a sample project, CSV export of hours, CSV import of tasks, the assistant (plan a project, notes to tasks, start my day, questions, weekly summary, task helpers), WhatsApp reminders (opt-in), phone-browser layout, India hosting, encryption, post-quantum TLS, DPDP features, uptime and error alerts, CI.
 
 ## Next
 

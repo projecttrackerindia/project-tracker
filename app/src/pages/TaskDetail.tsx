@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { del, patch, post } from '../api'
+import { TaskHelper, useAi, type Help } from '../ai'
 import { Page } from '../Shell'
 import { ago, dueLabel, fmtDate, hrs, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Project, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
@@ -20,6 +21,8 @@ export default function TaskDetail() {
   const [logOpen, setLogOpen] = useState(false)
   const [comment, setComment] = useState('')
   const [item, setItem] = useState('')
+  const { on: assistant } = useAi()
+  const [help, setHelp] = useState<Help | null>(null)
 
   if (loading && !d) return <Page compact><Loading /></Page>
   if (error || !d) return <Page compact title="Task">{error && <ErrorState error={error} retry={reload} />}</Page>
@@ -43,11 +46,11 @@ export default function TaskDetail() {
       </>}>
       <div className="row">
         <div className="stack" style={{ flex: '1.6 1 520px', gap: 16 }}>
-          <Section title="Details" white action={d.canEdit && <button className="link-btn" onClick={() => setEditing(true)}>Edit</button>}>
+          <Section title="Details" white action={d.canEdit && <span className="chips" style={{ gap: 16 }}>{assistant && <button className="link-btn" onClick={() => setHelp('description')}>Improve</button>}<button className="link-btn" onClick={() => setEditing(true)}>Edit</button></span>}>
             {t.description ? <p className="msg-body" style={{ margin: 0 }}>{t.description}</p> : <p className="muted" style={{ margin: 0 }}>No details yet.</p>}
           </Section>
 
-          <Section title={`Checklist ${d.checklist.length ? `${d.checklist.filter(c => c.done).length}/${d.checklist.length}` : ''}`}>
+          <Section title={`Checklist ${d.checklist.length ? `${d.checklist.filter(c => c.done).length}/${d.checklist.length}` : ''}`} action={assistant && d.canEdit && <button className="link-btn" onClick={() => setHelp('steps')}>Suggest steps</button>}>
             {d.checklist.map(c => (
               <label key={c.id} className="card" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                 <input type="checkbox" checked={c.done} disabled={!d.canEdit} style={{ width: 20, height: 20 }}
@@ -66,7 +69,7 @@ export default function TaskDetail() {
             </form>}
           </Section>
 
-          <Section title="Comments" white>
+          <Section title="Comments" white action={assistant && d.comments.length > 2 && <button className="link-btn" onClick={() => setHelp('summary')}>Summarise</button>}>
             {d.comments.length === 0 && <p className="muted" style={{ margin: 0 }}>No comments yet. Mention someone with @ and their first name.</p>}
             {d.comments.map(c => { const a = byId(c.authorMemberId); return (
               <div key={c.id} className="msg"><Avatar name={a?.name} color={a?.avatarColor} />
@@ -138,6 +141,7 @@ export default function TaskDetail() {
             setData(x => (x ? { ...x, task: u } : x)); setEditing(false)
           }, 'Saved.')} />
       </Modal>}
+      {help && <TaskHelper taskId={t.id} help={help} hasDescription={!!t.description} onClose={() => setHelp(null)} onSaved={reload} />}
       {logOpen && <LogTimeModal taskId={t.id} onClose={() => setLogOpen(false)} onSaved={reload} />}
     </Page>
   )

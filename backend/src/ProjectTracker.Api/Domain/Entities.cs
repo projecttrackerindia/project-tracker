@@ -57,6 +57,8 @@ public class Workspace
     /// <summary>Company name and GSTIN for invoices.</summary>
     public string BillingName { get; set; } = "";
     public string BillingGstin { get; set; } = "";
+    /// <summary>When an owner or admin agreed to the assistant. Empty means off: nothing is sent to Anthropic.</summary>
+    public DateTimeOffset? AiEnabledAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -456,4 +458,20 @@ public class PlatformSetting
 {
     public required string Key { get; set; }
     public string Value { get; set; } = "";
+}
+
+/// <summary>How much one person used the assistant on one day (India time). Numbers only: questions and answers are never stored.</summary>
+public class AiUsage : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid MemberId { get; set; }
+    public DateOnly Day { get; set; }
+    public int Requests { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public long CacheReadTokens { get; set; }
+    public long CacheWriteTokens { get; set; }
+    /// <summary>Estimated from list prices, in millionths of a US dollar.</summary>
+    public long CostMicroUsd { get; set; }
 }

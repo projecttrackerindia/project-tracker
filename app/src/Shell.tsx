@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, Suspense, lazy } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { get } from './api'
+import { useAi } from './ai'
 import { firstName, useAuth, useData, useFestival } from './lib'
 import { Avatar, Icon, Logo } from './ui'
 
@@ -12,6 +13,8 @@ const TABS = [
   { to: '/messages', label: 'Messages', icon: 'chat' },
   { to: '/report', label: 'Report', icon: 'chart' },
 ]
+/** Joins the menu on wide screens once it is turned on. Phones reach it from Home and the person's own menu. */
+const ASSISTANT = { to: '/assistant', label: 'Assistant', icon: 'chat', end: false }
 
 interface SearchResults {
   tasks: { id: string; key: string; title: string; status: string; color: string }[]
@@ -110,6 +113,7 @@ function Announcement() {
 
 function MeMenu() {
   const { me, workspaces, signOut, switchTo } = useAuth()
+  const { status } = useAi()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -124,9 +128,9 @@ function MeMenu() {
         {firstName(me?.name).slice(0, 2) || 'You'}
       </button>
       {open && (
-        <div className="search-results" role="menu" style={{ width: 260 }}>
+        <div className="search-results" role="menu" style={{ width: 260, left: 'auto' }}>
           <div style={{ padding: '8px 10px 10px' }}><div style={{ fontWeight: 700 }}>{me?.name}</div><div className="small muted">{me?.email}</div></div>
-          {[['/settings/profile', 'Your profile'], ['/leave', 'Leave & time off'], ['/org', 'Org chart'], ['/holidays', 'Holidays & festivals'], ['/notifications', 'Notifications'], ['/settings', 'Settings'], ['/settings/privacy', 'Privacy & your data'], ['/help', 'Help & support'], ...(me?.isPlatformAdmin ? [['/admin', 'Owner admin panel']] : [])].map(([to, label]) => (
+          {[...(status?.available ? [['/assistant', 'Assistant']] : []), ['/settings/profile', 'Your profile'], ['/leave', 'Leave & time off'], ['/org', 'Org chart'], ['/holidays', 'Holidays & festivals'], ['/notifications', 'Notifications'], ['/settings', 'Settings'], ['/settings/privacy', 'Privacy & your data'], ['/help', 'Help & support'], ...(me?.isPlatformAdmin ? [['/admin', 'Owner admin panel']] : [])].map(([to, label]) => (
             <Link key={to} to={to} role="menuitem" onClick={() => setOpen(false)}>{label}</Link>
           ))}
           {workspaces.length > 1 && <h4>Switch workspace</h4>}
@@ -152,6 +156,7 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact, cha
   const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
   const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
   const unread = useUnread()
+  const { on: assistant } = useAi()
   useEffect(() => { if (typeof title === 'string') document.title = `${title} · Project Tracker` }, [title])
   return (
     <>
@@ -164,7 +169,7 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact, cha
         </>}
         <div className="hdr-row">
           <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-          <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}>
+          <nav className="nav" aria-label="Main">{[...TABS, ...(assistant ? [ASSISTANT] : [])].map(t => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}>
             {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
           <div className="hdr-right">
             <Search />

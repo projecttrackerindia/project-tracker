@@ -51,6 +51,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<ProviderPlan> ProviderPlans => Set<ProviderPlan>();
     public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
+    public DbSet<AiUsage> AiUsage => Set<AiUsage>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -105,6 +106,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<Payment>().HasIndex(x => new { x.WorkspaceId, x.PaidAt });
         b.Entity<ProviderPlan>().HasKey(x => x.Key);
         b.Entity<PlatformSetting>().HasKey(x => x.Key);
+        b.Entity<AiUsage>().HasIndex(x => new { x.WorkspaceId, x.MemberId, x.Day }).IsUnique();
+        b.Entity<AiUsage>().HasIndex(x => x.Day);
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))

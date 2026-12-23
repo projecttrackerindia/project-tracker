@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { post } from '../api'
+import { useAi } from '../ai'
 import { Page } from '../Shell'
 import { isLead, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Project, Task } from '../types'
@@ -38,6 +39,7 @@ export function NewProject() {
   const nav = useNavigate()
   const [v, setV] = useState({ name: '', goal: '', color: COLORS[0], leadMemberId: me?.memberId ?? '', startDate: '', endDate: '', hoursBudget: '' })
   const [team, setTeam] = useState<string[]>([])
+  const { on: assistant } = useAi()
   const up = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setV(x => ({ ...x, [k]: e.target.value }))
 
   if (!isLead(me)) return <Page compact title="New project"><Empty title="Only leads and admins can create projects">Ask an admin to make you a lead, or to create the project for you.</Empty></Page>
@@ -46,10 +48,11 @@ export function NewProject() {
     <Page compact eyebrow="New project" title="Start a project" subtitle="A clear goal, a lead, the team and a finish date.">
       <form className="row" onSubmit={e => {
         e.preventDefault()
+        const plan = (e.nativeEvent as SubmitEvent).submitter?.id === 'plan-it'
         run(async () => {
           const p = await post<Project>('/projects', { ...v, leadMemberId: v.leadMemberId || null, startDate: v.startDate || null, endDate: v.endDate || null, hoursBudget: v.hoursBudget ? Number(v.hoursBudget) : null, memberIds: team })
-          nav(`/tasks?project=${p.id}`)
-        }, 'Project created. Add its first tasks.')
+          nav(plan ? `/assistant?do=plan&project=${p.id}` : `/tasks?project=${p.id}`)
+        }, plan ? 'Project created.' : 'Project created. Add its first tasks.')
       }}>
         <section className="panel white" style={{ flex: '1.5 1 480px' }}>
           <Field label="Project name">{id => <input id={id} className="input" value={v.name} onChange={up('name')} required maxLength={120} autoFocus placeholder="e.g. Mobile app v2" />}</Field>
@@ -77,6 +80,7 @@ export function NewProject() {
             {members.length <= 1 && <p className="small muted">No one else yet. <Link to="/settings/team">Invite your team</Link>.</p>}
           </div>
           <button className="btn" style={{ marginTop: 'auto' }} disabled={busy || !v.name.trim()}>Create project</button>
+          {assistant && <button className="btn ghost" id="plan-it" disabled={busy || !v.name.trim()}>Create and plan the tasks</button>}
         </section>
       </form>
     </Page>

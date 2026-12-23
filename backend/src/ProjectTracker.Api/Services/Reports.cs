@@ -190,7 +190,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
 /// <summary>
 /// Data retention (DPDP Act: keep personal data only as long as needed). Runs once a day:
 /// sign-in codes after 1 day, expired or revoked sessions after 7 days, delivered emails after 30 days,
-/// read notifications after 90 days, audit entries after 1 year.
+/// read notifications after 90 days, audit entries and assistant usage counts after 1 year.
 /// </summary>
 public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<RetentionWorker> log) : BackgroundService
 {
@@ -215,6 +215,7 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         n += await db.OutboxEmails.IgnoreQueryFilters().Where(e => (e.SentAt != null && e.SentAt < now.AddDays(-30)) || e.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ReadAt != null && x.ReadAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
         n += await db.AuditLogs.IgnoreQueryFilters().Where(a => a.CreatedAt < now.AddYears(-1)).ExecuteDeleteAsync(ct);
+        n += await db.AiUsage.IgnoreQueryFilters().Where(u => u.Day < DateOnly.FromDateTime(now.AddYears(-1).UtcDateTime)).ExecuteDeleteAsync(ct);
         // Expired files, and files that were added but never sent.
         var blobs = scope.ServiceProvider.GetRequiredService<IBlobStore>();
         foreach (var a in await db.Attachments.IgnoreQueryFilters().AsNoTracking()

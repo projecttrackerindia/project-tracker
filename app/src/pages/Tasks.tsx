@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, patch, post, put } from '../api'
+import { useAi } from '../ai'
 import { Page } from '../Shell'
 import { dueLabel, hrs, isAdmin, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Project, Task, TaskStatus } from '../types'
@@ -71,6 +72,7 @@ function ImportButton({ projectId }: { projectId: string }) {
 export default function Tasks() {
   const { query, params } = useTaskFilters()
   const { me } = useAuth()
+  const { on: assistant } = useAi()
   const { byId } = useDirectory()
   const { data: tasks, setData, error, loading, reload } = useData<Task[]>(`/tasks?${query}`)
   const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
@@ -98,7 +100,8 @@ export default function Tasks() {
       {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} mine={!!params.get('mine')} onAdded={t => setData(l => [t, ...(l ?? [])])} />}
       {loading && !tasks ? <Loading /> : error ? <ErrorState error={error} retry={reload} /> : tasks!.length === 0 ? (
         <Empty title={query ? 'No tasks match these filters' : 'No tasks yet'}
-          action={<Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn"><Icon name="plus" />Add a task</Link>}>
+          action={<div className="chips"><Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn"><Icon name="plus" />Add a task</Link>
+            {assistant && project && query === `projectId=${project.id}` && <Link to={`/assistant?do=plan&project=${project.id}`} className="btn ghost">Plan it with the assistant</Link>}</div>}>
           {query ? 'Try removing a filter.' : 'Tasks are the pieces of work in a project. Give each one an owner and a due date.'}
         </Empty>
       ) : groups.map(g => (

@@ -10,6 +10,7 @@
 #   Options, set in front of the command:
 #     ADMINS=a@x.in,b@x.in   who may open the owner admin panel (default support@projecttracker.in)
 #     PAYMENTS=off           go live without online payment (default: the Razorpay key in Secret Manager)
+#     AI=off                 go live without the assistant (default: the Claude key in Secret Manager)
 #     GSTIN=...              your GST number. Only then is 18% GST added to prices.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -78,7 +79,7 @@ else
   "${G[@]}" sql users create pt2 --instance "$SQL" --password "$PASS" 2>/dev/null || "${G[@]}" sql users set-password pt2 --instance "$SQL" --password "$PASS"
   printf '%s\n' "$PASS" | server settings
 fi
-# Payment keys go from Secret Manager straight into ssh's standard input: never printed, never on a command line.
+# Payment and Claude keys go from Secret Manager straight into ssh's standard input: never printed, never on a command line.
 secret() { "${G[@]}" secrets versions access latest --secret "$1" 2>/dev/null || true; }
 {
   echo "Platform__Admins=${ADMINS:-support@projecttracker.in}"
@@ -90,6 +91,12 @@ secret() { "${G[@]}" secrets versions access latest --secret "$1" 2>/dev/null ||
       printf 'Billing__RazorpayKeyId=%s\nBilling__RazorpayKeySecret=%s\nBilling__RazorpayWebhookSecret=%s\n' "$ID" "$KEY" "$HOOK"
       case "$ID" in rzp_live_*) echo "Razorpay: LIVE key, customers are really charged." >&2;; *) echo "Razorpay: test key." >&2;; esac
     else echo "No Razorpay key in Secret Manager: plans are sold by email." >&2; fi
+  fi
+  if [ "${AI:-on}" = off ]; then echo "Ai__AnthropicApiKey="
+  else
+    CLAUDE=$(secret ANTHROPIC_API_KEY)
+    if [ -n "$CLAUDE" ]; then printf 'Ai__AnthropicApiKey=%s\n' "$CLAUDE"; echo "Assistant: Claude key found. Each workspace still has to turn it on." >&2
+    else echo "No ANTHROPIC_API_KEY in Secret Manager: the assistant stays as it was, or hidden if it was never set up." >&2; fi
   fi
 } | server extras
 
