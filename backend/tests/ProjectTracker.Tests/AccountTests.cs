@@ -394,7 +394,7 @@ public sealed class AccountTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         await Close(); clock.Ahead += TimeSpan.FromDays(31); var other = await Rows(globex.Workspace); await Is(409, owner.Http.PostAsync("/api/workspace/reopen", null)); await Daily();
         Assert.All(await Rows(owner.Workspace), t => Assert.True(t.Value == 0, $"{t.Key} still has {t.Value}"));
         var now = await Rows(globex.Workspace); foreach (var (table, count) in other.Where(o => o.Key is not ("RefreshTokens" or "Notifications" or "PushDevices"))) Assert.True(count == now[table], $"{table} of the other workspace: {count}, now {now[table]}");
-        var blobs = factory.Services.GetRequiredService<IBlobStore>(); Assert.Null(await blobs.GetAsync($"{owner.Workspace:N}/{mine:N}")); Assert.NotNull(await blobs.GetAsync($"{globex.Workspace:N}/{theirs:N}"));
+        bool Kept(Guid ws, Guid file) => Directory.Exists(Path.Combine(Path.GetTempPath(), "project-tracker-files", $"{ws:N}", $"{file:N}")); Assert.False(Kept(owner.Workspace, mine)); Assert.True(Kept(globex.Workspace, theirs));
         var people = await Read(globex.Workspace, db => db.Users.Select(u => u.Email).ToListAsync()); Assert.Contains("d@acme.in", people); Assert.DoesNotContain("p@acme.in", people); Assert.DoesNotContain("o@acme.in", people); // Dev also works at Globex
         Assert.Equal(1, await Read(globex.Workspace, db => db.OutboxEmails.CountAsync(e => e.To == "o@acme.in" && e.Subject == "Acme is deleted")));
     }

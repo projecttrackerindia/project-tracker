@@ -243,7 +243,7 @@ public sealed class ChatTests(ApiFactory baseFactory, ITestOutputHelper output) 
         Assert.Empty(Lines(await Find(ana, new { q = "mango", from = nair.Id }))); Assert.Empty(Lines(await Find(shah, new { q = "mango" })));
 
         var open = Id(await Ok(nair.Http.PostAsync($"/api/conversations/{g}/attachments?name=Budget-2027.xlsx", new ByteArrayContent([1, 2, 3]))));
-        var locked = Id(await Ok(nair.Http.PostAsync($"/api/conversations/{g}/attachments?name=Budget-private.xlsx&locked=true", new ByteArrayContent([1, 2, 3]))));
+        var locked = Id(await Ok(nair.Http.PostAsync($"/api/conversations/{g}/attachments?name=Budget-private.xlsx&locked=true", new ByteArrayContent([.. "PTLOCK1"u8, .. new byte[60]]))));
         await Send(nair, g, new { attachmentIds = new[] { open } }); await Send(nair, g, new { attachmentIds = new[] { locked } });
         Assert.Single(Lines(await Find(ana, new { q = "budget" }))); // a locked file's name isn't given away
         Assert.Equal(2, Lines(await Find(ana, new { q = "", files = true })).Length);

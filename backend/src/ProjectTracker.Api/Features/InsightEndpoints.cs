@@ -199,9 +199,9 @@ public static class InsightEndpoints
                 timeEntries = await db.TimeEntries.AsNoTracking().Where(e => e.MemberId == me.Id).OrderBy(e => e.Date)
                     .Select(e => new { e.Date, e.Minutes, e.Note, source = e.Source.ToString(), e.TaskId }).ToListAsync(ct),
                 timesheets = await db.Timesheets.AsNoTracking().Where(s => s.MemberId == me.Id).ToListAsync(ct),
-                chats = await db.ConversationMembers.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(c => c.MemberId == me.Id)
+                chats = await db.ConversationMembers.AsNoTracking().Where(c => c.MemberId == me.Id)
                     .Select(c => new { c.ConversationId, alerts = c.Alerts.ToString(), c.MutedUntil, groupAdmin = c.IsAdmin, c.LastReadAt }).ToListAsync(ct),
-                mentions = await db.MessageMentions.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(x => x.MemberId == me.Id).Select(x => new { x.MessageId, x.ConversationId }).ToListAsync(ct),
+                mentions = await db.MessageMentions.AsNoTracking().Where(x => x.MemberId == me.Id).Select(x => new { x.MessageId, x.ConversationId }).ToListAsync(ct),
                 leave, leaveAllowance = allowance, messages, comments, files,
                 devices = (await Sessions.ListAsync(db, me.UserId, ct)).Select(x => new { x.Device, x.SignedInAt, x.LastUsedAt }),
                 notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).StillVisible(db, me.Id).ToListAsync(ct),

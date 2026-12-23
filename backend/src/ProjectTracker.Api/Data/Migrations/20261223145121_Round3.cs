@@ -58,6 +58,9 @@ namespace ProjectTracker.Api.Data.Migrations
                 nullable: false,
                 defaultValue: new Guid("00000000-0000-0000-0000-000000000000"));
 
+            // Sign-ins from before this get a session of their own, so one device can be signed out without the others.
+            migrationBuilder.Sql("""update "RefreshTokens" set "SessionId" = "Id";""");
+
             migrationBuilder.AddColumn<DateTimeOffset>(
                 name: "SignedInAt",
                 table: "RefreshTokens",

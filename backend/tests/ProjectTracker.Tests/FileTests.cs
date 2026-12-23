@@ -340,7 +340,12 @@ public sealed class FileTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
         var row = await Db(db => db.Attachments.IgnoreQueryFilters().AsNoTracking().SingleAsync(a => a.Id == bill));
         await Ok(own.Http.DeleteAsync($"/api/tasks/{task}"));
         Assert.Equal(HttpStatusCode.NotFound, await Status(b, $"/api/attachments/{bill}"));
-        Assert.False(Directory.Exists(Path.Combine(Path.GetTempPath(), "project-tracker-files", FileVault.Folder(row))));
+        // The task is in the bin: its file can't be opened or listed, but is still there for Undo. Emptying the bin erases it.
+        var folder = Path.Combine(Path.GetTempPath(), "project-tracker-files", FileVault.Folder(row));
+        Assert.Empty(await Names(own, "q=electricity")); Assert.True(Directory.Exists(folder));
+        using (var s = _app.Services.CreateScope())
+            await TaskBin.EmptyAsync(s.ServiceProvider.GetRequiredService<AppDbContext>(), s.ServiceProvider.GetRequiredService<FileVault>(), DateTimeOffset.UtcNow.AddDays(TaskBin.Days + 1), default);
+        Assert.False(Directory.Exists(folder)); Assert.False(await Db(db => db.Attachments.IgnoreQueryFilters().AnyAsync(a => a.Id == bill)));
     }
 
     [Fact]

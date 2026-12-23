@@ -108,6 +108,22 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         Members = [.. "DPGO".Select(c => new ConversationMember { MemberId = id[c], IsAdmin = c == 'D' })] }, c => c.Id);
     private Task<Guid> NewErasure() => Add(new ErasureRequest { MemberId = Guid.NewGuid(), UserId = Guid.NewGuid() }, r => r.Id);
     private async Task<Guid> NewPerson(MemberStatus status = MemberStatus.Active) { var u = new User { Email = $"x{++n}@roles.test", Name = $"Extra {n}" }; await Add(u, x => x.Id); return await Add(new Member { UserId = u.Id, Status = status }, m => m.Id); }
+    /// <summary>An upload D has started and not finished.</summary>
+    private async Task<Guid> NewUpload()
+    {
+        using (var scope = factory.Services.CreateScope()) // at most 20 unfinished each, so the earlier ones go
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Attachments.IgnoreQueryFilters().Where(x => x.State == FileState.Uploading).ExecuteDeleteAsync();
+        return (await Json(await http['D'].PostAsJsonAsync("/api/uploads", new { name = "a.txt", size = 2, conversationId = openChat }))).GetProperty("id").GetGuid();
+    }
+    private async Task<Guid> NewPicture()
+    {
+        var a = await NewFile(true);
+        using var scope = factory.Services.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var row = await db.Attachments.IgnoreQueryFilters().FirstAsync(x => x.Id == a);
+        await scope.ServiceProvider.GetRequiredService<ProjectTracker.Api.Services.Files.FileVault>().PutThumbAsync(row, [0xFF, 0xD8, 0xFF], default);
+        await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a).ExecuteUpdateAsync(s => s.SetProperty(x => x.HasThumb, true));
+        return a;
+    }
     private Task<Guid> NewStep(Guid task) => Add(new ChecklistItem { TaskId = task, Text = "Step" }, c => c.Id);
 
     /// <summary>Route: as registered, plus an optional note after #. Who: everyone who may. Call: address and body for one try by that person.</summary>
@@ -216,6 +232,12 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/messages/{id:guid}/reactions #team-only", "OJD", async _ => ($"/api/messages/{await NewMessage(closedChat, 'D')}/reactions", new { emoji = "👍" })),
             R("POST /api/conversations/{id:guid}/attachments", inChat, $"/api/conversations/{openChat}/attachments?name=a.txt", "file"),
             R("POST /api/conversations/{id:guid}/attachments #team-only", "OJD", $"/api/conversations/{closedChat}/attachments?name=a.txt", "file"),
+            // An upload belongs to whoever started it, and to nobody else until it is sent
+            R("POST /api/uploads", inChat, "/api/uploads", new { name = "a.txt", size = 2, conversationId = openChat }), R("POST /api/uploads #team-only", "OJD", "/api/uploads", new { name = "a.txt", size = 2, conversationId = closedChat }),
+            R("GET /api/uploads/{id:guid}", "D", async _ => ($"/api/uploads/{await NewUpload()}", null)), R("PUT /api/uploads/{id:guid}/parts/{n:int}", "D", async _ => ($"/api/uploads/{await NewUpload()}/parts/0", "file")),
+            R("PUT /api/uploads/{id:guid}/thumb", "D", async _ => ($"/api/uploads/{await NewUpload()}/thumb", "file")), R("POST /api/uploads/{id:guid}/finish", "D", async _ => ($"/api/uploads/{await NewUpload()}/finish", new { sha256 = "" })),
+            R("DELETE /api/uploads/{id:guid}", "D", async _ => ($"/api/uploads/{await NewUpload()}", null)),
+            R("GET /api/attachments/{id:guid}/thumb", inChat, async _ => ($"/api/attachments/{await NewPicture()}/thumb", null)), R("GET /api/files", Everyone), R("GET /api/files/space", Everyone),
             R("GET /api/attachments/{id:guid}", inChat, async _ => ($"/api/attachments/{await NewFile(true)}", null)),
             R("DELETE /api/attachments/{id:guid}", "D", async _ => ($"/api/attachments/{await NewFile(false)}", null)),
             R("POST /api/conversations/{id:guid}/call", "OJDP", $"/api/conversations/{openChat}/call", new { url = "https://meet.google.com/abc-defg-hij" }),
@@ -396,7 +418,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             "/api/tasks/groups", "/api/tasks/groups?by=project", "/api/tasks/groups?by=person", "/api/tasks/groups?by=due", "/api/tasks/groups?board=true", "/api/tasks/groups?q=zebra", "/api/tasks?take=100", "/api/tasks/export.csv", "/api/labels", "/api/tasks/groups?sizes=InProgress:500",
             $"/api/tasks/calendar?from={Today.AddDays(-20):yyyy-MM-dd}&to={Today.AddDays(20):yyyy-MM-dd}&withLate=true", "/api/me/first-steps", "/api/ai/suggestions",
             "/api/dashboard", "/api/my-work", "/api/reports/weekly", $"/api/time/week?memberId={id['D']}", "/api/time/team", $"/api/time/export.csv?from={Week:yyyy-MM-dd}&to={Week.AddDays(6):yyyy-MM-dd}",
-            "/api/conversations", "/api/notifications", "/api/timer", "/api/members", "/api/me/export", $"/api/leave?year={Today.Year}&month={Today.Month}",
+            "/api/conversations", "/api/files", "/api/files?q=zebra", $"/api/files?projectId={closed}", "/api/notifications", "/api/timer", "/api/members", "/api/me/export", $"/api/leave?year={Today.Year}&month={Today.Month}",
         ];
         foreach (var who in "LPG")
         {
