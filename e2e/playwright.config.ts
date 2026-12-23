@@ -15,6 +15,7 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:5174',
     trace: 'retain-on-failure',
+    contextOptions: { reducedMotion: 'reduce' }, // colours are checked on the finished page, not halfway through a fade
     actionTimeout: 15_000,
     navigationTimeout: 20_000,
     screenshot: 'only-on-failure',
@@ -37,7 +38,7 @@ export default defineConfig({
         App__PublicUrl: 'http://localhost:5174', App__AllowedOrigins: 'http://localhost:5174',
         Auth__RateLimitPerMinute: '10000', Auth__SessionRateLimitPerMinute: '10000', Auth__CodesPerWindow: '10000', Platform__Admins: 'boss@e2e.test',
         // The assistant talks to tests/fake-claude.mjs, never to the real API.
-        Ai__AnthropicApiKey: 'test-key', Ai__BaseUrl: 'http://localhost:5082', RateLimits__AiPerMinute: '1000', RateLimits__HeavyPerMinute: '1000',
+        Ai__AnthropicApiKey: 'test-key', Ai__BaseUrl: 'http://localhost:5082', RateLimits__RequestsPerMinute: '20000', RateLimits__AiPerMinute: '1000', RateLimits__HeavyPerMinute: '1000',
       },
     },
     {

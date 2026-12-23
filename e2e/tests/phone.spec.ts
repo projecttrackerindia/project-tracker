@@ -53,7 +53,7 @@ test('phone: dialogs, search and festival header fit the screen', async ({ page 
   }
   await expect(page.locator('[data-festival="diwali"] svg')).toBeVisible(); await fits('festival')
   await page.goto('/time'); await page.getByRole('button', { name: 'Log time' }).click(); await fits('logtime')
-  await page.goto('/leave'); await page.getByRole('button', { name: 'Request time off' }).click(); await fits('leave')
+  await page.goto('/leave'); await page.getByRole('button', { name: 'Request time off' }).first().click(); await fits('leave')
   await page.goto('/messages'); await page.getByRole('button', { name: 'New message' }).click(); await fits('newmessage')
   await page.goto(`/tasks?project=${t.project.id}`); await page.getByRole('button', { name: 'More for this project' }).click(); await page.getByRole('menuitem', { name: 'Edit project' }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit project' })

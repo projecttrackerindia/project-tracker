@@ -144,7 +144,7 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:AiPerMinute", 8), Window = TimeSpan.FromMinutes(1) }));
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
         http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new SlidingWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
+        _ => new SlidingWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:RequestsPerMinute", 600), Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
 });
 
 var app = builder.Build();
