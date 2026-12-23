@@ -362,7 +362,7 @@ export default function Messages() {
 function ChatFace({ c, name, size }: { c: Conversation; name: string; size: number }) {
   const { byId } = useDirectory()
   if (c.kind === 'Direct') return <Face id={c.otherMemberId} name={name} color={byId(c.otherMemberId)?.avatarColor} size={size} />
-  return <span className="chat-face" aria-hidden="true" style={{ width: size, height: size, background: c.color ?? (c.projectId ? 'var(--lavender)' : '#e6e6e0') }}>{c.projectId ? '#' : <GroupIcon s={Math.round(size * .52)} />}</span>
+  return <span className="chat-face" aria-hidden="true" style={{ width: size, height: size, background: c.color ? `color-mix(in srgb, ${c.color} 45%, #fff)` : c.projectId ? 'var(--lavender-soft)' : 'var(--sand-2)' }}>{c.projectId ? '#' : <GroupIcon s={Math.round(size * .52)} />}</span>
 }
 
 function ChatList({ typing, convos, activeId, title, people, onOpen, onDirect, onNew }: { typing: (id: string) => string; convos: Conversation[] | null; activeId: string | null; title: (c: Conversation) => string; people: Member[]; onOpen: (id: string) => void; onDirect: (memberId: string) => void; onNew: () => void }) {

@@ -8,6 +8,7 @@ import { Page } from '../Shell'
 import { Face } from '../presence'
 import type { Priority, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
 import { Avatar, Empty, ErrorState, Field, Icon, Modal, Pill, Section } from '../ui'
+import { planOf, StageLine } from '../stages'
 import { inOrder, STATUS_OPTIONS, STATUSES, useAssignees } from './Tasks'
 
 /** A new page for each task, so nothing typed for one task shows up on the next. */
@@ -105,7 +106,7 @@ function TaskPage({ id }: { id: string }) {
               <Prop name="Project" plain>{() => <Link to={`/tasks?project=${t.projectId}`} className="prop-link"><Dot color={t.projectColor} />{t.projectName}</Link>}</Prop>
             </dl>
             <div className="prop-time">
-              <div className="spread"><span><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}</span>{t.status !== 'Done' && t.dueDate && <Pill tone={due.tone === 'sand' ? 'outline' : due.tone}>{due.text}</Pill>}</div>
+              <div className="spread"><span><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}</span>{t.status !== 'Done' && t.dueDate && due.tone !== 'sand' && <Pill tone={due.tone}>{due.text}</Pill>}</div>
               {t.estimateHours ? <div className="tline-bar" aria-hidden="true"><span className={t.loggedHours > t.estimateHours ? 'coral' : 'lavender'} style={{ width: `${Math.min(100, (t.loggedHours / t.estimateHours) * 100)}%` }} /></div> : null}
             </div>
             {can && (t.status === 'Done' ? <button type="button" className="btn ghost" onClick={() => setStatus('ToDo')}>Open it again</button> : <button type="button" className="btn" onClick={() => setStatus('Done')}><Icon name="check" />Mark done</button>)}
@@ -158,7 +159,7 @@ function Checklist({ d, setData, reload, action }: { d: Detail; setData: SetDeta
   const [item, setItem] = useState('')
   const box = useRef<HTMLInputElement>(null)
   const { run } = useAction()
-  const done = d.checklist.filter(c => c.done).length, n = d.checklist.length
+  const done = d.checklist.filter(c => c.done).length, n = d.checklist.length, plan = useMemo(() => planOf(d.checklist), [d.checklist])
   const put = (list: (c: Detail['checklist']) => Detail['checklist']) => setData(x => (x ? { ...x, checklist: list(x.checklist) } : x))
   const add = () => {
     const text = item.trim(); box.current?.focus(); if (!text) return
@@ -166,15 +167,15 @@ function Checklist({ d, setData, reload, action }: { d: Detail; setData: SetDeta
     run(async () => { try { const c = await post<Detail['checklist'][0]>(`/tasks/${d.task.id}/checklist`, { text }); put(l => [...l, c]) } catch (e) { setItem(x => x || text); throw e } })
   }
   return (
-    <Section title={n ? `Checklist ${done}/${n}` : 'Checklist'} white action={action}>
+    <Section title={plan ? `Stages ${done}/${n}` : n ? `Checklist ${done}/${n}` : 'Checklist'} white action={action}>
       {n > 0 && <div className="tline-bar" aria-hidden="true"><span className="mint" style={{ width: `${(done / n) * 100}%` }} /></div>}
-      {n > 0 && <ul className="steps">{d.checklist.map(c => (
+      {n > 0 && <ul className={'steps' + (plan ? ' plan' : '')}>{d.checklist.map(c => (
         <li key={c.id} className={c.done ? 'done' : ''}>
           <label><input type="checkbox" checked={c.done} disabled={!d.canEdit} onChange={e => {
             const v = e.target.checked
             put(l => l.map(i => (i.id === c.id ? { ...i, done: v } : i)))
             run(async () => { try { await patch(`/checklist/${c.id}`, { done: v }) } catch (err) { reload(); throw err } })
-          }} /><span>{c.text}</span></label>
+          }} /><StageLine id={c.id} text={c.text} done={c.done} plan={plan} /></label>
           {d.canEdit && <button type="button" className="tiny-btn" aria-label={`Remove ${c.text}`} title="Remove" onClick={() => { put(l => l.filter(i => i.id !== c.id)); run(async () => { try { await del(`/checklist/${c.id}`) } catch (err) { reload(); throw err } }) }}><Icon name="x" size={15} /></button>}
         </li>))}</ul>}
       {n === 0 && !d.canEdit && <p className="muted flat">No steps.</p>}

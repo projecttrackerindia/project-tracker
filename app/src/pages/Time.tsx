@@ -10,6 +10,7 @@ import { useShown } from '../lists'
 import { SearchBox } from '../settings-ui'
 import { Page } from '../Shell'
 import { StopButton } from '../timer'
+import { repeats, TaskName } from '../taskname'
 import type { MyWeek, Task, TeamRow, Timer, WeekRow } from '../types'
 import { Avatar, Bar, Empty, ErrorState, Field, Icon, Modal, Pill, Section } from '../ui'
 import { Split, WeekPicker } from '../week'
@@ -153,14 +154,14 @@ function MyTimesheet({ week, weekStart, timer, setTimer, setWeek, reload }: {
   const status = week.timesheetStatus, pct = week.expected ? Math.round((week.total / week.expected) * 100) : 0
   const canSend = ready && (status === 'Draft' || status === 'Returned')
   return <>
-    <section className={`tm-status ${SHEET_TONE[status]}`} aria-label="Timesheet status">
-      <span className="tile-icon"><Icon name={week.locked ? 'lock' : status === 'Returned' ? 'edit' : 'calendar'} /></span>
-      <span className="tm-status-text"><b>{SHEET_LABEL[status]}</b>
-        <span>{status === 'Submitted' ? 'This week is locked while it is reviewed.' : status === 'Approved' ? 'This week is closed. Nothing more to do.' : status === 'Returned' ? <>{week.reviewNote ? <>“{week.reviewNote}” </> : ''}Fix the hours and send it again.</> : week.total > 0 ? 'When your hours are right, send the week to your manager.' : 'Type your hours below, then send the week to your manager.'}</span></span>
+    <section className={`tm-status ${status === 'Draft' && thisWeek ? 'plain' : SHEET_TONE[status]}`} aria-label="Timesheet status">
+      <span className="tile-icon"><Icon size={16} name={week.locked ? 'lock' : status === 'Returned' ? 'edit' : 'calendar'} /></span>
+      <span className="tm-status-text"><b>{status === 'Draft' && thisWeek ? 'This week is still open' : SHEET_LABEL[status]}</b>
+        <span>{status === 'Submitted' ? 'This week is locked while it is reviewed.' : status === 'Approved' ? 'This week is closed. Nothing more to do.' : status === 'Returned' ? <>{week.reviewNote ? <>“{week.reviewNote}” </> : ''}Fix the hours and send it again.</> : week.total > 0 ? 'When your hours are right, send the week to your manager.' : thisWeek ? 'Type your hours as you go. Send them when the week is done.' : 'Type your hours below, then send the week to your manager.'}</span></span>
       {canSend && <button className="btn" disabled={sending || saving || week.total === 0} onClick={() => send(weekStart, week.total, week.expected)}>Send for approval</button>}
     </section>
     <section className="panel white tm-sheet-panel" aria-label="Timesheet">
-      <div className="tm-sheet-head"><h2>Timesheet</h2><span className="tm-goal"><Bar value={pct} grey label="Hours logged of weekly target" /><span className="small">{h(week.total)} of {h(week.expected)}</span></span>
+      <div className="tm-sheet-head"><h2>Timesheet</h2>{week.total > 0 && <span className="tm-goal"><Bar value={pct} grey label="Hours logged of weekly target" /><span className="small">{pct}%</span></span>}
         <span className="small muted tm-saved" role="status">{saving ? 'Saving' : ''}</span></div>
       <WeekGrid week={week} rows={rows} weekStart={weekStart} target={target} onSet={ready && !week.locked ? setCell : undefined}
         side={thisWeek && !week.locked ? r => r.taskId && (timer?.taskId === r.taskId ? <span className="timer-live tm-on" title="Timer running"><span className="pulse" /></span>
@@ -188,7 +189,8 @@ export function WeekGrid({ week, rows = week.rows, weekStart = week.weekStart, t
   const [day, setDay] = useState(() => Math.max(0, dates.indexOf(todayIso())))
   const box = useRef<HTMLDivElement>(null)
   const jump = (r: number, c: number) => { const next = box.current?.querySelector<HTMLInputElement>(`[data-at="${r}-${c}"]`); if (next) next.focus(); return !!next }
-  const name = (r: WeekRow) => <span className="tm-name">{r.taskId ? <Link to={`/tasks/${r.taskId}`}><b>{r.title}</b></Link> : <b>{r.title}</b>}<small><i className="dot-sq" style={{ background: r.projectColor }} /><span>{r.projectName}</span></small></span>
+  const twice = useMemo(() => repeats(rows.map(r => ({ title: r.title, projectId: r.projectName }))), [rows])
+  const name = (r: WeekRow) => <span className="tm-name">{r.taskId ? <Link to={`/tasks/${r.taskId}`}><b title={r.title}><TaskName t={r} twice={twice} /></b></Link> : <b>{r.title}</b>}<small><i className="dot-sq" style={{ background: r.projectColor }} /><span>{r.projectName}</span></small></span>
   const cell = (r: WeekRow, ri: number, i: number) => onSet && clash(dates[i]) !== 'ahead'
     ? <Cell value={r.perDay[i]} label={`${r.title}, ${fmtDay(dates[i])}`} at={`${ri}-${i}`} onSet={v => onSet(r, i, v)} onMove={by => jump(ri + by, i)} />
     : <span className={'tm-fixed' + (r.perDay[i] ? '' : ' none')}>{r.perDay[i] ? num(r.perDay[i]) : '–'}</span>
@@ -248,17 +250,17 @@ function TeamHours({ team, weekStart }: { team: TeamWeek; weekStart: string }) {
   const phone = usePhone()
   const person = params.get('person')
   const show = (id: string | null) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('person', id); else n.delete('person'); return n }, { replace: !id })
-  const { rows } = team
+  const { rows } = team, open = weekStart >= weekStartOf(todayIso()) // nobody is behind while the week still runs
   const [q, setQ] = useState('')
   const [some, more] = useShown(useMemo(() => matches(rows, q, r => byId(r.memberId)?.name ?? ''), [rows, q, byId]), 50, q, 'people')
   const { remind, busy } = useRemind(), due = rows.filter(r => r.canRemind).map(r => r.memberId)
-  const pill = (r: TeamRow) => r.timesheetStatus === 'Submitted' ? <Link to={`/time?tab=approve&sheet=${r.timesheetId}`} className="pill lavender tm-pill-link">Waiting for approval<Icon name="right" size={13} /></Link> : <Pill tone={SHEET_TONE[r.timesheetStatus]}>{SHEET_LABEL[r.timesheetStatus]}</Pill>
+  const pill = (r: TeamRow) => r.timesheetStatus === 'Submitted' ? <Link to={`/time?tab=approve&sheet=${r.timesheetId}`} className="pill lavender tm-pill-link">Waiting for approval<Icon name="right" size={13} /></Link> : <Pill tone={r.timesheetStatus === 'Draft' && open ? 'sand' : SHEET_TONE[r.timesheetStatus]}>{SHEET_LABEL[r.timesheetStatus]}</Pill>
   const who = (r: TeamRow) => { const m = byId(r.memberId); return <button type="button" className="tm-open" onClick={() => show(r.memberId)}><Avatar name={m?.name} color={m?.avatarColor} size={32} /><span>{m?.name}</span></button> }
   const total = (r: TeamRow) => <span className="tm-goal"><Bar value={r.expected ? (r.total / r.expected) * 100 : 0} grey label={`Hours of ${byId(r.memberId)?.name ?? 'this person'}`} /><span className="small">{h(r.total)} of {h(r.expected)}</span></span>
   return <>
     <section className="panel white" aria-label="Team hours">
       <div className="spread"><h2>Team hours</h2><span className="chips">
-        {team.overtime > 0 && <Pill tone="coral">{team.overtime} over the limit</Pill>}{team.toReview > 0 && <Link to="/time?tab=approve" className="pill lavender tm-pill-link">{team.toReview} to approve<Icon name="right" size={13} /></Link>}<Pill tone={team.missing ? 'yellow' : 'mint'}>{team.missing ? `${team.missing} not sent` : 'All sent'}</Pill>
+        {team.overtime > 0 && <Pill tone="coral">{team.overtime} over the limit</Pill>}{team.toReview > 0 && <Link to="/time?tab=approve" className="pill lavender tm-pill-link">{team.toReview} to approve<Icon name="right" size={13} /></Link>}<Pill tone={!team.missing ? 'mint' : open ? 'sand' : 'yellow'}>{team.missing ? `${team.missing} not sent` : 'All sent'}</Pill>
         {due.length > 0 ? <button type="button" className="btn small" disabled={busy} onClick={() => remind(weekStart, due)}><Icon name="bell" size={15} />Send reminder</button>
           : rows.some(r => r.remindedToday && (r.timesheetStatus === 'Draft' || r.timesheetStatus === 'Returned')) && <span className="small muted">Reminded today</span>}</span></div>
       {rows.length > 9 && <SearchBox label="Find a person" placeholder="Find a person" value={q} onChange={setQ} />}

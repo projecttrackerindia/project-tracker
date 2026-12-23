@@ -97,10 +97,14 @@ div.tm-need .btn.ghost { border-color: rgba(17,17,17,.4); }
 .week-now span { flex: 1; display: flex; gap: 6px; } .week-now b { font-variant-numeric: tabular-nums; }
 
 /* Timesheet */
-.tm-status { display: flex; align-items: center; gap: 14px; min-height: 76px; padding: 14px 20px; border-radius: 22px; }
+.tm-status { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 10px 8px 14px; border-radius: var(--radius-lg); }
+/* An open week is ordinary. Only a week that is behind or sent back asks for a look. */
+.tm-status.plain { background: var(--sand); } .tm-status.yellow { background: var(--yellow-soft); } .tm-status.coral { background: var(--coral-soft); } .tm-status.lavender { background: var(--lavender-soft); } .tm-status.mint { background: var(--mint-soft); }
+.tm-status-text > span { font-size: 14px; color: var(--ink-soft); }
+.tm-status .btn { height: 40px; }
 .tm-status .tile-icon, .tm-alert .tile-icon { flex: none; }
-.tm-status-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; } .tm-status-text b { font-size: 16px; }
-.tm-sheet-panel { min-height: 420px; }
+.tm-status-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; } .tm-status-text b { font-size: 15px; }
+.tm-sheet-panel { min-height: 340px; }
 .tm-sheet-head { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
 .tm-goal { display: flex; align-items: center; gap: 12px; flex: 0 1 300px; min-width: 0; } .tm-goal .bar { flex: 1; min-width: 40px; } .tm-goal .small { flex: none; font-variant-numeric: tabular-nums; }
 .over .bar > span { background: var(--coral); }
@@ -112,8 +116,8 @@ div.tm-need .btn.ghost { border-color: rgba(17,17,17,.4); }
 .tm-grid thead small, .tm-grid tfoot small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); } .tm-grid thead b { font-size: 16px; color: var(--ink); }
 .tm-grid thead th:first-child { width: auto; } .tm-grid th:first-child { text-align: left; padding-left: 0; }
 .tm-grid .tot { width: 96px; text-align: right; padding-right: 8px; font-weight: 700; }
-.tm-grid .today { background: #f4f0ff; } .tm-grid thead .today { border-radius: 14px 14px 0 0; } .tm-grid thead .today small { color: #5a35c4; font-weight: 700; }
-.tm-grid tfoot td, .tm-grid tfoot th { border-bottom: 0; font-weight: 700; } .tm-grid tfoot .today { border-radius: 0 0 14px 14px; }
+.tm-grid .today { background: #f8f6ff; } .tm-grid thead .today { border-radius: 14px 14px 0 0; } .tm-grid thead .today small { color: #5a35c4; font-weight: 700; }
+.tm-grid tfoot td, .tm-grid tfoot th { border-bottom: 0; font-weight: 600; } .tm-grid thead b { font-weight: 650; } .tm-grid tfoot .today { border-radius: 0 0 14px 14px; }
 .tm-task-cell { display: flex; align-items: center; gap: 10px; padding-right: 10px; } .tm-task-cell a:hover b { text-decoration: underline; }
 .tm-task-cell .round-btn { background: transparent; } .tm-task-cell .round-btn:hover { background: var(--sand); }
 .tm-on { flex: none; width: 36px; justify-content: center; }
@@ -123,7 +127,7 @@ div.tm-need .btn.ghost { border-color: rgba(17,17,17,.4); }
 .tm-cell:focus { outline: none; border-color: var(--ink); background: #fff; box-shadow: 0 0 0 3px rgba(17,17,17,.1); } .tm-cell:focus::placeholder { color: #767670; }
 .tm-cell[aria-invalid] { border-color: #b3261e; }
 .tm-fixed { font-weight: 600; } .tm-fixed.none { font-weight: 400; color: #767670; }
-.tm-grid td.tm-none { height: 120px; color: var(--muted); }
+.tm-grid td.tm-none { height: 88px; color: var(--muted); }
 .tm-add { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .tm-add .select-btn { width: 240px; } .tm-add .btn { height: 40px; } .tm-tip { margin-left: auto; }
 .tm-privacy { display: flex; gap: 8px; align-items: center; } .tm-privacy svg { flex: none; }
 .tm-split { display: flex; flex-direction: column; gap: 14px; } .tm-split-bar { display: flex; gap: 3px; height: 18px; border-radius: 999px; overflow: hidden; } .tm-split-bar span { min-width: 6px; }

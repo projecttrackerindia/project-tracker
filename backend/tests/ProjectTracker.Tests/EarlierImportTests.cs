@@ -136,6 +136,28 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
     }
 
     [Fact]
+    public async Task Imported_plans_and_notes_take_the_name_of_their_project_once()
+    {
+        await ImportAsync(write: true);
+        Task<List<string>> Titles() => DbAsync(db => db.Tasks.IgnoreQueryFilters().Select(t => t.Title).OrderBy(t => t).ToListAsync());
+        // A task someone made by hand with the same title keeps it.
+        await DbAsync(async db =>
+        {
+            var plan = await db.Tasks.IgnoreQueryFilters().AsNoTracking().FirstAsync(t => t.Title == "Project stages");
+            await db.Database.ExecuteSqlAsync($"""update "Tasks" set "Title" = 'Project notes', "Description" = 'By hand', "CreatedAt" = now() where "Id" = {Id(32)}""");
+            return plan;
+        });
+        var before = await Titles(); var said = new List<string>();
+        await NameImported.RunAsync(factory.Services, false, said.Add);
+        Assert.Equal(before, await Titles()); Assert.StartsWith("2 tasks in 1 workspaces would be renamed", said[^1]);
+        await NameImported.RunAsync(factory.Services, true, said.Add);
+        var after = await Titles();
+        Assert.Contains("Launch: stages", after); Assert.Contains("Launch: notes", after); Assert.DoesNotContain("Project stages", after); Assert.Single(after, "Project notes");
+        await NameImported.RunAsync(factory.Services, true, said.Add);
+        Assert.StartsWith("0 tasks", said[^1]);
+    }
+
+    [Fact]
     public async Task One_sign_in_opens_every_imported_workspace_with_its_work_and_chats()
     {
         var (own, _) = await SignInAsync("mark@example.com", "Mark", "Mark's shop"); // already uses the new app

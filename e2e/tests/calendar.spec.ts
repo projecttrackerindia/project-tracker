@@ -155,3 +155,19 @@ test('phone: agenda first, month with a day sheet, nothing wider than the screen
   await page.getByRole('button', { name: 'Close' }).click()
   await page.getByRole('radio', { name: 'Week' }).click(); await fits()
 })
+
+test('work that runs for weeks shows on its first and last day, and waits in one list', async ({ page }) => {
+  const t = await seed('callong')
+  // The same title in two projects: each says whose it is.
+  for (const p of [t.project, t.other]) await t.lead.call('POST', '/tasks', { projectId: p.id, title: 'Project stages', startDate: next(2), dueDate: next(26) })
+  await signInUI(page, t.emails.lead, undefined, `/calendar?view=month&date=${next(1)}`)
+  const grid = page.getByRole('group', { name: month })
+  await expect(grid.getByRole('button', { name: /^Project stages, Website, starts/ })).toBeVisible()
+  await expect(grid.getByRole('button', { name: /^Project stages, Website/ })).toHaveCount(2)
+  await expect(cell(page, next(14))).toHaveAttribute('aria-label', /1 item$/) // only the short bar passes through
+  await page.getByRole('button', { name: /^2 long tasks running/ }).click()
+  const list = page.getByRole('dialog', { name: '2 long tasks running' })
+  await expect(list.getByRole('link', { name: /Website/ })).toBeVisible()
+  await list.getByRole('link', { name: /Website/ }).click()
+  await expect(page).toHaveURL(/\/tasks\//)
+})

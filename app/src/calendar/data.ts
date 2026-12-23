@@ -72,13 +72,36 @@ export interface Ev {
   id: string; kind: Kind; start: string; end: string; title: string; /** Said by screen readers. */ says: string; color: string
   task?: Task; project?: Project; leave?: Leave; holiday?: Holiday
   done?: boolean; late?: boolean; pending?: boolean; home?: boolean; canMove?: boolean
+  /** Long work shows only on the days it starts and is due. */ part?: 'start' | 'due'
+  /** What the grid writes first, and the quieter words after it. Set by `named`. */ name?: string; aside?: string; /** Starts, Due, Ends: what the day means, said first so it is never cut off. */ word?: string
 }
+/** More than two weeks: drawn as a bar it would fill every day, so it has its own list and only its first and last day in the grid. */
+export const isLong = (t: Task) => !!t.startDate && !!t.dueDate && daysBetween(t.startDate, t.dueDate) > 14
 
 export function taskEvent(t: Task, spans: boolean, who?: string): Ev | null {
   if (!t.dueDate) return null
   const start = spans && t.startDate && t.startDate < t.dueDate ? t.startDate : t.dueDate
   return { id: t.id, kind: 'task', start, end: t.dueDate, title: t.title, color: t.projectColor, task: t, done: t.status === 'Done', late: t.isLate, canMove: t.canEdit,
     says: `${t.title}, ${t.projectName}, ${t.isLate ? 'late' : STATUS_LABEL[t.status].toLowerCase()}${who ? `, ${who}` : ''}` }
+}
+/** The events of one task: a bar or a day, or for long work its start and its due day. */
+export function taskEvents(t: Task, spans: boolean, who?: string): Ev[] {
+  const due = taskEvent(t, spans && !isLong(t), who)
+  if (!due) return []
+  if (!spans || !isLong(t)) return [due]
+  const start: Ev = { ...due, id: `${t.id}:start`, start: t.startDate!, end: t.startDate!, late: false, canMove: false, part: 'start', says: `${t.title}, ${t.projectName}, starts${who ? `, ${who}` : ''}` }
+  return t.status === 'Done' ? [due] : [start, { ...due, part: 'due' }]
+}
+/** Titles that more than one project uses ("Project stages") say little: there the project comes first. */
+export function named(events: Ev[]): Ev[] {
+  const at = new Map<string, Set<string>>()
+  for (const { task: t } of events) if (t) at.set(t.title, (at.get(t.title) ?? new Set()).add(t.projectId))
+  return events.map(e => {
+    const t = e.task
+    if (!t) return e
+    const twice = at.get(t.title)!.size > 1
+    return { ...e, word: e.part === 'start' ? 'Starts' : e.part === 'due' ? 'Due' : undefined, name: twice ? t.projectName : t.title, aside: twice ? t.title : t.projectName }
+  })
 }
 export function useLeaveEvents(leave: Leave[]) {
   const { byId } = useDirectory()
@@ -90,7 +113,7 @@ export function useLeaveEvents(leave: Leave[]) {
 }
 export const holidayEvent = (h: Holiday): Ev => ({ id: h.id, kind: 'holiday', start: h.date, end: h.date, title: h.name, color: 'var(--mint)', holiday: h, says: `${h.name}, ${h.isDayOff ? 'holiday' : 'optional holiday'}` })
 export const projectEvents = (p: Project): Ev[] => [['start', p.startDate, 'starts'], ['end', p.endDate, 'finishes']].flatMap(([k, d, word]) =>
-  (d ? [{ id: `${p.id}-${k}`, kind: 'milestone' as const, start: d, end: d, title: `${p.name} ${word}`, says: `${p.name} ${word}`, color: p.color, project: p }] : []))
+  (d ? [{ id: `${p.id}-${k}`, kind: 'milestone' as const, start: d, end: d, title: `${p.name} ${word}`, says: `${p.name} ${word}`, name: p.name, word: k === 'start' ? 'Starts' : 'Ends', color: p.color, project: p }] : []))
 
 export const onDay = (evs: Ev[], d: string) => evs.filter(e => e.start <= d && e.end >= d)
 const RANK: Record<Kind, number> = { holiday: 0, leave: 1, milestone: 2, task: 3 }

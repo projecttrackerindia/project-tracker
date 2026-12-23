@@ -43,7 +43,7 @@ export default function Holidays() {
         <button type="button" className="round-btn" aria-label={`Show ${year + 1}`} onClick={() => setYear(year + 1)}><Icon name="right" /></button></span>}>
         {(list?.length ?? 0) > 20 && <SearchBox label="Find a holiday" placeholder="Find a holiday or office" value={q} onChange={setQ} />}
         {error && !list ? <ErrorState error={error} retry={reload} /> : list?.length === 0 && !loading ? <Empty title={`No holidays in ${year} yet`} action={admin && <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" />Add holiday</button>}>{admin ? 'Add your holiday list so nobody looks behind on a day off.' : 'An admin adds the holiday list for the year.'}</Empty>
-          : <div className="hol-year" aria-busy={!list || undefined}>{MONTHS.map((name, m) => { const here = (list && matches(list, q, h => `${h.name} ${h.officeId ? office(h.officeId) : ''}`))?.filter(h => parseDate(h.date).getMonth() === m).sort((a, b) => (a.date < b.date ? -1 : 1)) ?? []; if (q.trim() && !here.length) return null; return (
+          : <div className="hol-year" aria-busy={!list || undefined}>{MONTHS.map((name, m) => { const here = (list && matches(list, q, h => `${h.name} ${h.officeId ? office(h.officeId) : ''}`))?.filter(h => parseDate(h.date).getMonth() === m).sort((a, b) => (a.date < b.date ? -1 : 1)) ?? []; if (list && !here.length) return null; return (
             <section key={name} className={'hol-month' + (here.length ? '' : ' none')} aria-label={`${name} ${year}`}>
               <h3>{name}</h3>
               {here.map(h => { const wd = parseDate(h.date).getDay(); return (
