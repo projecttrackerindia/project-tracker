@@ -344,6 +344,23 @@ public sealed class FileTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
     }
 
     [Fact]
+    public async Task Files_of_a_team_only_project_stay_with_its_team_and_the_real_rules_are_wired_in()
+    {
+        var (own, b, outsider, _, _, _) = await Team();
+        var project = (await Ok(own.Http.PostAsJsonAsync("/api/projects", new { name = "Quiet", memberIds = new[] { b.Member }, visibility = "Team" }))).GetProperty("id").GetGuid();
+        var task = (await Ok(own.Http.PostAsJsonAsync("/api/tasks", new { projectId = project, title = "Offer" }))).GetProperty("id").GetGuid();
+        var (id, _) = await Send(own, new { taskId = task }, Bytes(200, "OK"), "Offer.txt");
+        Assert.Equal(HttpStatusCode.OK, await Status(b, $"/api/attachments/{id}"));
+        Assert.Equal(HttpStatusCode.NotFound, await Status(outsider, $"/api/attachments/{id}"));
+        Assert.Equal(HttpStatusCode.NotFound, (await Start(outsider, new { taskId = task }, 10)).StatusCode);
+        Assert.Equal(0, (await Ok(outsider.Http.GetAsync("/api/files"))).GetProperty("items").GetArrayLength());
+        Assert.Equal(200, (await Ok(outsider.Http.GetAsync("/api/files/space"))).GetProperty("used").GetInt64()); // the space is everyone's
+        // A name that hides its ending is refused before anything is sent.
+        Assert.Equal(HttpStatusCode.BadRequest, (await Start(own, new { taskId = task }, 10, "invoice\u202Efdp.exe")).StatusCode);
+        Assert.IsType<FileInspector>(baseFactory.Services.GetRequiredService<IFileInspector>());
+    }
+
+    [Fact]
     public async Task Files_from_before_parts_still_open_and_stored_frames_cannot_be_swapped()
     {
         var (own, b, _, chat, _, _) = await Team();
