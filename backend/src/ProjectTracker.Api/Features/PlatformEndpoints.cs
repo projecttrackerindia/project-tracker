@@ -34,7 +34,7 @@ public static class PlatformEndpoints
 
         CallEndpoints.MapHost(g);
 
-        g.MapGet("/overview", async (AppDbContext db, MeetHost calls, BillingOptions opts, AiOptions ai, AiMeter meter, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
+        g.MapGet("/overview", async (AppDbContext db, MeetHost calls, BillingOptions opts, AiOptions ai, AiMeter meter, Services.Files.VirusScanner scanner, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
         {
             var now = clock.GetUtcNow();
             DateTimeOffset day = now.AddDays(-1), week = now.AddDays(-7), month = now.AddDays(-30), eight = now.AddDays(-56);
@@ -66,6 +66,7 @@ public static class PlatformEndpoints
                 health = new
                 {
                     database = true,
+                    scanner = scanner.State, filesOnRulesOnly = scanner.Configured ? await db.Attachments.IgnoreQueryFilters().CountAsync(a => a.CheckedBy == Services.Files.FileChecker.RulesOnly && !a.Protected && a.Size > 0 && a.CreatedAt > week && a.CreatedAt < stuck, ct) : 0,
                     emailsWaiting = await db.OutboxEmails.CountAsync(e => e.SentAt == null && e.CreatedAt < stuck, ct),
                     emailsSentToday = await db.OutboxEmails.CountAsync(e => e.SentAt > day, ct),
                     lastEmailError = await db.OutboxEmails.Where(e => e.SentAt == null && e.LastError != "").OrderByDescending(e => e.CreatedAt).Select(e => e.LastError).FirstOrDefaultAsync(ct) ?? "",

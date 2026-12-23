@@ -45,7 +45,16 @@ interface OverviewData {
   workspaces: number; suspended: number; newWorkspaces: number; people: number; activeWorkspaces: number; plans: { plan: string; count: number }[]; paying: number
   monthlyPaise: number; collectedPaise: number; failedPayments: number; signUps: { from: string; count: number }[]; fileBytes: number
   assistant: { configured: boolean; refused?: boolean; on: boolean; budgetUsd: number; spentUsd: number; requests: number; workspaces: number }
-  health: { emailsWaiting: number; emailsSentToday: number; lastEmailError: string; payments: 'off' | 'test' | 'live'; paymentNotices: boolean; gst: boolean; encryption: string; openPrivacyRequests: number; calls?: HostState }
+  health: { emailsWaiting: number; emailsSentToday: number; lastEmailError: string; payments: 'off' | 'test' | 'live'; paymentNotices: boolean; gst: boolean; encryption: string; openPrivacyRequests: number; calls?: HostState
+    scanner?: { configured: boolean; paused: boolean; lastAnswer: string | null; signatures: string | null; lastProblem: string | null }; filesOnRulesOnly?: number }
+}
+/** Its virus list is renewed every week, so one older than 15 days means that the renewal stopped. It sleeps when unused: no answer since the last restart is normal. */
+function scannerRow(s: NonNullable<OverviewData['health']['scanner']>, waiting: number): [string, boolean, string] {
+  const old = !!s.signatures && Date.now() - +new Date(s.signatures) > 15 * 86400000, name = 'Virus check for files'
+  if (!s.configured) return [name, false, "Switched off: files are checked by the app's own rules only. Run file-scanner.sh to add it."]
+  if (s.paused || waiting) return [name, false, `Not answering${s.lastProblem ? ` (${s.lastProblem})` : ''}. ${waiting ? `${waiting} file${waiting === 1 ? '' : 's'} checked by our own rules only so far. ` : ''}It is tried again by itself.`]
+  if (old) return [name, false, `Its virus list is from ${fmtMoment(s.signatures!)} and should be renewed every week. Run file-scanner.sh.`]
+  return [name, true, s.signatures ? `Working. Its virus list is from ${fmtMoment(s.signatures)}.` : 'On. It sleeps until the next file.']
 }
 function Overview() {
   const { data: d, error, reload } = useData<OverviewData>('/platform/overview')
@@ -59,6 +68,7 @@ function Overview() {
     ['Payment notices from Razorpay', h.paymentNotices, h.paymentNotices ? 'A webhook secret is set.' : 'No webhook secret: changes are picked up by a regular check instead, within a few hours.'],
     ['Assistant', a.configured && a.on && a.spentUsd < a.budgetUsd * 0.8, !a.configured ? 'Switched off: no Claude key is set.' : !a.on ? 'Switched off by you under Controls.' : a.spentUsd >= a.budgetUsd ? "This month's budget is used up, so it is paused until next month." : `Working. ${usd(Math.max(0, a.budgetUsd - a.spentUsd))} of this month's budget is left.`],
     ...(h.calls ? [['Google Meet calls', h.calls.ready, hostText(h.calls)] as [string, boolean, string]] : []),
+    ...(h.scanner ? [scannerRow(h.scanner, h.filesOnRulesOnly ?? 0)] : []),
     ['GST', h.gst, h.gst ? 'Added to every price.' : 'Not charged, because your GST number is not set.'],
     ['Encryption keys', h.encryption.startsWith('Google'), h.encryption],
     ['Privacy requests', h.openPrivacyRequests === 0, h.openPrivacyRequests ? `${h.openPrivacyRequests} waiting. Act within 30 days.` : 'None waiting.'],
