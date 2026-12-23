@@ -20,7 +20,7 @@ if [ "${1:-}" = undo ]; then
   resize e2-medium; "${G[@]}" sql instances patch "$SQL" --tier db-g1-small; answers "$APP/health"
   on 'cd /opt/pt && sudo docker compose up -d'; echo "Back as before. To give the earlier site its address back: SITE=off ./go-live.sh"; exit 0
 fi
-curl -s -m 10 "$SITE/" | grep -q 'app.projecttracker.in' || { echo "The new website is not on $SITE yet. Run SITE=on ./go-live.sh first." >&2; exit 1; }
+grep -q 'app.projecttracker.in' <<<"$(curl -s -m 10 "$SITE/")" || { echo "The new website is not on $SITE yet. Run SITE=on ./go-live.sh first." >&2; exit 1; }
 echo "== 1/4 Database backup"; "${G[@]}" sql backups create --instance "$SQL" --description "Before slimming down"
 echo "== 2/4 Stopping the earlier site (its data stays)"; on 'cd /opt/pt && sudo docker compose stop web api meetbot redis'
 echo "== 3/4 Smaller database"; "${G[@]}" sql instances patch "$SQL" --tier db-f1-micro
