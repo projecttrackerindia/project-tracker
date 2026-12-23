@@ -9,7 +9,7 @@ import { Scroller } from '../chat/Scroller'
 import { lock } from '../chat/secure'
 import { dayName, dayOf, follows, when } from '../chat/text'
 import { useConfirm } from '../controls'
-import { firstName, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { can, firstName, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { Page } from '../Shell'
 import type { Attachment, Conversation, Member, Message, Reaction } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Loading, Modal } from '../ui'
@@ -224,7 +224,7 @@ export default function Messages() {
                     <ChatFace c={active} name={title(active)} size={40} />
                     <span><h2>{title(active)}</h2><small className={typing?.chat === activeId ? 'is-typing' : ''} aria-live="polite">{typing?.chat === activeId ? `${typing.name} is typing…` : active.kind === 'Direct' ? byId(active.otherMemberId)?.title || 'Direct message' : `${active.memberIds.length} member${active.memberIds.length === 1 ? '' : 's'}`}</small></span></button>
                   {active.kind !== 'Direct' && <button type="button" className="pane-members" onClick={() => setDetails(true)} title="Members" aria-label="Members"><span className="avatars">{active.memberIds.slice(0, 4).map(id => <Avatar key={id} name={byId(id)?.name} color={byId(id)?.avatarColor} size={30} />)}</span>{active.memberIds.length > 4 && <span>+{active.memberIds.length - 4}</span>}</button>}
-                  <button type="button" className="btn small ghost pane-call" onClick={() => setCalling(true)} aria-label={`Call ${title(active)}`} title="Call"><VideoIcon /><span>Call</span></button>
+                  {can(me, 'calls.start') && <button type="button" className="btn small ghost pane-call" onClick={() => setCalling(true)} aria-label={`Call ${title(active)}`} title="Call"><VideoIcon /><span>Call</span></button>}
                 </> : <span className="pane-who" aria-hidden="true"><i className="sk round" /><span><i className="sk line" /></span></span>}
               </header>
               {!chat ? failed ? <div className="msgs-wrap note"><p>{failed}</p><button className="btn small" onClick={() => setTries(t => t + 1)}>Try again</button></div> : <Waiting />

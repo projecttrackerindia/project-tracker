@@ -199,6 +199,7 @@ CallEndpoints.Map(app);
 BillingEndpoints.Map(app);
 PlatformEndpoints.Map(app);
 AiEndpoints.Map(app);
+RoleEndpoints.Map(app);
 
 app.Run();
 

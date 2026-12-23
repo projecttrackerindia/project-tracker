@@ -45,7 +45,7 @@ public static class TimeEndpoints
         var now = clock.GetUtcNow();
         var minutes = (int)Math.Round((now - timer.StartedAt).TotalMinutes);
         if (minutes < 1) return null;
-        var task = await db.Tasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == timer.TaskId, ct);
+        var task = await db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().FirstOrDefaultAsync(t => t.Id == timer.TaskId, ct); // the hours were worked, even if the project is closed to them since
         var entry = new TimeEntry
         {
             MemberId = memberId, TaskId = timer.TaskId, ProjectId = task?.ProjectId,
@@ -57,7 +57,7 @@ public static class TimeEndpoints
     }
 
     /// <summary>
-    /// Who this lead or admin can remind now: people they may approve, with hours expected in this or last week and no timesheet
+    /// Who this person can remind now: people they may approve, with hours expected in this or last week and no timesheet
     /// sent for it. Today holds everyone already reminded about that week today, by a person or by the automatic reminder.
     /// </summary>
     internal static async Task<(HashSet<Guid> Due, HashSet<Guid> Today)> RemindersAsync(AppDbContext db, Workspace ws, CurrentMember me, DateOnly start,
@@ -65,9 +65,10 @@ public static class TimeEndpoints
     {
         var today = WorkCalendar.Today(ws, clock);
         var thisWeek = WorkCalendar.WeekStart(today);
-        if (!me.IsLeadOrAbove || (start != thisWeek && start != thisWeek.AddDays(-7))) return ([], []);
+        if ((start != thisWeek && start != thisWeek.AddDays(-7))) return ([], []);
         var all = await db.Members.AsNoTracking().ToListAsync(ct);
-        var mine = ApprovalRouter.CanApprove(me.Member!, all);
+        var mine = ApprovalRouter.CanApprove(ws, me.Member!, all, Perm.ApproveTimesheets);
+        if (mine.Count == 0) return ([], []);
         var sent = await db.Timesheets.Where(s => s.WeekStart == start && (s.Status == TimesheetStatus.Submitted || s.Status == TimesheetStatus.Approved)).Select(s => s.MemberId).ToListAsync(ct);
         var missing = all.Where(m => m.Status == MemberStatus.Active && mine.Contains(m.Id) && !sent.Contains(m.Id)).ToList();
         var week = await hours.WeekAsync(ws, missing, start, ct);
@@ -160,7 +161,10 @@ public static class TimeEndpoints
             var all = await db.Members.AsNoTracking().Where(m => m.Status != MemberStatus.Removed).ToListAsync(ct);
             var target = all.FirstOrDefault(m => m.Id == (memberId ?? me.Id));
             if (target is null) return Results.NotFound();
-            if (!HoursPrivacy.CanSee(ws, me.Member!, target, all)) return Results.Problem("Your workspace doesn't let you see this person's hours.", statusCode: 403);
+            if (!HoursPrivacy.CanSee(ws, me.Member!, target, all)
+                // Whoever was asked to approve this week needs to see it, even after the manager they stood in for is back.
+                && !await db.Timesheets.AnyAsync(s => s.MemberId == target.Id && s.WeekStart == start && s.ReviewerMemberId == me.Id && s.Status == TimesheetStatus.Submitted, ct))
+                return Results.Problem("Your workspace doesn't let you see this person's hours.", statusCode: 403);
 
             var end = start.AddDays(6);
             var entries = await db.TimeEntries.AsNoTracking().Where(e => e.MemberId == target.Id && e.Date >= start && e.Date <= end).ToListAsync(ct);
@@ -168,16 +172,19 @@ public static class TimeEndpoints
             var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project).Where(t => taskIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
             var projects = await db.Projects.AsNoTracking().ToDictionaryAsync(p => p.Id, ct);
 
-            var rows = entries.GroupBy(e => e.TaskId).Select(grp =>
+            // Work on a project this person can't see still counts, without saying what it was.
+            var closed = db.HiddenProjects.ToHashSet();
+            bool Hidden(TimeEntry e) => e.ProjectId is { } p && closed.Contains(p);
+            var rows = entries.GroupBy(e => (TaskId: Hidden(e) ? null : e.TaskId, Private: Hidden(e))).Select(grp =>
             {
                 var perDay = new decimal[7];
                 foreach (var e in grp) perDay[e.Date.DayNumber - start.DayNumber] += e.Minutes / 60m;
                 perDay = perDay.Select(x => Math.Round(x, 2)).ToArray();
-                var t = grp.Key is { } id ? tasks.GetValueOrDefault(id) : null;
+                var t = grp.Key.TaskId is { } id ? tasks.GetValueOrDefault(id) : null;
                 var p = t?.Project ?? (grp.First().ProjectId is { } pid ? projects.GetValueOrDefault(pid) : null);
-                return new WeekRow(grp.Key, t?.Title ?? "Other work", p?.Name ?? "No project", p?.Color ?? "#E6E6E2", perDay, perDay.Sum(),
+                return new WeekRow(grp.Key.TaskId, t?.Title ?? "Other work", grp.Key.Private ? "Private project" : p?.Name ?? "No project", p?.Color ?? "#E6E6E2", perDay, perDay.Sum(),
                     target.Id != me.Id ? [] : grp.OrderBy(e => e.Date).ThenBy(e => e.CreatedAt)
-                        .Select(e => new WeekEntry(e.Id, e.Date.DayNumber - start.DayNumber, Math.Round(e.Minutes / 60m, 2), e.Source.ToString(), e.Note, e.ProjectId)).ToList());
+                        .Select(e => new WeekEntry(e.Id, e.Date.DayNumber - start.DayNumber, Math.Round(e.Minutes / 60m, 2), e.Source.ToString(), e.Note, grp.Key.Private ? null : e.ProjectId)).ToList());
             }).OrderByDescending(r => r.Total).ToList();
 
             var week = (await hours.WeekAsync(ws, [target], start, ct))[target.Id];
@@ -276,8 +283,9 @@ public static class TimeEndpoints
         g.MapPost("/timesheets/remind", async (RemindRequest req, CurrentMember me, AppDbContext db, HoursCalculator hours, Notifier notify, Audit audit,
             TimeProvider clock, CancellationToken ct) =>
         {
-            if (!me.IsLeadOrAbove) return Results.Problem("Only leads and admins can send reminders.", statusCode: 403);
             var ws = await WsAsync(db, me, ct);
+            if (ApprovalRouter.CanApprove(ws, me.Member!, await db.Members.AsNoTracking().ToListAsync(ct), Perm.ApproveTimesheets).Count == 0)
+                return Results.Problem("Only managers and admins can send reminders.", statusCode: 403, title: "NOT_ALLOWED");
             var start = WorkCalendar.WeekStart(req.WeekStart);
             var thisWeek = WorkCalendar.WeekStart(WorkCalendar.Today(ws, clock));
             if (start != thisWeek && start != thisWeek.AddDays(-7)) return Refs.Invalid("weekStart", "You can remind people about this week or last week.");
@@ -296,13 +304,14 @@ public static class TimeEndpoints
             return Results.Ok(new { sent = due.Count, memberIds = due });
         }).RequireRateLimiting("heavy");
 
-        g.MapGet("/timesheets/review", async (CurrentMember me, AppDbContext db, ApprovalRouter router, CancellationToken ct) =>
+        g.MapGet("/timesheets/review", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             var sheets = await db.Timesheets.AsNoTracking().Where(s => s.Status == TimesheetStatus.Submitted).OrderBy(s => s.SubmittedAt).ToListAsync(ct);
             var members = await db.Members.AsNoTracking().ToDictionaryAsync(m => m.Id, ct);
             var mine = new List<object>();
+            var may = ApprovalRouter.CanApprove(me.Workspace!, me.Member!, members.Values, Perm.ApproveTimesheets);
             foreach (var s in sheets)
-                if (members.TryGetValue(s.MemberId, out var m) && (s.ReviewerMemberId == me.Id || await router.CanApproveAsync(me.Member!, m, ct)))
+                if (members.ContainsKey(s.MemberId) && (s.ReviewerMemberId == me.Id && !me.IsGuest || may.Contains(s.MemberId)))
                     mine.Add(new { s.Id, s.MemberId, s.WeekStart, s.SubmittedAt,
                         hours = Math.Round(await db.TimeEntries.Where(e => e.MemberId == s.MemberId && e.Date >= s.WeekStart && e.Date <= s.WeekStart.AddDays(6)).SumAsync(e => e.Minutes, ct) / 60m, 2) });
             return Results.Ok(mine);
@@ -313,7 +322,7 @@ public static class TimeEndpoints
             var s = await db.Timesheets.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
             if (s is null) return Results.NotFound();
             var m = await db.Members.AsNoTracking().FirstAsync(x => x.Id == s.MemberId, ct);
-            var canReview = s.Status == TimesheetStatus.Submitted && (s.ReviewerMemberId == me.Id || await router.CanApproveAsync(me.Member!, m, ct));
+            var canReview = s.Status == TimesheetStatus.Submitted && (s.ReviewerMemberId == me.Id && !me.IsGuest || await router.CanApproveAsync(me.Member!, m, Perm.ApproveTimesheets, ct));
             if (!canReview && s.MemberId != me.Id && s.ReviewerMemberId != me.Id)
             {
                 var ws = await WsAsync(db, me, ct);
@@ -330,7 +339,7 @@ public static class TimeEndpoints
             if (s is null) return Results.NotFound();
             if (s.Status != TimesheetStatus.Submitted) return Results.Problem("This timesheet isn't waiting for review.", statusCode: 409);
             var m = await db.Members.AsNoTracking().FirstAsync(x => x.Id == s.MemberId, ct);
-            if (s.ReviewerMemberId != me.Id && !await router.CanApproveAsync(me.Member!, m, ct)) return Results.Forbid();
+            if ((s.ReviewerMemberId != me.Id || me.IsGuest) && !await router.CanApproveAsync(me.Member!, m, Perm.ApproveTimesheets, ct)) return Results.Problem("Only their manager or someone who approves for everyone can do this.", statusCode: 403, title: "NOT_ALLOWED");
             if (!approve && string.IsNullOrWhiteSpace(req.Note)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["note"] = ["Say what needs fixing."] });
             s.Status = approve ? TimesheetStatus.Approved : TimesheetStatus.Returned;
             s.ReviewedAt = DateTimeOffset.UtcNow; s.ReviewerMemberId = me.Id; s.ReviewNote = Validation.Clean(req.Note, 1000);

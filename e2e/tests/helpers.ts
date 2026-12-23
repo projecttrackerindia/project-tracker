@@ -4,7 +4,7 @@ import pg from 'pg'
 const DB = process.env.E2E_DATABASE ?? 'Host=localhost;Port=5432;Database=project_tracker_e2e;Username=postgres;Password=postgres'
 const cs = Object.fromEntries(DB.split(';').filter(Boolean).map(kv => kv.split('=').map(x => x.trim())).map(([k, v]) => [k.toLowerCase(), v]))
 const pool = new pg.Pool({ host: cs.host, port: Number(cs.port ?? 5432), database: cs.database, user: cs.username, password: cs.password, max: 2 })
-export const API = 'http://localhost:5081/api'
+export const API = (process.env.API_URL ?? 'http://localhost:5081') + '/api'
 
 let n = 0
 /** A unique email for this run, so tests never collide. */

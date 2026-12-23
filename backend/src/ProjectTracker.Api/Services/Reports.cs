@@ -154,12 +154,17 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         var outbox = sp.GetRequiredService<EmailOutbox>();
         var recipients = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
         var appUrl = config["App:PublicUrl"] ?? "http://localhost:5173";
+        var tenant = sp.GetRequiredService<TenantContext>();
+        var everything = report;
         foreach (var m in recipients)
         {
+            // Someone kept out of a team-only project gets a report that was counted without it.
+            await Viewer.HideAsync(db, tenant, m, ct);
+            report = tenant.HiddenProjects.Length == 0 ? everything : await sp.GetRequiredService<WeeklyReportService>().BuildAsync(ws, weekStart, today, ct);
             // Never more than the hours-privacy setting lets this person see, whatever the report audience says.
             var visible = recipients.Where(x => HoursPrivacy.CanSee(ws, m, x, recipients)).Select(x => x.Id).ToHashSet();
-            var wantsTeam = ws.WeeklyReportAudience == ReportAudience.Everyone || m.Role >= MemberRole.Lead;
-            var seesAll = visible.Count == recipients.Count;
+            var wantsTeam = Perm.Has(ws, m.Role, Perm.SeeReport) && (ws.WeeklyReportAudience == ReportAudience.Everyone || m.Role >= MemberRole.Lead);
+            var seesAll = visible.Count == recipients.Count && tenant.HiddenProjects.Length == 0;
             if (wantsTeam && seesAll) outbox.Queue(m.User!.Email, $"Weekly report · {report.Hours:0.##}h logged, {report.Done} done, {report.Late} late", html);
             else
             {
@@ -167,6 +172,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
                 outbox.Queue(m.User!.Email, wantsTeam ? "Weekly report for your team" : "Your week in Project Tracker", WeeklyReportService.RenderHtml(mine, appUrl));
             }
         }
+        tenant.Hide([], []);
         ws.LastWeeklyReportWeek = weekStart;
         await db.SaveChangesAsync(ct);
         log.LogInformation("Weekly report queued for workspace {Ws}", ws.Id);

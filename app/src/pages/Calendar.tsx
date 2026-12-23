@@ -7,7 +7,7 @@ import { DayStrip, DotMonth, MonthView, WeekView } from '../calendar/Grid'
 import { useDrag } from '../calendar/useDrag'
 import { usePhone } from '../calendar/usePhone'
 import { Checkbox, Menu, MonthGrid, Popover, Segmented, Select } from '../controls'
-import { addDays, fmtDate, fmtDay, isLead, parseDate, STATUS_LABEL, todayIso, useAuth, useData, useDirectory, useToast, weekStartOf } from '../lib'
+import { addDays, fmtDate, fmtDay, can, parseDate, STATUS_LABEL, todayIso, useAuth, useData, useDirectory, useToast, weekStartOf } from '../lib'
 import { projectOptions, useCreate, useMemberOptions } from '../popups'
 import { Page } from '../Shell'
 import type { Project, Task, TaskStatus } from '../types'
@@ -23,7 +23,7 @@ export default function Calendar() {
   const { me } = useAuth()
   const { byId } = useDirectory()
   const phone = usePhone()
-  const myId = me?.memberId, lead = isLead(me)
+  const myId = me?.memberId, lead = can(me, 'projects.create')
   const create = useCreate(), toast = useToast()
   const [params, setParams] = useSearchParams()
   const today = todayIso()

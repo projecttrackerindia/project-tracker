@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { AiNote, CopyButton, DraftPreview, Linked, TaskLinks, Thinking, Trouble, useAi, useSuggestion } from '../ai'
 import { DatePicker, Select } from '../controls'
-import { isAdmin, isLead, todayIso, useAuth, useData } from '../lib'
+import { can, isLead, todayIso, useAuth, useData } from '../lib'
 import { projectOptions, useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { AiAnswer, DayPlan, Project, TaskDrafts } from '../types'
@@ -30,8 +30,8 @@ export default function Assistant() {
   return (
     <Page back={{ to: '/', label: 'Home' }} title="Assistant" subtitle="It suggests, you decide. Nothing is saved until you say so.">
       {!status ? <Loading rows={2} /> : !status.available ? <Empty title="The assistant isn't set up yet">It will show up here once it is ready.</Empty>
-        : !on ? <Empty title="The assistant is off" action={isAdmin(me) ? <Link to="/settings/assistant" className="btn">See what it does and turn it on</Link> : undefined}>
-          {isAdmin(me) ? 'It can plan projects, turn notes into tasks and answer questions about the work.' : 'An owner or admin of your workspace can turn it on in Settings.'}</Empty>
+        : !on ? <Empty title="The assistant is off" action={can(me, 'workspace.settings') ? <Link to="/settings/assistant" className="btn">See what it does and turn it on</Link> : undefined}>
+          {can(me, 'workspace.settings') ? 'It can plan projects, turn notes into tasks and answer questions about the work.' : 'An owner or admin of your workspace can turn it on in Settings.'}</Empty>
         : status.paused ? <Empty title="The assistant is resting">It is paused for now. Everything else works as usual.</Empty>
         : <>
           <div className="ai-tabs" role="tablist" aria-label="What to do" onKeyDown={key}>{JOBS.map(([k, l, short, icon]) => <button key={k} id={`tab-${k}`} type="button" role="tab" aria-selected={job === k} aria-controls={opened.includes(k) ? `panel-${k}` : undefined} tabIndex={job === k ? 0 : -1} onClick={() => go(k)}>
@@ -123,7 +123,7 @@ function Drafts({ notes, projectId }: { notes: boolean; projectId: string }) {
   const create = useCreate()
   const below = useRef<HTMLDivElement>(null)
   if (!projects) return <Loading rows={2} />
-  if (!projects.length) return <Empty title="Create a project first" action={isLead(me) ? <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button> : undefined}>{isLead(me) ? 'Tasks live inside projects.' : 'Ask a lead or admin to add you to a project.'}</Empty>
+  if (!projects.length) return <Empty title="Create a project first" action={can(me, 'projects.create') ? <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button> : undefined}>{isLead(me) ? 'Tasks live inside projects.' : 'Ask a lead or admin to add you to a project.'}</Empty>
   const project = projects.find(p => p.id === pick) ?? (pick ? undefined : projects.length === 1 ? projects[0] : undefined)
   const words = text ?? (notes ? '' : project?.goal ?? '')
   const by = finish ?? project?.endDate ?? ''

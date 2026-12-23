@@ -110,6 +110,7 @@ public sealed class ApprovalRouter(AppDbContext db, TimeProvider clock)
         Member? Find(Guid? id) => id is null ? null : members.FirstOrDefault(m => m.Id == id);
         var visited = new HashSet<Guid> { requester.Id };
         var candidate = Find(requester.ReportsToMemberId);
+        if (candidate is { Role: MemberRole.Guest }) candidate = null;
         while (candidate is not null && visited.Add(candidate.Id))
         {
             if (!awayIds.Contains(candidate.Id)) return candidate;
@@ -126,21 +127,21 @@ public sealed class ApprovalRouter(AppDbContext db, TimeProvider clock)
                ?? requester;
     }
 
-    public async Task<bool> CanApproveAsync(Member approver, Member requester, CancellationToken ct)
+    /// <summary>
+    /// People above in the reporting line, whoever stands in for one of them while they are away, and roles that may approve for
+    /// everyone. Never oneself (except the owner, who has no one above). <paramref name="permission"/> is timesheets or leave.
+    /// </summary>
+    public async Task<bool> CanApproveAsync(Member approver, Member requester, string permission, CancellationToken ct)
     {
-        if (approver.Role >= MemberRole.Admin && approver.Id != requester.Id) return true;
         if (approver.Id == requester.Id) return requester.Role == MemberRole.Owner;
-        return await OrgChart.IsAboveAsync(db, approver.Id, requester, ct)
-               || requester.ReportsToMemberId is { } mgr
-               && await db.Members.AnyAsync(m => m.Id == mgr && m.BackupApproverMemberId == approver.Id, ct);
+        var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == approver.WorkspaceId, ct);
+        return CanApprove(ws, approver, await db.Members.AsNoTracking().ToListAsync(ct), permission).Contains(requester.Id);
     }
 
     /// <summary>The same rule for a whole workspace at once: everyone this person may approve, never themselves.</summary>
-    public static HashSet<Guid> CanApprove(Member approver, IReadOnlyCollection<Member> all)
+    public static HashSet<Guid> CanApprove(Workspace ws, Member approver, IReadOnlyCollection<Member> all, string permission)
     {
-        var ids = approver.Role >= MemberRole.Admin ? all.Select(m => m.Id).ToHashSet() : OrgChart.Below(all, approver.Id);
-        var covers = all.Where(m => m.BackupApproverMemberId == approver.Id).Select(m => m.Id).ToHashSet();
-        ids.UnionWith(all.Where(m => m.ReportsToMemberId is { } mgr && covers.Contains(mgr)).Select(m => m.Id));
+        var ids = Perm.Has(ws, approver.Role, permission) ? all.Select(m => m.Id).ToHashSet() : OrgChart.Line(all, approver);
         ids.Remove(approver.Id);
         return ids;
     }
@@ -176,6 +177,20 @@ public static class OrgChart
         return result;
     }
 
+    /// <summary>
+    /// The people someone manages today: everyone below them at any depth, and everyone below a manager who is away and named them
+    /// as backup. Guests manage no one.
+    /// </summary>
+    public static HashSet<Guid> Line(IEnumerable<Member> members, Member viewer)
+    {
+        if (viewer.Role == MemberRole.Guest) return [];
+        var list = members as IReadOnlyCollection<Member> ?? members.ToList();
+        var ids = Below(list, viewer.Id);
+        foreach (var away in viewer.StandsInFor) ids.UnionWith(Below(list, away));
+        ids.Remove(viewer.Id);
+        return ids;
+    }
+
     /// <summary>Rejects a reporting line that would loop back on itself.</summary>
     public static bool WouldLoop(IEnumerable<Member> members, Guid personId, Guid? newManagerId) =>
         newManagerId is { } mgr && (mgr == personId || Below(members, personId).Contains(mgr));
@@ -186,9 +201,17 @@ public static class HoursPrivacy
 {
     public static bool CanSee(Workspace ws, Member viewer, Member target, IEnumerable<Member> all) =>
         viewer.Id == target.Id
-        || viewer.Role >= MemberRole.Admin
-        || ws.HoursVisibility == HoursVisibility.Everyone
-        || ws.HoursVisibility == HoursVisibility.ManagersSeeTeam && OrgChart.Below(all, viewer.Id).Contains(target.Id);
+        || Perm.Has(ws, viewer.Role, Perm.SeeHours)
+        || ws.HoursVisibility != HoursVisibility.AdminsOnly && OrgChart.Line(all, viewer).Contains(target.Id);
+
+    /// <summary>Everyone whose hours this person may see, themselves included.</summary>
+    public static HashSet<Guid> Visible(Workspace ws, Member viewer, IReadOnlyCollection<Member> all)
+    {
+        if (Perm.Has(ws, viewer.Role, Perm.SeeHours)) return all.Select(m => m.Id).ToHashSet();
+        var ids = ws.HoursVisibility != HoursVisibility.AdminsOnly ? OrgChart.Line(all, viewer) : [];
+        ids.Add(viewer.Id);
+        return ids;
+    }
 }
 
 public sealed record Festival(string Key, string Name, string[] StateCodes, string Background, string Pattern,

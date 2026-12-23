@@ -2,7 +2,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { useAi } from '../ai'
 import { h, useRemind } from '../hours'
-import { dueLabel, firstName, fmtDay, fmtRange, isAdmin, isLead, shortDay, useAction, useAuth, useData, useDirectory, weekNumber } from '../lib'
+import { dueLabel, firstName, fmtDay, fmtRange, can, runsTeam, shortDay, useAction, useAuth, useData, useDirectory, weekNumber } from '../lib'
 import { useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { Dashboard, Project, Task } from '../types'
@@ -22,10 +22,10 @@ export default function Home() {
   const { remind, busy: reminding } = useRemind()
   const create = useCreate()
   const { on: assistant } = useAi()
-  const lead = isLead(me)
+  const lead = runsTeam(me), starts = can(me, 'projects.create')
 
   const actions = <>
-    {lead ? <button className="btn light" onClick={() => create.task()}><Icon name="plus" />New task</button>
+    {lead && can(me, 'tasks.create') ? <button className="btn light" onClick={() => create.task()}><Icon name="plus" />New task</button>
       : <button className="btn light" onClick={() => create.time()}><Icon name="clock" />Log time</button>}
     {assistant ? <Link to="/assistant?do=day" state={{ go: true }} className="btn on-dark-ghost"><Icon name="sun" />Start my day</Link>
       : <Link to="/my-work" className="btn on-dark-ghost">My work</Link>}
@@ -45,10 +45,10 @@ export default function Home() {
   return (
     <Page eyebrow={`${fmtDay(d.today)} · Week ${weekNumber(d.today)}`} title={d.headline}
       subtitle={noProjects ? 'Set up your first project and it all starts here.' : `${h(d.hours)} of ${h(d.capacity)} logged this week.`} actions={actions}>
-      {noProjects ? (lead ? <Empty title="Let's set up your first project" action={<div className="chips">
+      {noProjects ? (starts ? <Empty title="Let's set up your first project" action={<div className="chips">
         <button className="btn" onClick={create.project}><Icon name="plus" />Create a project</button>
         <button className="btn ghost" disabled={busy} onClick={() => run(async () => { const r = await post<{ id: string }>('/sample-project'); nav(`/tasks?project=${r.id}`) }, 'Sample project added. Archive it when you are done.')}>Try a sample project</button>
-        {isAdmin(me) && <Link to="/settings/team" className="btn ghost">Invite your team</Link>}</div>}>
+        {can(me, 'people.invite') && <Link to="/settings/team" className="btn ghost">Invite your team</Link>}</div>}>
         A project holds tasks, the people working on them, and the hours they log. Start with a real one, or look around a sample first.</Empty>
         : <Empty title="No projects yet" action={<Link to="/messages" className="btn">Message your team</Link>}>Once a lead adds you to a project, your tasks show up here and in My work. Meanwhile you can log time and message your team.</Empty>)
         : <section aria-label="This week at a glance" className="tm-stats">
@@ -88,7 +88,7 @@ export default function Home() {
         </Section>}
       </div>}
 
-      {!noProjects && <Section title="Projects" action={<span className="chips">{lead && <button className="btn ghost small" onClick={create.project}><Icon name="plus" size={16} />New project</button>}<Link to="/projects" className="btn ghost small">All projects</Link></span>}>
+      {!noProjects && <Section title="Projects" action={<span className="chips">{starts && <button className="btn ghost small" onClick={create.project}><Icon name="plus" size={16} />New project</button>}<Link to="/projects" className="btn ghost small">All projects</Link></span>}>
         <div className="tm-list">{projects.slice(0, 8).map(p => { const [tone, label] = HEALTH[p.health]; return (
           <Link key={p.id} to={`/tasks?project=${p.id}`} className="tm-row tm-proj">
             <span className="tm-name"><b><i className="dot-sq" style={{ background: p.color }} />{p.name}</b><small>{p.openTasks} open{p.leadMemberId && byId(p.leadMemberId) ? ` · led by ${firstName(byId(p.leadMemberId)?.name)}` : ''}{p.budgetWarning ? ' · over 80% of the hours used' : ''}</small></span>

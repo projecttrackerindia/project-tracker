@@ -4,14 +4,14 @@ import { del, post, put } from '../api'
 import { MONTHS, useOfficeName } from '../calendar/data'
 import { DatePicker, Select, useConfirm } from '../controls'
 import { FestivalThumb } from '../FestivalArt'
-import { changed, fmtDate, fmtDay, isAdmin, parseDate, shortDay, todayIso, useAction, useAuth, useData } from '../lib'
+import { changed, fmtDate, fmtDay, can, parseDate, shortDay, todayIso, useAction, useAuth, useData } from '../lib'
 import { Page } from '../Shell'
 import type { Festival, Holiday, Office, WorkspaceSettings } from '../types'
 import { Empty, ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
 export default function Holidays() {
   const { me } = useAuth()
-  const admin = isAdmin(me), today = todayIso(), now = Number(today.slice(0, 4))
+  const admin = can(me, 'places.manage'), today = todayIso(), now = Number(today.slice(0, 4))
   const [params, setParams] = useSearchParams()
   const asked = Number(params.get('year')), year = asked > 1999 && asked < 2101 ? asked : now
   const setYear = (y: number) => setParams(y === now ? {} : { year: String(y) }, { replace: true })

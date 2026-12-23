@@ -116,6 +116,7 @@ public static partial class CallEndpoints
         {
             var conv = await db.Conversations.Include(c => c.Members).FirstOrDefaultAsync(c => c.Id == id, ct);
             if (conv is null || conv.Members.All(m => m.MemberId != me.Id)) return Results.NotFound();
+            if (me.Refuse(Perm.Calls) is { } no) return no;
             string? url;
             if (req.Url is { Length: > 0 } given)
             {
@@ -137,7 +138,8 @@ public static partial class CallEndpoints
             conv.Members.First(m => m.MemberId == me.Id).LastReadAt = DateTimeOffset.UtcNow;
             var author = await db.Members.Where(m => m.Id == me.Id).Select(m => m.User!.Name).FirstAsync(ct);
             var where = conv.Kind == ConversationKind.Project ? " in " + (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? PeopleEndpoints.GroupName(conv)) : "";
-            foreach (var m in conv.Members.Where(m => m.MemberId != me.Id))
+            var sees = conv.ProjectId is { } cp ? await ProjectAccess.WhoSeesAsync(db, cp, ct) : null;
+            foreach (var m in conv.Members.Where(m => m.MemberId != me.Id && sees?.Contains(m.MemberId) != false))
                 await notify.NotifyAsync(m.MemberId, "message", $"{author} started a call{where}", "", $"/messages?c={id}", ct: ct);
             await db.SaveChangesAsync(ct);
             var dto = (await PeopleEndpoints.ToDtos([msg], db, cipher, ct))[0];

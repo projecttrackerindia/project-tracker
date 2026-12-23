@@ -9,7 +9,7 @@ namespace ProjectTracker.Api.Features;
 public record WorkspaceSettings(string Name, string TimeZone, string HoursVisibility, decimal DailyHours,
     decimal OvertimeThresholdHours, int WorkDays, string TimesheetDueDay, string TimesheetDueTime,
     bool WeeklyReportEnabled, string WeeklyReportDay, string WeeklyReportTime, string WeeklyReportAudience,
-    bool FestivalThemesEnabled, bool AllowThemeOptOut, string[] DisabledFestivals);
+    bool FestivalThemesEnabled, bool AllowThemeOptOut, string[] DisabledFestivals, string? NewProjects = null);
 
 public record MemberDto(Guid Id, Guid UserId, string Name, string Email, string Role, string Status, string Title,
     Guid? ReportsToMemberId, Guid? BackupApproverMemberId, Guid? TeamId, Guid? OfficeId, decimal WeeklyHours,
@@ -37,7 +37,7 @@ public static class WorkspaceEndpoints
         w.DailyHours, w.OvertimeThresholdHours, w.WorkDays, w.TimesheetDueDay.ToString(), w.TimesheetDueTime.ToString("HH:mm"),
         w.WeeklyReportEnabled, w.WeeklyReportDay.ToString(), w.WeeklyReportTime.ToString("HH:mm"),
         w.WeeklyReportAudience.ToString(), w.FestivalThemesEnabled, w.AllowThemeOptOut,
-        w.DisabledFestivals.Split(',', StringSplitOptions.RemoveEmptyEntries));
+        w.DisabledFestivals.Split(',', StringSplitOptions.RemoveEmptyEntries), w.DefaultProjectVisibility.ToString()); // set under Roles and permissions
 
     public static void Map(WebApplication app)
     {
@@ -48,11 +48,17 @@ public static class WorkspaceEndpoints
 
         g.MapPut("/workspace", async (WorkspaceSettings s, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.Settings) is { } no) return no;
             var w = await db.Workspaces.FirstAsync(x => x.Id == me.WorkspaceId, ct);
             w.Name = Validation.Clean(s.Name, 120) is { Length: > 0 } n ? n : w.Name;
             if (TimeZoneInfo.TryFindSystemTimeZoneById(s.TimeZone, out _)) w.TimeZone = s.TimeZone;
-            if (Enum.TryParse<HoursVisibility>(s.HoursVisibility, out var hv)) w.HoursVisibility = hv;
+            if (Enum.TryParse<HoursVisibility>(s.HoursVisibility, out var hv) && Enum.IsDefined(hv) && hv != w.HoursVisibility)
+            {
+                // Someone given the settings switch must not be able to open everyone's hours to themselves with it.
+                if (!me.IsAdmin) return Results.Problem("Only an owner or admin can change who sees hours.", statusCode: 403, title: "NOT_ALLOWED");
+                w.HoursVisibility = hv;
+                Perm.HoursSettingChanged(w);
+            }
             w.DailyHours = Math.Clamp(s.DailyHours, 1, 24);
             w.OvertimeThresholdHours = Math.Clamp(s.OvertimeThresholdHours, 1, 168);
             w.WorkDays = s.WorkDays & 0b1111111;
@@ -75,14 +81,18 @@ public static class WorkspaceEndpoints
         {
             var list = await db.Members.AsNoTracking().Include(m => m.User)
                 .Where(m => m.Status != MemberStatus.Removed).OrderBy(m => m.User!.Name).ToListAsync(ct);
-            return Results.Ok(list.Select(m => ToDto(m, me.IsAdmin || m.Id == me.Id)));
+            // A guest gets the names of the people they work with, and nothing about how the company is organised.
+            if (await Viewer.KnownPeopleAsync(db, me, ct) is { } known)
+                return Results.Ok(list.Where(m => known.Contains(m.Id)).Select(m => m.Id == me.Id ? ToDto(m, true)
+                    : ToDto(m, false) with { Email = "", ReportsToMemberId = null, BackupApproverMemberId = null, TeamId = null, OfficeId = null, WeeklyHours = 0, WhatsAppOptIn = false }));
+            return Results.Ok(list.Select(m => ToDto(m, me.Can(Perm.ManagePeople) || m.Id == me.Id)));
         });
 
         g.MapPost("/members/invite", async (InviteRequest req, CurrentMember me, AppDbContext db, EmailOutbox outbox,
             Audit audit, IConfiguration config, BillingService billing, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
-            var role = Enum.TryParse<MemberRole>(req.Role, out var r) ? r : MemberRole.Member;
+            if (me.Refuse(Perm.Invite) is { } no) return no;
+            var role = Enum.TryParse<MemberRole>(req.Role, out var r) && Enum.IsDefined(r) ? r : MemberRole.Member;
             if (role == MemberRole.Owner || role > me.Member!.Role) return Results.Problem("You can't give a role higher than your own.", statusCode: 403);
             if (!await Refs.MemberAsync(db, req.ReportsToMemberId, ct)) return Refs.Invalid("reportsToMemberId", "That manager isn't in this workspace.");
             if (!await Refs.TeamAsync(db, req.TeamId, ct)) return Refs.Invalid("teamId", "That team doesn't exist.");
@@ -124,21 +134,34 @@ public static class WorkspaceEndpoints
             return Results.Ok(created.Select(m => ToDto(m, true)));
         }).RequireRateLimiting("heavy");
 
-        g.MapPut("/members/{id:guid}", async (Guid id, UpdateMemberRequest req, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        g.MapPut("/members/{id:guid}", async (Guid id, UpdateMemberRequest req, CurrentMember me, AppDbContext db, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
             var all = await db.Members.Include(m => m.User).Where(m => m.Status != MemberStatus.Removed).ToListAsync(ct);
             var m = all.FirstOrDefault(x => x.Id == id);
             if (m is null) return Results.NotFound();
 
-            if (req.Role is not null && Enum.TryParse<MemberRole>(req.Role, out var role) && role != m.Role)
+            if (!me.Can(Perm.ManagePeople))
             {
-                if (role > me.Member!.Role || m.Role > me.Member.Role) return Results.Problem("You can't change someone above you.", statusCode: 403);
+                // A manager may keep their own people's title and hours right, if the workspace lets managers do that. Nothing else.
+                if (!Perm.ManagersEditLine(me.Workspace!) || m.Role > me.Member!.Role || !OrgChart.Line(all, me.Member).Contains(id)) return Perm.Denied(Perm.ManagePeople);
+                if (req.Role is not null && req.Role != m.Role.ToString() || req.ReportsToMemberId is { } r1 && r1 != m.ReportsToMemberId || req.BackupApproverMemberId is { } r2 && r2 != m.BackupApproverMemberId
+                    || req.TeamId is { } r3 && r3 != m.TeamId || req.OfficeId is { } r4 && r4 != m.OfficeId || req.ClearManager && m.ReportsToMemberId is not null
+                    || req.ClearTeam && m.TeamId is not null || req.ClearOffice && m.OfficeId is not null || req.ClearBackupApprover && m.BackupApproverMemberId is not null)
+                    return Results.Problem("You can change the job title and weekly hours of your own team. Ask an owner or admin for the rest.", statusCode: 403, title: "NOT_ALLOWED");
+            }
+            // An admin can't change an owner, and so on down.
+            if (m.Role > me.Member!.Role) return Results.Problem("You can't change someone above you.", statusCode: 403, title: "NOT_ALLOWED");
+
+            if (req.Role is not null && Enum.TryParse<MemberRole>(req.Role, out var role) && Enum.IsDefined(role) && role != m.Role)
+            {
+                if (role > me.Member.Role) return Results.Problem("You can't give a role higher than your own.", statusCode: 403, title: "NOT_ALLOWED");
                 if (m.Role == MemberRole.Owner && all.Count(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active) == 1)
                     return Results.Problem("The workspace needs at least one owner.", statusCode: 409);
+                audit.Log(me.UserId, "member.role_changed", "Member", m.Id, $"{m.User!.Name}: {m.Role} to {role}");
                 m.Role = role;
             }
             if (req.ReportsToMemberId is { } rt && all.All(x => x.Id != rt)) return Refs.Invalid("reportsToMemberId", "That manager isn't in this workspace.");
+            if (req.ReportsToMemberId is { } g && g != m.ReportsToMemberId && all.First(x => x.Id == g).Role == MemberRole.Guest) return Refs.Invalid("reportsToMemberId", "A guest can't manage people.");
             if (req.BackupApproverMemberId is { } ba && all.All(x => x.Id != ba)) return Refs.Invalid("backupApproverMemberId", "That person isn't in this workspace.");
             if (!await Refs.TeamAsync(db, req.TeamId, ct)) return Refs.Invalid("teamId", "That team doesn't exist.");
             if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
@@ -152,15 +175,17 @@ public static class WorkspaceEndpoints
             if (req.WeeklyHours is { } h) m.WeeklyHours = Math.Clamp(h, 0, 80);
             audit.Log(me.UserId, "member.updated", "Member", m.Id);
             await db.SaveChangesAsync(ct);
+            await LiveChats.RecheckAsync(db, hub, me.WorkspaceId, ct);
             return Results.Ok(ToDto(m, true));
         });
 
-        g.MapDelete("/members/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        g.MapDelete("/members/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
-            if (!me.IsAdmin || id == me.Id) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePeople) is { } no) return no;
+            if (id == me.Id) return Results.Problem("You can't remove yourself. Ask another owner or admin.", statusCode: 403);
             var m = await db.Members.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (m is null) return Results.NotFound();
-            if (m.Role == MemberRole.Owner && me.Member!.Role != MemberRole.Owner) return Results.Forbid();
+            if (m.Role > me.Member!.Role) return Results.Problem("You can't remove someone above you.", statusCode: 403, title: "NOT_ALLOWED");
             m.Status = MemberStatus.Removed;
             // Their sessions for this workspace end now.
             await db.RefreshTokens.Where(r => r.UserId == m.UserId && r.WorkspaceId == m.WorkspaceId && r.RevokedAt == null)
@@ -169,6 +194,7 @@ public static class WorkspaceEndpoints
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.ReportsToMemberId, m.ReportsToMemberId), ct);
             audit.Log(me.UserId, "member.removed", "Member", m.Id);
             await db.SaveChangesAsync(ct);
+            await LiveChats.RecheckAsync(db, hub, me.WorkspaceId, ct);
             return Results.NoContent();
         });
 
@@ -190,10 +216,10 @@ public static class WorkspaceEndpoints
         });
 
         // ---------- Teams, offices, holidays ----------
-        g.MapGet("/teams", async (AppDbContext db, CancellationToken ct) => Results.Ok(await db.Teams.AsNoTracking().OrderBy(t => t.Name).ToListAsync(ct)));
+        g.MapGet("/teams", async (CurrentMember me, AppDbContext db, CancellationToken ct) => Results.Ok(me.IsGuest ? [] : await db.Teams.AsNoTracking().OrderBy(t => t.Name).ToListAsync(ct)));
         g.MapPost("/teams", async (TeamRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             if (Validation.Required(req.Name, "name", "Give the team a name.") is { } bad) return bad;
             if (!await Refs.MemberAsync(db, req.HeadMemberId, ct)) return Refs.Invalid("headMemberId", "That person isn't in this workspace.");
             var t = new Team { Name = Validation.Clean(req.Name, 60), Color = Validation.Color(req.Color, "#CDBEFF"), HeadMemberId = req.HeadMemberId };
@@ -202,7 +228,7 @@ public static class WorkspaceEndpoints
         });
         g.MapPut("/teams/{id:guid}", async (Guid id, TeamRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             var t = await db.Teams.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (t is null) return Results.NotFound();
             if (!await Refs.MemberAsync(db, req.HeadMemberId, ct)) return Refs.Invalid("headMemberId", "That person isn't in this workspace.");
@@ -213,16 +239,16 @@ public static class WorkspaceEndpoints
         });
         g.MapDelete("/teams/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             await db.Members.Where(m => m.TeamId == id).ExecuteUpdateAsync(s => s.SetProperty(m => m.TeamId, (Guid?)null), ct);
             await db.Teams.Where(t => t.Id == id).ExecuteDeleteAsync(ct);
             return Results.NoContent();
         });
 
-        g.MapGet("/offices", async (AppDbContext db, CancellationToken ct) => Results.Ok(await db.Offices.AsNoTracking().OrderBy(o => o.City).ToListAsync(ct)));
+        g.MapGet("/offices", async (CurrentMember me, AppDbContext db, CancellationToken ct) => Results.Ok(me.IsGuest ? [] : await db.Offices.AsNoTracking().OrderBy(o => o.City).ToListAsync(ct)));
         g.MapPost("/offices", async (OfficeRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             if (Validation.Required(req.City, "city", "Add the city.") is { } bad) return bad;
             var o = new Office { City = Validation.Clean(req.City, 60), StateCode = Validation.Clean(req.StateCode, 3).ToUpperInvariant() };
             db.Offices.Add(o); await db.SaveChangesAsync(ct);
@@ -230,7 +256,7 @@ public static class WorkspaceEndpoints
         });
         g.MapDelete("/offices/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             await db.Members.Where(m => m.OfficeId == id).ExecuteUpdateAsync(s => s.SetProperty(m => m.OfficeId, (Guid?)null), ct);
             await db.Holidays.Where(h => h.OfficeId == id).ExecuteDeleteAsync(ct);
             await db.Offices.Where(o => o.Id == id).ExecuteDeleteAsync(ct);
@@ -245,7 +271,7 @@ public static class WorkspaceEndpoints
         });
         g.MapPost("/holidays", async (HolidayRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             if (Validation.Required(req.Name, "name", "Name the holiday.") is { } bad) return bad;
             if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
             var h = new Holiday { Name = Validation.Clean(req.Name, 80), Date = req.Date, OfficeId = req.OfficeId, IsDayOff = req.IsDayOff,
@@ -255,7 +281,7 @@ public static class WorkspaceEndpoints
         });
         g.MapDelete("/holidays/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             await db.Holidays.Where(h => h.Id == id).ExecuteDeleteAsync(ct);
             return Results.NoContent();
         });

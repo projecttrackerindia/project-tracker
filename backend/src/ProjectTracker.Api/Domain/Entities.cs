@@ -6,7 +6,8 @@ public interface ITenantOwned
     Guid WorkspaceId { get; set; }
 }
 
-public enum MemberRole { Member = 0, Lead = 1, Admin = 2, Owner = 3 }
+/// <summary>Stored as numbers and compared by rank (role >= Lead), so Guest sits below Member.</summary>
+public enum MemberRole { Guest = -1, Member = 0, Lead = 1, Admin = 2, Owner = 3 }
 public enum MemberStatus { Invited = 0, Active = 1, Removed = 2 }
 public enum HoursVisibility { AdminsOnly = 0, ManagersSeeTeam = 1, Everyone = 2 }
 public enum TaskStatus { ToDo = 0, InProgress = 1, InReview = 2, Done = 3 }
@@ -16,6 +17,8 @@ public enum TimesheetStatus { Draft = 0, Submitted = 1, Approved = 2, Returned =
 public enum LeaveType { Leave = 0, Sick = 1, HalfDay = 2, WorkFromHome = 3 }
 public enum LeaveStatus { Pending = 0, Approved = 1, Declined = 2, Cancelled = 3 }
 public enum ConversationKind { Project = 0, Direct = 1 }
+/// <summary>Everyone in the workspace, or only its team: members, lead, managers above any of them, owners and admins.</summary>
+public enum ProjectVisibility { Everyone = 0, Team = 1 }
 public enum ReportAudience { Everyone = 0, LeadsOnly = 1 }
 
 public class User
@@ -59,6 +62,10 @@ public class Workspace
     public string BillingGstin { get; set; } = "";
     /// <summary>When an owner or admin agreed to the assistant. Empty means off: nothing is sent to Anthropic.</summary>
     public DateTimeOffset? AiEnabledAt { get; set; }
+    /// <summary>Only what differs from the defaults in Services/Permissions.cs, as JSON. Empty means all defaults.</summary>
+    public string RolePermissions { get; set; } = "";
+    /// <summary>What a new project starts with.</summary>
+    public ProjectVisibility DefaultProjectVisibility { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -99,6 +106,8 @@ public class Member : ITenantOwned
     /// <summary>E.164 phone number, used only for WhatsApp reminders the person opted into.</summary>
     public string? Phone { get; set; }
     public bool WhatsAppOptIn { get; set; }
+    /// <summary>For the signed-in person only: managers who are away today and named them as backup approver.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped, System.Text.Json.Serialization.JsonIgnore] public List<Guid> StandsInFor { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -127,6 +136,7 @@ public class Project : ITenantOwned
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
     public decimal? HoursBudget { get; set; }
+    public ProjectVisibility Visibility { get; set; }
     public int NextTaskNumber { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

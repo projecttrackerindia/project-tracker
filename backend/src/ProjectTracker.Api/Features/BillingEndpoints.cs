@@ -18,7 +18,7 @@ public static partial class BillingEndpoints
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api/billing").RequireAuthorization("member").AddEndpointFilter(async (ctx, next) =>
-            !ctx.HttpContext.RequestServices.GetRequiredService<CurrentMember>().IsAdmin ? Results.Forbid() : await Guarded(ctx, next));
+            ctx.HttpContext.RequestServices.GetRequiredService<CurrentMember>().Refuse(Perm.Billing) is { } no ? no : await Guarded(ctx, next));
 
         g.MapGet("", async (CurrentMember me, AppDbContext db, BillingService billing, BillingOptions opts, CancellationToken ct) =>
             Results.Ok(await ViewAsync(me.WorkspaceId, db, billing, opts, ct)));

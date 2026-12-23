@@ -800,6 +800,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<DateOnly?>("StartDate")
                         .HasColumnType("date");
 
+                    b.Property<int>("Visibility")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid");
 
@@ -1207,6 +1210,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<decimal>("DailyHours")
                         .HasColumnType("numeric");
 
+                    b.Property<int>("DefaultProjectVisibility")
+                        .HasColumnType("integer");
+
                     b.Property<string>("DisabledFestivals")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1236,6 +1242,10 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.Property<decimal>("OvertimeThresholdHours")
                         .HasColumnType("numeric");
+
+                    b.Property<string>("RolePermissions")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("SuspendedAt")
                         .HasColumnType("timestamp with time zone");

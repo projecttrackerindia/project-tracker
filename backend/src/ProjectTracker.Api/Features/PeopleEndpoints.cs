@@ -40,14 +40,18 @@ public sealed class ChatHub(AppDbContext db, TenantContext tenant) : Hub
         if (!Guid.TryParse(user?.FindFirst(Claims.Workspace)?.Value, out var ws) || !Guid.TryParse(user?.FindFirst(Claims.Member)?.Value, out var memberId))
             throw new HubException("Please sign in again.");
         tenant.Set(ws);
-        var allowed = await db.Members.AnyAsync(m => m.Id == memberId && m.Status == MemberStatus.Active)
+        var member = await db.Members.AsNoTracking().FirstOrDefaultAsync(m => m.Id == memberId && m.Status == MemberStatus.Active);
+        if (member is not null) await Viewer.HideAsync(db, tenant, member, Context.ConnectionAborted); // team-only projects apply to live chats too
+        var allowed = member is not null
                       && await db.ConversationMembers.AnyAsync(c => c.ConversationId == conversationId && c.MemberId == memberId);
         if (!allowed) throw new HubException("Not a member of this conversation.");
         await Groups.AddToGroupAsync(Context.ConnectionId, conversationId.ToString());
         Context.Items["joined"] = conversationId;
+        LiveChats.Joined(Context.ConnectionId, ws, memberId, conversationId);
     }
 
-    public Task Leave(Guid conversationId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, conversationId.ToString());
+    public Task Leave(Guid conversationId) { LiveChats.Closed(Context.ConnectionId); return Groups.RemoveFromGroupAsync(Context.ConnectionId, conversationId.ToString()); }
+    public override Task OnDisconnectedAsync(Exception? ex) { LiveChats.Closed(Context.ConnectionId); return base.OnDisconnectedAsync(ex); }
 }
 
 public static partial class PeopleEndpoints
@@ -73,7 +77,7 @@ public static partial class PeopleEndpoints
 
         // ---------- Leave ----------
         // One month (year and month), or any range of up to 13 months (from and to). A range also has your own declined requests.
-        g.MapGet("/leave", async (int? year, int? month, [FromQuery(Name = "from")] DateOnly? rangeFrom, [FromQuery(Name = "to")] DateOnly? rangeTo, CurrentMember me, AppDbContext db, ApprovalRouter router, IFieldCipher cipher, CancellationToken ct) =>
+        g.MapGet("/leave", async (int? year, int? month, [FromQuery(Name = "from")] DateOnly? rangeFrom, [FromQuery(Name = "to")] DateOnly? rangeTo, CurrentMember me, AppDbContext db, IFieldCipher cipher, CancellationToken ct) =>
         {
             var ws = await WsAsync(db, me, ct);
             DateOnly from, to;
@@ -97,14 +101,18 @@ public static partial class PeopleEndpoints
                     && (l.Status != LeaveStatus.Declined || range && l.MemberId == me.Id))
                 .OrderBy(l => l.StartDate).ToListAsync(ct);
             var list = new List<LeaveDto>();
+            var may = ApprovalRouter.CanApprove(ws, me.Member!, members.Values, Perm.ApproveLeave);
             foreach (var l in rows)
             {
-                var canDecide = l.Status == LeaveStatus.Pending && (l.ApproverMemberId == me.Id || await router.CanApproveAsync(me.Member!, members[l.MemberId], ct));
                 var mine = l.MemberId == me.Id;
+                if (me.IsGuest && !mine) continue; // guests don't see who in the company is away
+                var decides = l.ApproverMemberId == me.Id || may.Contains(l.MemberId);
+                var canDecide = l.Status == LeaveStatus.Pending && decides;
                 // Everyone can see who's away. Pending requests and reasons only reach the person and whoever decides.
-                if (l.Status == LeaveStatus.Pending && !mine && !canDecide && !me.IsAdmin) continue;
+                if (l.Status == LeaveStatus.Pending && !mine && !canDecide) continue;
                 var reason = (mine || canDecide) && l.ReasonCipher is { } rc ? await cipher.DecryptAsync(l.WorkspaceId, rc, ct) : null;
-                list.Add(new LeaveDto(l.Id, l.MemberId, l.Type.ToString(), l.StartDate, l.EndDate, l.Status.ToString(), l.ApproverMemberId,
+                // That someone is ill is only for them and whoever decides; to others they are simply away.
+                list.Add(new LeaveDto(l.Id, l.MemberId, (l.Type == LeaveType.Sick && !mine && !decides ? LeaveType.Leave : l.Type).ToString(), l.StartDate, l.EndDate, l.Status.ToString(), l.ApproverMemberId,
                     reason, WorkingDays(ws, l, holidays, members[l.MemberId].OfficeId), canDecide));
             }
             return Results.Ok(new { leave = list, holidays = holidays.Where(h => h.Date >= from && h.Date <= to) });
@@ -145,7 +153,7 @@ public static partial class PeopleEndpoints
             if (l is null) return Results.NotFound();
             if (l.Status != LeaveStatus.Pending) return Results.Problem("This request was already decided.", statusCode: 409);
             var requester = await db.Members.AsNoTracking().FirstAsync(m => m.Id == l.MemberId, ct);
-            if (l.ApproverMemberId != me.Id && !await router.CanApproveAsync(me.Member!, requester, ct)) return Results.Forbid();
+            if ((l.ApproverMemberId != me.Id || me.IsGuest) && !await router.CanApproveAsync(me.Member!, requester, Perm.ApproveLeave, ct)) return Results.Problem("Only their manager or someone who approves for everyone can do this.", statusCode: 403, title: "NOT_ALLOWED");
             l.Status = approve ? LeaveStatus.Approved : LeaveStatus.Declined;
             l.DecidedAt = DateTimeOffset.UtcNow; l.ApproverMemberId = me.Id; l.DecisionNote = Validation.Clean(req.Note, 500);
             await notify.NotifyAsync(l.MemberId, approve ? "leave-approved" : "leave-declined",
@@ -197,6 +205,7 @@ public static partial class PeopleEndpoints
         {
             if (req.MemberId == me.Id) return Results.Problem("Pick someone else.", statusCode: 400);
             if (!await db.Members.AnyAsync(m => m.Id == req.MemberId && m.Status == MemberStatus.Active, ct)) return Results.NotFound();
+            if (await Viewer.KnownPeopleAsync(db, me, ct) is { } known && !known.Contains(req.MemberId)) return Results.NotFound();
             var existing = await db.Conversations.Where(c => c.Kind == ConversationKind.Direct
                 && c.Members.Any(m => m.MemberId == me.Id) && c.Members.Any(m => m.MemberId == req.MemberId)).Select(c => c.Id).FirstOrDefaultAsync(ct);
             if (existing != Guid.Empty) return Results.Ok(new { id = existing });
@@ -250,7 +259,11 @@ public static partial class PeopleEndpoints
             if (files.Count != fileIds.Length) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachmentIds"] = ["That file isn't available any more. Please add it again."] });
             if (req.ParentMessageId is { } pid && !await db.Messages.AnyAsync(m => m.Id == pid && m.ConversationId == id && m.ParentMessageId == null, ct))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["parentMessageId"] = ["You can only reply to a message in this conversation."] });
-            if (req.SharedTaskId is { } tid && !await db.Tasks.AnyAsync(t => t.Id == tid, ct)) return Results.NotFound();
+            if (req.SharedTaskId is { } tid)
+            {
+                if (await db.Tasks.Where(t => t.Id == tid).Select(t => (Guid?)t.ProjectId).FirstOrDefaultAsync(ct) is not { } tp) return Results.NotFound();
+                if (!await AllSeeAsync(db, conv, tp, ct)) return Results.Problem("Not everyone in this chat can see that project, so its task can't be shared here.", statusCode: 409, title: "NOT_FOR_EVERYONE");
+            }
 
             var body = Validation.Clean(req.Body ?? "", 4000);
             var msg = new Message { ConversationId = id, AuthorMemberId = me.Id, ParentMessageId = req.ParentMessageId,
@@ -263,7 +276,8 @@ public static partial class PeopleEndpoints
             var people = await db.Members.AsNoTracking().Include(m => m.User).Where(m => conv.Members.Select(c => c.MemberId).Contains(m.Id)).ToListAsync(ct);
             var author = people.First(p => p.Id == me.Id).User!.Name;
             var title = conv.Kind == ConversationKind.Project ? (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? GroupName(conv)) : "a direct message";
-            foreach (var p in people.Where(p => p.Id != me.Id))
+            var sees = conv.ProjectId is { } cp ? await ProjectAccess.WhoSeesAsync(db, cp, ct) : null; // still in the chat's list, but the project was closed to them
+            foreach (var p in people.Where(p => p.Id != me.Id && sees?.Contains(p.Id) != false))
             {
                 if (Mentions(body, p.User!.Name) || conv.Kind == ConversationKind.Direct)
                     await notify.NotifyAsync(p.Id, conv.Kind == ConversationKind.Direct ? "message" : "mention",
@@ -284,7 +298,14 @@ public static partial class PeopleEndpoints
             m.EditedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
             var dto = (await ToDtos([m], db, cipher, ct))[0];
-            await hub.Clients.Group(m.ConversationId.ToString()).SendAsync("changed", dto, ct);
+            // One copy goes to everyone, so a shared task some of them can't see (any more) stays out of it.
+            var live = dto;
+            if (m.SharedTaskId is not null && dto.SharedTask is not null)
+            {
+                var conv = await db.Conversations.AsNoTracking().Include(c => c.Members).FirstAsync(c => c.Id == m.ConversationId, ct);
+                if (!await AllSeeAsync(db, conv, await db.Tasks.Where(t => t.Id == m.SharedTaskId).Select(t => t.ProjectId).FirstAsync(ct), ct)) live = dto with { SharedTask = null };
+            }
+            await hub.Clients.Group(m.ConversationId.ToString()).SendAsync("changed", live, ct);
             return Results.Ok(dto);
         }).RequireRateLimiting("chat");
 
@@ -326,11 +347,11 @@ public static partial class PeopleEndpoints
         // ---------- Notifications ----------
         g.MapGet("/notifications", async (string? kind, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            var q = db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id);
+            var q = db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).StillVisible(db, me.Id);
             if (!string.IsNullOrEmpty(kind)) q = q.Where(n => n.Kind.StartsWith(kind));
             return Results.Ok(new
             {
-                unread = await db.Notifications.CountAsync(n => n.RecipientMemberId == me.Id && n.ReadAt == null, ct),
+                unread = await db.Notifications.Where(n => n.RecipientMemberId == me.Id && n.ReadAt == null).StillVisible(db, me.Id).CountAsync(ct),
                 items = await q.OrderByDescending(n => n.CreatedAt).Take(100).ToListAsync(ct),
             });
         });
@@ -346,6 +367,12 @@ public static partial class PeopleEndpoints
                 .ExecuteUpdateAsync(s => s.SetProperty(n => n.ReadAt, DateTimeOffset.UtcNow), ct);
             return Results.NoContent();
         });
+    }
+
+    private static async Task<bool> AllSeeAsync(AppDbContext db, Conversation c, Guid project, CancellationToken ct)
+    {
+        var here = await db.Members.Where(m => m.Status != MemberStatus.Removed).Select(m => m.Id).ToListAsync(ct);
+        return c.Members.Select(m => m.MemberId).Intersect(here).All((await ProjectAccess.WhoSeesAsync(db, project, ct)).Contains);
     }
 
     /// <summary>A group chat is a chat without a project: it goes by its own title.</summary>

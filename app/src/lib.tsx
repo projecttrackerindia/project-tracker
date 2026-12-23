@@ -38,6 +38,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export const isAdmin = (me: Me | null) => me?.role === 'Admin' || me?.role === 'Owner'
 export const isLead = (me: Me | null) => isAdmin(me) || me?.role === 'Lead'
+export const isGuest = (me: Me | null) => me?.role === 'Guest'
+/** The switches from Settings, Roles & permissions. The server checks them too; this is for hiding or explaining. */
+export type Permission = 'projects.create' | 'projects.edit' | 'projects.archive' | 'tasks.create' | 'tasks.assign' | 'tasks.edit' | 'tasks.delete' | 'hours.see' | 'timesheets.approve' | 'leave.approve'
+  | 'people.invite' | 'people.manage' | 'places.manage' | 'report.see' | 'data.export' | 'calls.start' | 'ai.use' | 'billing.manage' | 'workspace.settings'
+export const can = (me: Me | null, what: Permission) => !!me?.can?.includes(what)
+/** Inside one project: its lead can always run it. */
+export const canIn = (me: Me | null, project: { leadMemberId: string | null } | null | undefined, what: Permission) => can(me, what) || (!!me && !isGuest(me) && project?.leadMemberId === me.memberId)
+/** Has a team to look after: hours to see, weeks to approve. */
+export const runsTeam = (me: Me | null) => isLead(me) || !!me?.managesPeople || can(me, 'hours.see') || can(me, 'timesheets.approve')
+/** "Ask Karan to do this." */
+export const askWho = (me: Me | null, what = 'if you need this') => `Ask ${me?.ask ? firstName(me.ask) : 'an owner or admin'} ${what}.`
 
 /* ---------------- Toasts ---------------- */
 /** `to` opens a page, `onClick` does something (Undo). */

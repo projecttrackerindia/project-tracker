@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { post } from '../api'
 import { Segmented, Select } from '../controls'
-import { changed, isLead, useAction, useAuth, useData, useDirectory } from '../lib'
+import { changed, can, useAction, useAuth, useData, useDirectory } from '../lib'
 import { useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { Project } from '../types'
@@ -42,7 +42,7 @@ export default function Projects() {
 
   return (
     <Page eyebrow="Workspace" title="Projects" subtitle={data ? `${data.length} active · ${late} late` : '\u00a0'}
-      actions={isLead(me) && <button type="button" className="btn light" onClick={create.project}><Icon name="plus" />New project</button>}>
+      actions={can(me, 'projects.create') && <button type="button" className="btn light" onClick={create.project}><Icon name="plus" />New project</button>}>
       <div className="proj-bar">
         <label className="find"><Icon name="search" size={16} /><input value={q} onChange={e => search(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
           {q && <button type="button" aria-label="Clear search" onClick={() => search('')}><Icon name="x" size={14} /></button>}</label>
@@ -69,7 +69,7 @@ function Item({ p, row, archived }: { p: Project; row?: boolean; archived: boole
     onClick={() => run(async () => { await post(`/projects/${p.id}/archive?restore=true`); changed() }, `${p.name} is back.`)}>Restore</button>
   const head = <div className="proj-name">
     <span className="proj-mark" aria-hidden="true" style={{ background: p.color, color: inkOn(p.color) }}>{p.name.trim().charAt(0).toUpperCase()}</span>
-    <div><h2>{archived ? p.name : <Link to={`/tasks?project=${p.id}`} title={p.name}>{p.name}</Link>}</h2><span className="small muted">{p.key}{lead && ` · ${lead.name}`}</span></div>
+    <div><h2>{archived ? p.name : <Link to={`/tasks?project=${p.id}`} title={p.name}>{p.name}</Link>}</h2><span className="small muted">{p.key}{lead && ` · ${lead.name}`}{p.visibility === 'Team' && ' · Team only'}</span></div>
   </div>
   const pill = <Pill tone={health.tone}>{health.text}</Pill>
   const counts = <span className="proj-counts"><b>{p.openTasks}</b> open<i />  <b>{p.doneTasks}</b> done</span>
@@ -89,7 +89,7 @@ function None({ show, q, any, onClear }: { show: Show; q: string; any: boolean; 
   if (show === 'archived') return <Empty title="Nothing archived" action={all}>Archived projects keep their tasks and hours, and can be brought back from here.</Empty>
   if (show === 'late' && any) return <Empty title="Nothing is late" action={all}>Every project is inside its dates.</Empty>
   if (show === 'mine' && any) return <Empty title="You aren't in a project yet" action={all}>Ask a project's lead to add you to its team.</Empty>
-  return isLead(me)
+  return can(me, 'projects.create')
     ? <Empty title="Create your first project" action={<div className="chips"><button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button><Link to="/welcome" className="btn ghost">Set up with a sample</Link></div>}>A project holds its tasks, dates, hours and team chat in one place.</Empty>
     : <Empty title="No projects yet">Ask a lead or admin to create one and add you to it.</Empty>
 }
