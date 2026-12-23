@@ -11,6 +11,24 @@ Plan for about half a day, plus up to 48 hours for DNS and email checks to settl
 
 ---
 
+## Fast route: beside the current site (about 20 minutes)
+
+projecttracker.in already runs an earlier product on a Google Cloud server. `deploy/side-by-side/go-live.sh` puts this app on the
+same server at `app.projecttracker.in`, with its own database, encryption key and file bucket, using the current site's email settings.
+The current site is not changed. In Google Cloud Shell, as the project owner:
+
+    cd ~/project-tracker && git fetch origin rebuild/v2-foundation && git worktree add --detach ~/pt2 FETCH_HEAD
+    cd ~/pt2 && ./deploy/side-by-side/go-live.sh
+
+- Update: `cd ~/pt2 && git fetch origin rebuild/v2-foundation && git checkout --detach FETCH_HEAD && ./deploy/side-by-side/go-live.sh`
+- Take it off again: `./deploy/side-by-side/go-live.sh off` (data is kept).
+- A release of the **current** site replaces its Caddyfile and so drops `app.projecttracker.in`: run the script again afterwards.
+- **Do not merge this branch into main while the current site is live.** It removes that site's release, rollback, uptime and
+  restore-test workflows.
+- The server and database are small. Move to a larger server, or the full setup below, as the team grows.
+
+The rest of this page is the full, separate setup.
+
 ## 1. Google Cloud project and billing (Owner)
 
 1. Create a Google Cloud project, e.g. `projecttracker-prod`, at console.cloud.google.com.

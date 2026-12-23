@@ -1,0 +1,37 @@
+# The new Project Tracker beside the current site, on the same server. Lives in /opt/pt2; made by go-live.sh.
+# Service names start with pt2- on purpose: the current site already answers to "api" and "web" on this network.
+x-log: &log
+  driver: gcplogs
+  options: { gcp-log-cmd: "false" }
+x-safe: &safe
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [site]
+  logging: *log
+
+services:
+  pt2-api:
+    <<: *safe
+    image: ${IMAGES}/pt2-api:${TAG}
+    env_file: [api.env]
+    tmpfs: ["/tmp"]
+    mem_limit: 700m # never starve the current site
+  pt2-app:
+    <<: *safe
+    image: ${IMAGES}/pt2-app:${TAG}
+    tmpfs: ["/tmp"]
+    mem_limit: 96m
+  pt2-migrate:
+    <<: *safe
+    image: ${IMAGES}/pt2-migrate:${TAG}
+    restart: "no"
+    env_file: [api.env]
+    tmpfs: ["/tmp:exec"]
+    profiles: [migrate]
+
+networks:
+  site:
+    name: ${SITE_NETWORK}
+    external: true

@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Puts the new Project Tracker live at app.projecttracker.in, on the server that runs projecttracker.in today.
+# The current site, its database and its files are not changed. Safe to run again (that is also how you update).
+#
+#   Run in Google Cloud Shell, signed in as the owner of the project:
+#     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh          go live, or update
+#     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh off      take the new app off again (data is kept)
+set -euo pipefail
+cd "$(dirname "$0")"
+PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
+[ -n "$PROJECT_ID" ] && [ "$PROJECT_ID" != "(unset)" ] || { echo "Set PROJECT_ID first, e.g. PROJECT_ID=my-project $0" >&2; exit 1; }
+REGION=asia-south1; ZONE=asia-south1-a; VM=pt-app; SQL=pt-db
+HOST="${HOST:-app.projecttracker.in}"
+IMAGES="$REGION-docker.pkg.dev/$PROJECT_ID/pt"; BUCKET="$PROJECT_ID-pt2-files"
+SA="pt-app@$PROJECT_ID.iam.gserviceaccount.com"
+KMS_KEY="projects/$PROJECT_ID/locations/$REGION/keyRings/projecttracker/cryptoKeys/pt2-workspaces"
+TAG=$(git rev-parse --short HEAD)
+G=(gcloud --project "$PROJECT_ID" --quiet)
+server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' bash /opt/pt2/on-server.sh $1"; }
+
+if [ "${1:-}" = off ]; then server off; exit 0; fi
+
+echo "== 1/6 Checking the current server"
+"${G[@]}" compute instances describe "$VM" --zone "$ZONE" --format='value(status)'
+IP=$("${G[@]}" compute addresses describe pt-ip --region "$REGION" --format='value(address)')
+
+echo "== 2/6 Backing up the current database, then making the new app's own database, key and file store"
+"${G[@]}" services enable cloudkms.googleapis.com storage.googleapis.com sqladmin.googleapis.com
+if ! "${G[@]}" sql databases describe project_tracker --instance "$SQL" >/dev/null 2>&1; then
+  "${G[@]}" sql backups create --instance "$SQL" --description "Before the new app"
+  "${G[@]}" sql databases create project_tracker --instance "$SQL"
+fi
+"${G[@]}" kms keyrings describe projecttracker --location "$REGION" >/dev/null 2>&1 || "${G[@]}" kms keyrings create projecttracker --location "$REGION"
+"${G[@]}" kms keys describe pt2-workspaces --keyring projecttracker --location "$REGION" >/dev/null 2>&1 || \
+  "${G[@]}" kms keys create pt2-workspaces --keyring projecttracker --location "$REGION" --purpose encryption
+"${G[@]}" kms keys add-iam-policy-binding pt2-workspaces --keyring projecttracker --location "$REGION" \
+  --member "serviceAccount:$SA" --role roles/cloudkms.cryptoKeyEncrypterDecrypter >/dev/null
+"${G[@]}" storage buckets describe "gs://$BUCKET" >/dev/null 2>&1 || \
+  "${G[@]}" storage buckets create "gs://$BUCKET" --location "$REGION" --uniform-bucket-level-access --public-access-prevention
+"${G[@]}" storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAccount:$SA" --role roles/storage.objectUser >/dev/null
+
+echo "== 3/6 Building version $TAG (about 5 minutes the first time)"
+"${G[@]}" auth configure-docker "$REGION-docker.pkg.dev"
+build() { docker build -t "$IMAGES/$1:$TAG" "${@:2}" && docker push -q "$IMAGES/$1:$TAG"; }
+build pt2-api --target api ../../backend
+build pt2-migrate --target migrate ../../backend
+build pt2-app ../../app
+
+echo "== 4/6 Settings (email is taken from the current site; keys are made on the server and never shown)"
+"${G[@]}" compute scp --zone "$ZONE" docker-compose.yml Caddyfile.app on-server.sh "$VM":/tmp/
+"${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml Caddyfile.app on-server.sh /opt/pt2/'
+if [ "$("${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo test -s /opt/pt2/api.env && echo yes || echo no' | tr -d '\r' | tail -1)" = yes ]; then
+  server settings </dev/null
+else
+  PASS=$(openssl rand -hex 24) # sent over ssh's standard input, so it is in no command line on the server
+  "${G[@]}" sql users create pt2 --instance "$SQL" --password "$PASS" 2>/dev/null || "${G[@]}" sql users set-password pt2 --instance "$SQL" --password "$PASS"
+  printf '%s\n' "$PASS" | server settings
+fi
+
+echo "== 5/6 Creating the tables and starting the new app"
+server start
+
+echo "== 6/6 Web address"
+points() { [ "$(curl -s "https://dns.google/resolve?name=$HOST&type=A" | grep -o "\"data\":\"$IP\"" | head -1)" ]; }
+if ! points; then
+  ZONE_NAME=$("${G[@]}" dns managed-zones list --filter='dnsName=projecttracker.in.' --format='value(name)' 2>/dev/null | head -1 || true)
+  if [ -n "$ZONE_NAME" ]; then "${G[@]}" dns record-sets create "$HOST." --zone "$ZONE_NAME" --type A --ttl 300 --rrdatas "$IP" || true
+  else printf '\n  Add this record where you manage the domain projecttracker.in, then leave this window open:\n\n      Type: A    Name: %s    Value: %s\n\n' "${HOST%%.*}" "$IP"; fi
+  echo "Waiting for the address to work (up to 30 minutes)..."
+  for _ in $(seq 120); do points && break; sleep 15; done
+  points || { echo "The address does not point here yet. Everything else is ready: run this script again once it does." >&2; exit 1; }
+fi
+server publish
+for _ in $(seq 30); do
+  if [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' "https://$HOST/health" || true)" = 200 ] && grep -q 'Project Tracker' <<<"$(curl -s -m 10 "https://$HOST/")"; then
+    [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' https://projecttracker.in/)" = 200 ] && echo "The current site still answers."
+    printf '\nLIVE: https://%s   Create your workspace there; the first person becomes its owner.\n' "$HOST"; exit 0
+  fi; sleep 5
+done
+echo "The app runs, but https://$HOST does not answer yet. The certificate can take a few minutes; try it in the browser, or run this again." >&2; exit 1
