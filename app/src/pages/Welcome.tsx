@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { post } from '../api'
 import { Segmented } from '../controls'
-import { changed, firstName, isAdmin, isLead, useAction, useAuth, useData, useDirectory } from '../lib'
+import { changed, can, firstName, isGuest, useAction, useAuth, useData, useDirectory } from '../lib'
 import { useCreate } from '../popups'
 import { Page } from '../Shell'
 import { Avatar, Bar, Field, Icon } from '../ui'
@@ -30,7 +30,7 @@ function Cheer({ title, children }: { title: string; children: ReactNode }) {
 export default function Welcome() {
   const { data } = useData<Steps>('/me/first-steps')
   const { me } = useAuth()
-  return isAdmin(me) && !data?.joined ? <Founder steps={data} /> : <Joined steps={data} />
+  return can(me, 'people.invite') && !data?.joined ? <Founder steps={data} /> : <Joined steps={data} />
 }
 
 function Founder({ steps }: { steps: Steps | null }) {
@@ -102,7 +102,7 @@ function Joined({ steps }: { steps: Steps | null }) {
           <div className="wel-fit"><small>Your projects</small>
             {steps?.projects.length ? <div className="wel-projects">{steps.projects.map(p => <Link key={p.id} to={`/board?project=${p.id}`}><i style={{ background: p.color }} />{p.name}</Link>)}</div>
               : <p>{steps ? "None yet. You'll get an email when someone adds you." : '\u00a0'}</p>}</div>
-          <div className="tm-step-foot">{isLead(me) && <button className="btn ghost" onClick={create.project}><Icon name="plus" />Create a project</button>}<Link to="/org" className="wel-link">See the whole team</Link></div>
+          <div className="tm-step-foot">{can(me, 'projects.create') && <button className="btn ghost" onClick={create.project}><Icon name="plus" />Create a project</button>}{!isGuest(me) && <Link to="/org" className="wel-link">See the whole team</Link>}</div>
         </section>
         <section className="panel tm-step">
           <h2>Your first day</h2>

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEven
 import { Link } from 'react-router-dom'
 import { patch } from '../api'
 import { Menu } from '../controls'
-import { dueLabel, hrs, STATUS_LABEL, useAction, useAuth, useData, useDirectory } from '../lib'
+import { canIn, dueLabel, hrs, STATUS_LABEL, useAction, useAuth, useData, useDirectory } from '../lib'
 import { useCreate } from '../popups'
 import { ShowMore } from '../lists'
 import { Page } from '../Shell'
@@ -129,7 +129,7 @@ export default function Board() {
                       {tasks && !drag && all.length > 0 && all.length < MAX_EACH && <ShowMore what={`in ${STATUS_LABEL[s]}`} left={countOf(s) - all.length} step={50} busy={loading} onMore={() => ask(s, all.length + 50)} />}
                       {tasks && all.length === 0 && !gap && <p className="column-none">{s === 'Done' ? 'Finished tasks land here' : 'Nothing here'}</p>}
                     </div>
-                    <button type="button" className="column-add" aria-label={`Add a task to ${STATUS_LABEL[s]}`} onClick={() => create.task({ projectId: id ?? undefined, status: s, assigneeMemberId: params.get('mine') ? me?.memberId : params.get('assignee') })}><Icon name="plus" size={16} />Add task</button>
+                    {canIn(me, projects?.find(p => p.id === id), 'tasks.create') && <button type="button" className="column-add" aria-label={`Add a task to ${STATUS_LABEL[s]}`} onClick={() => create.task({ projectId: id ?? undefined, status: s, assigneeMemberId: params.get('mine') ? me?.memberId : params.get('assignee') })}><Icon name="plus" size={16} />Add task</button>}
                   </section>
                 )
               })}

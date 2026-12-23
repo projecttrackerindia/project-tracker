@@ -3,9 +3,10 @@ import { Link, useNavigate } from 'react-router-dom'
 import { post, put } from './api'
 import { useAi } from './ai'
 import { Checkbox, DatePicker, Dot, matches, NumberField, Segmented, Select } from './controls'
-import { changed, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory, useToast } from './lib'
-import type { Priority, Project, Task } from './types'
-import { Avatar, Empty, Field, Icon, Loading, Modal } from './ui'
+import { askWho, can, canIn, changed, STATUS_LABEL, useAction, useAuth, useData, useDirectory, useToast } from './lib'
+import { Face } from './presence'
+import type { Priority, Project, Task, Visibility, WorkspaceSettings } from './types'
+import { Empty, Field, Icon, Loading, Modal } from './ui'
 
 const LogTimeModal = lazy(() => import('./pages/TaskDetail').then(m => ({ default: m.LogTimeModal })))
 const RequestModal = lazy(() => import('./pages/Leave').then(m => ({ default: m.RequestModal })))
@@ -40,19 +41,23 @@ export function useMemberOptions(none?: string) {
   const { members } = useDirectory()
   const { me } = useAuth()
   return useMemo(() => [...(none ? [{ value: '', label: none }] : []), ...[...members.filter(m => m.id === me?.memberId), ...members.filter(m => m.id !== me?.memberId)].map(m => ({
-    value: m.id, label: m.name, kind: 'person' as const, hint: m.status === 'Invited' ? 'Invited' : m.id === me?.memberId ? 'You' : m.title || undefined, icon: <Avatar name={m.name} color={m.avatarColor} size={24} /> }))], [members, none, me?.memberId])
+    value: m.id, label: m.name, kind: 'person' as const, hint: m.status === 'Invited' ? 'Invited' : m.id === me?.memberId ? 'You' : m.title || undefined, icon: <Face id={m.id} name={m.name} color={m.avatarColor} size={24} /> }))], [members, none, me?.memberId])
 }
 
 /* ---------------- Task ---------------- */
 export type TaskInput = { projectId: string; title: string; description: string; priority: string; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null; estimateHours: number | null }
 export function TaskForm({ initial, projects, onSubmit, id = 'task-form' }: { initial: Partial<Task>; projects: Project[]; onSubmit: (v: TaskInput) => void; id?: string }) {
-  const people = useMemberOptions('No one yet')
+  const everyone = useMemberOptions('No one yet')
+  const { me } = useAuth()
   const [v, setV] = useState({
     projectId: initial.projectId ?? projects[0]?.id ?? '', title: initial.title ?? '', description: initial.description ?? '',
     priority: (initial.priority ?? 'Normal') as Priority, assigneeMemberId: initial.assigneeMemberId ?? '', startDate: initial.startDate ?? '',
     dueDate: initial.dueDate ?? '', estimateHours: initial.estimateHours?.toString() ?? '',
   })
   const set = (x: Partial<typeof v>) => setV(o => ({ ...o, ...x }))
+  // Without the switch for giving tasks to others, only you are on the list (except in a project you lead).
+  const gives = canIn(me, projects.find(p => p.id === v.projectId), 'tasks.assign')
+  const people = gives ? everyone : everyone.filter(o => !o.value || o.value === me?.memberId || o.value === initial.assigneeMemberId)
   return (
     <form id={id} className="stack" style={{ gap: 18 }} onSubmit={e => {
       e.preventDefault()
@@ -61,7 +66,7 @@ export function TaskForm({ initial, projects, onSubmit, id = 'task-form' }: { in
       <Field label="What needs doing?">{i => <input id={i} className="input big" value={v.title} onChange={e => set({ title: e.target.value })} required maxLength={200} autoFocus placeholder="e.g. Add UPI payment option" />}</Field>
       <div className="form-grid two">
         <Field label="Project">{i => <Select id={i} value={v.projectId} onChange={projectId => set({ projectId })} options={projectOptions(projects)} />}</Field>
-        <Field label="Who's doing it">{i => <Select id={i} value={v.assigneeMemberId} onChange={assigneeMemberId => set({ assigneeMemberId })} options={people} />}</Field>
+        <Field label="Who's doing it" hint={gives ? undefined : 'Your role can take tasks, not give them to others.'}>{i => <Select id={i} value={v.assigneeMemberId} onChange={assigneeMemberId => set({ assigneeMemberId })} options={people} />}</Field>
         <Field label="Start">{i => <DatePicker id={i} value={v.startDate} onChange={startDate => set({ startDate, ...(v.dueDate && startDate > v.dueDate ? { dueDate: startDate } : {}) })} />}</Field>
         <Field label="Due">{i => <DatePicker id={i} value={v.dueDate} onChange={dueDate => set({ dueDate })} min={v.startDate || undefined} from={v.startDate || undefined} />}</Field>
         <Field label="Estimate (hours)">{i => <NumberField id={i} value={v.estimateHours} onChange={estimateHours => set({ estimateHours })} min={0} max={1000} step={0.5} placeholder="0" />}</Field>
@@ -81,9 +86,10 @@ export function NewTaskModal({ start, onClose, onNeedProject }: { start: Partial
   const [more, setMore] = useState(false)
   const [round, setRound] = useState(0)
   const [last, setLast] = useState(start)
+  if (!can(me, 'tasks.create') && !projects?.some(p => p.leadMemberId === me?.memberId)) return <Modal title="New task" onClose={onClose}><Empty title="Your role can't create tasks">{askWho(me, 'to add the task for you')}</Empty></Modal>
   if (loading && !projects) return <Modal title="New task" onClose={onClose}><Loading rows={2} /></Modal>
-  if (!projects?.length) return <Modal title="New task" onClose={onClose}><Empty title="Create a project first" action={isLead(me) ? <button className="btn" onClick={onNeedProject}><Icon name="plus" />New project</button> : undefined}>
-    {isLead(me) ? 'Tasks live inside projects.' : 'Ask a lead or admin to add you to a project.'}</Empty></Modal>
+  if (!projects?.length) return <Modal title="New task" onClose={onClose}><Empty title="Create a project first" action={can(me, 'projects.create') ? <button className="btn" onClick={onNeedProject}><Icon name="plus" />New project</button> : undefined}>
+    {can(me, 'projects.create') ? 'Tasks live inside projects.' : askWho(me, 'to add you to a project')}</Empty></Modal>
   return (
     <Modal title="New task" onClose={onClose} guard footer={<>
       <Checkbox checked={more} onChange={setMore}>Add another after this</Checkbox>
@@ -101,11 +107,17 @@ export function NewTaskModal({ start, onClose, onNeedProject }: { start: Partial
 }
 
 /* ---------------- Project ---------------- */
+export const VISIBILITY: [Visibility, string, string][] = [
+  ['Everyone', 'Everyone in the workspace', 'Anyone can open it and follow the work. Guests still need to be added.'],
+  ['Team', 'Only its team', 'The team and lead, the managers above them, owners and admins. It stays out of lists, search, reports and chats for everyone else.'],
+]
 const COLORS: [string, string][] = [['#CDBEFF', 'Lavender'], ['#8DE5BE', 'Mint'], ['#FFD54A', 'Yellow'], ['#FF8A65', 'Coral'], ['#F7A8D0', 'Pink'], ['#9AD0F5', 'Sky']]
-interface ProjectInput { name: string; goal: string; color: string; leadMemberId: string; startDate: string; endDate: string; hoursBudget: string; memberIds: string[] }
+interface ProjectInput { name: string; goal: string; color: string; leadMemberId: string; startDate: string; endDate: string; hoursBudget: string; memberIds: string[]; visibility: Visibility | '' }
 function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectInput>) => void }) {
   const people = useMemberOptions()
   const { members } = useDirectory()
+  const { data: ws } = useData<WorkspaceSettings>(v.visibility ? null : '/workspace')
+  const sees = v.visibility || ws?.newProjects || 'Everyone'
   const [q, setQ] = useState('')
   // Whoever is already in comes first. The order is settled when the search changes, so nobody moves under the pointer.
   const picked = useRef(v.memberIds)
@@ -118,7 +130,7 @@ function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectIn
     <div className="form-grid two">
       <Field label="Start">{i => <DatePicker id={i} value={v.startDate} onChange={startDate => set({ startDate, ...(v.endDate && startDate > v.endDate ? { endDate: startDate } : {}) })} />}</Field>
       <Field label="Finish by">{i => <DatePicker id={i} value={v.endDate} onChange={endDate => set({ endDate })} min={v.startDate || undefined} from={v.startDate || undefined} />}</Field>
-      <Field label="Lead">{i => <Select id={i} value={v.leadMemberId} onChange={leadMemberId => set({ leadMemberId })} options={people} />}</Field>
+      <Field label="Lead">{i => <Select id={i} value={v.leadMemberId} onChange={leadMemberId => set({ leadMemberId })} options={people.filter(p => p.value === v.leadMemberId || members.find(m => m.id === p.value)?.role !== 'Guest')} />}</Field>
       <Field label="Hours budget" hint="We warn the lead at 80%.">{i => <NumberField id={i} value={v.hoursBudget} onChange={hoursBudget => set({ hoursBudget })} step={10} placeholder="No budget" />}</Field>
     </div>
     <div className="field"><span className="label">Colour</span><div className="swatches">{COLORS.map(([c, n]) => <button key={c} type="button" aria-label={n} title={n} aria-pressed={v.color.toUpperCase() === c} style={{ background: c }} onClick={() => set({ color: c })}>{v.color.toUpperCase() === c && <Icon name="check" size={16} />}</button>)}</div></div>
@@ -127,20 +139,23 @@ function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectIn
       {members.length <= 1 ? <p className="small muted" style={{ margin: 0 }}>No one else yet. <Link to="/settings/team">Invite your team</Link>.</p>
         : <div className="people-pick">{some.map(m => { const on = v.memberIds.includes(m.id); return (
           <button key={m.id} type="button" role="checkbox" aria-checked={on} aria-label={m.name} className={on ? 'on' : ''} onClick={() => set({ memberIds: on ? v.memberIds.filter(x => x !== m.id) : [...v.memberIds, m.id] })}>
-            <Avatar name={m.name} color={m.avatarColor} size={26} /><span>{m.name}</span>{on && <Icon name="check" size={15} />}</button>) })}
+            <Face id={m.id} name={m.name} color={m.avatarColor} size={26} /><span>{m.name}</span>{on && <Icon name="check" size={15} />}</button>) })}
           {team.length > some.length && <p className="small muted">{team.length - some.length} more. Type a name to find them.</p>}{!team.length && <p className="small muted">No one matches “{q.trim()}”.</p>}</div>}
-      <span className="hint">They see the project and join its chat. You can change this later.</span></div>
+      <span className="hint">They join the project's chat. You can change this later.</span></div>
+    <div className="field"><span className="label" id="who-sees">Who can see it</span>
+      <div className="s-choices role-choices" role="radiogroup" aria-labelledby="who-sees">{VISIBILITY.map(([key, title, about]) => <label key={key} className={sees === key ? 'on' : ''}>
+        <input type="radio" name="visibility" checked={sees === key} onChange={() => set({ visibility: key })} /><span><b>{title}</b><small>{about}</small></span></label>)}</div></div>
   </>
 }
-const body = (v: ProjectInput) => ({ ...v, leadMemberId: v.leadMemberId || null, startDate: v.startDate || null, endDate: v.endDate || null, hoursBudget: v.hoursBudget ? Number(v.hoursBudget) : null })
+const body = (v: ProjectInput) => ({ ...v, visibility: v.visibility || null, leadMemberId: v.leadMemberId || null, startDate: v.startDate || null, endDate: v.endDate || null, hoursBudget: v.hoursBudget ? Number(v.hoursBudget) : null })
 
 export function NewProjectModal({ onClose }: { onClose: () => void }) {
   const { me } = useAuth()
   const { on: assistant } = useAi()
   const { run, busy } = useAction()
   const nav = useNavigate()
-  const [v, setV] = useState<ProjectInput>({ name: '', goal: '', color: COLORS[0][0], leadMemberId: me?.memberId ?? '', startDate: '', endDate: '', hoursBudget: '', memberIds: [] })
-  if (!isLead(me)) return <Modal title="New project" onClose={onClose}><Empty title="Only leads and admins can create projects">Ask an admin to make you a lead, or to create the project for you.</Empty></Modal>
+  const [v, setV] = useState<ProjectInput>({ name: '', goal: '', color: COLORS[0][0], leadMemberId: me?.memberId ?? '', startDate: '', endDate: '', hoursBudget: '', memberIds: [], visibility: '' })
+  if (!can(me, 'projects.create')) return <Modal title="New project" onClose={onClose}><Empty title="Your role can't create projects">{askWho(me, 'to create the project for you')}</Empty></Modal>
   return (
     <Modal title="New project" onClose={onClose} guard footer={<>
       {assistant && <button className="btn ghost" id="plan-it" form="project-form" style={{ marginRight: 'auto' }} disabled={busy || !v.name.trim()}>Create and plan the tasks</button>}
@@ -157,7 +172,7 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
 
 export function EditProjectModal({ project, onClose, onSaved }: { project: Project; onClose: () => void; onSaved?: () => void }) {
   const { run, busy } = useAction()
-  const [v, setV] = useState<ProjectInput>({ name: project.name, goal: project.goal, color: project.color, leadMemberId: project.leadMemberId ?? '', startDate: project.startDate ?? '', endDate: project.endDate ?? '', hoursBudget: project.hoursBudget?.toString() ?? '', memberIds: project.memberIds })
+  const [v, setV] = useState<ProjectInput>({ name: project.name, goal: project.goal, color: project.color, leadMemberId: project.leadMemberId ?? '', startDate: project.startDate ?? '', endDate: project.endDate ?? '', hoursBudget: project.hoursBudget?.toString() ?? '', memberIds: project.memberIds, visibility: project.visibility })
   return (
     <Modal title="Edit project" onClose={onClose} guard footer={<><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn" form="project-form" disabled={busy || !v.name.trim()}>Save</button></>}>
       <form id="project-form" className="stack" style={{ gap: 18 }} onSubmit={e => { e.preventDefault(); run(async () => { await put(`/projects/${project.id}`, body(v)); changed(); onSaved?.(); onClose() }, 'Project saved.') }}>

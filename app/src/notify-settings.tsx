@@ -1,0 +1,84 @@
+import { useState } from 'react'
+import { ApiError, put } from './api'
+import { Checkbox, Segmented, TimePicker } from './controls'
+import { useAction, useData, useToast } from './lib'
+import { play, setHere, soundFor, test, turnOff, turnOn, useHere, usePermission, type Kind } from './notify'
+import { ReceiptsSwitch } from './chat/receipts'
+import { setWorkHours, ShareSwitch, useWorkHours } from './presence'
+import { SetRow } from './settings-ui'
+import { Icon, Loading, Section, SwitchRow } from './ui'
+
+interface Choice { quiet: 'AfterWork' | 'Custom' | 'Never'; quietFrom: string; quietTo: string; callsThrough: boolean; mentionsThrough: boolean; appOff: Kind[]; desktopOff: Kind[] }
+const KINDS: [Kind, string, string][] = [
+  ['messages', 'Direct messages', "Someone writes to you, or is back when you asked."], ['mentions', 'Mentions and comments', 'With your name in them, or on your tasks.'],
+  ['calls', 'Calls', 'Someone starts a call in a chat you are in.'], ['tasks', 'Tasks', 'Given to you, or done.'],
+  ['time', 'Timesheets', 'Approvals and reminders.'], ['leave', 'Leave', 'Requests and answers.'], ['other', 'Everything else', 'Privacy requests and news.'],
+]
+const clock = (t: string) => { const [h, m] = t.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) }
+
+/** Settings: what reaches you in the app and on this computer. Emails have their own part beside it. */
+export function NotificationSettings() {
+  const { data, setData, error } = useData<Choice>('/alerts')
+  const here = useHere(), may = usePermission(), hours = useWorkHours()
+  const toast = useToast()
+  const { run, busy } = useAction()
+  const [tested, setTested] = useState('')
+  if (!data) return error ? <p className="err" role="alert">{error.message}</p> : <Loading rows={3} />
+  const save = async (p: Partial<Choice>) => {
+    const next = { ...data, ...p }
+    setData(next)
+    try { setData(await put<Choice>('/alerts', next)) } catch (e) { setData(data); toast(e instanceof ApiError ? e.message : "That didn't save. Please try again.", true) }
+  }
+  const flip = <T,>(list: T[], x: T, off: boolean) => (off ? [...list.filter(y => y !== x), x] : list.filter(y => y !== x))
+  const on = may === 'granted' && here.desktop
+  return <>
+    <Section title={matchMedia('(max-width: 760px)').matches ? 'On this phone' : 'On this computer'} white><div className="set-rows">
+      {may === 'unsupported' ? <div className="set-row act"><span><b>Desktop notifications</b><small>This browser can't show them.</small></span></div>
+        : may === 'install' ? <div className="set-row act"><span><b>Notifications on this phone</b><small>Tap Share, then Add to Home Screen, and open Project Tracker from there. Then turn them on here.</small></span></div>
+          : <SwitchRow title="Desktop notifications" desc={may === 'denied' ? 'Your browser is blocking them.' : 'Even when Project Tracker is in the background or closed.'} checked={on}
+            onChange={v => { void run(async () => { if (!v) await turnOff(); else if (await turnOn() === 'granted') toast('Desktop notifications are on.') }) }} />}
+      {may === 'denied' && <div className="blocked" role="note"><Icon name="lock" size={17} /><span>To allow them, press the icon to the left of the web address, find Notifications and choose Allow. Then come back here.</span></div>}
+      {on && <div className="set-row act"><span><b>Try it</b><small role="status">{tested || 'Sends one to this computer now.'}</small></span>
+        <button type="button" className="btn small ghost" disabled={busy} onClick={() => run(async () => { await test(); setTested("Sent. If you don't see it, check that your computer allows notifications from this browser.") })}>Send a test</button></div>}
+      <SetRow label="Sound" hint="Our own short chimes. One at a time, never for what you do yourself.">{id => <Segmented id={id} label="Sound" value={here.sound} onChange={sound => { setHere({ sound }); void play('message', sound) }} options={[{ value: 'off', label: 'Off' }, { value: 'soft', label: 'Soft' }, { value: 'normal', label: 'Normal' }]} />}</SetRow>
+    </div></Section>
+
+    <Section title="What you hear about" white>
+      <div className="kinds" role="table" aria-label="What you hear about">
+        <div role="row" className="kinds-head"><span role="columnheader"><span className="sr-only">Kind</span></span><span role="columnheader">Bell</span><span role="columnheader">Desktop</span><span role="columnheader">Sound</span></div>
+        {KINDS.map(([k, name, about]) => { const app = !data.appOff.includes(k); return <div role="row" key={k}>
+          <span role="rowheader"><b>{name}</b><small>{about}</small></span>
+          <span role="cell"><Checkbox label={`${name} on the bell`} checked={app} onChange={v => save({ appOff: flip(data.appOff, k, !v) })} /></span>
+          <span role="cell"><Checkbox label={`${name} on the desktop`} disabled={!app} checked={app && !data.desktopOff.includes(k)} onChange={v => save({ desktopOff: flip(data.desktopOff, k, !v) })} /></span>
+          <span role="cell"><Checkbox label={`${name} with a sound`} disabled={!app || here.sound === 'off'} checked={app && here.sound !== 'off' && !here.silent.includes(k)} onChange={v => setHere({ silent: flip(here.silent, k, !v) })} />
+            <button type="button" className="round-btn" aria-label={`Play the sound for ${name.toLowerCase()}`} title="Play" onClick={() => { void play(soundFor(k), here.sound === 'off' ? 'soft' : here.sound) }}><Icon name="play" size={14} /></button></span></div> })}
+      </div>
+      <p className="small muted s-flat">What you take off the bell still goes to the Notifications page, marked as read.</p>
+    </Section>
+
+    <Section title="Quiet hours" white><div className="set-rows">
+      <div className="set-row quiet"><span className="hint">No sounds or desktop notifications then. They still count on the bell.</span>
+        <Segmented label="Quiet hours" value={data.quiet} onChange={quiet => save({ quiet })} options={[{ value: 'AfterWork', label: 'After work' }, { value: 'Custom', label: 'My own hours' }, { value: 'Never', label: 'Never' }]} />
+        {data.quiet === 'AfterWork' && hours && <span className="small muted">Work is {clock(hours.start)} to {clock(hours.end)} on work days. Days off are quiet too.</span>}
+        {data.quiet === 'Custom' && <span className="quiet-times"><TimePicker label="Quiet from" value={data.quietFrom} onChange={quietFrom => save({ quietFrom })} />to<TimePicker label="Quiet to" value={data.quietTo} onChange={quietTo => save({ quietTo })} /></span>}</div>
+      <SwitchRow title="Let calls through" desc="Also while you are in focus or on leave." checked={data.callsThrough} onChange={callsThrough => save({ callsThrough })} />
+      <SwitchRow title="Let direct messages and mentions through" desc="Also while you are in focus or on leave." checked={data.mentionsThrough} onChange={mentionsThrough => save({ mentionsThrough })} />
+    </div></Section>
+
+    <Section title="What others see" white>
+      <ShareSwitch>{(share, set) => <SwitchRow title="Show others when I'm available" desc="Off: nobody sees a status for you. Set a status or focus time in your menu, top right." checked={share} onChange={set} />}</ShareSwitch>
+      <ReceiptsSwitch />
+      <p className="small muted s-flat">Only use of this app counts. We never look at your screen, keys or computer, keep no history, and your manager sees the same as everyone else.</p>
+    </Section>
+  </>
+}
+
+/** Settings, General (admins): when the working day starts and ends. Saves at once. */
+export function WorkHoursRow() {
+  const hours = useWorkHours()
+  const { run } = useAction()
+  if (!hours) return null
+  const save = (p: Partial<typeof hours>) => { const next = { ...hours, ...p }; setWorkHours(next); void run(async () => { try { setWorkHours(await put('/work-hours', next)) } catch (e) { setWorkHours(hours); throw e } }, 'Work hours saved.') }
+  return <div className="set-row wide"><div className="field"><span className="label">Work hours</span><span className="hint">Notifications are quiet outside them, unless someone chooses otherwise.</span>
+    <div className="set-ctl quiet-times"><TimePicker label="Work starts" value={hours.start} onChange={start => save({ start })} />to<TimePicker label="Work ends" value={hours.end} onChange={end => save({ end })} /></div></div></div>
+}

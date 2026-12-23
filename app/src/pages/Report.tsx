@@ -4,7 +4,7 @@ import { post } from '../api'
 import { useAi, WeekPanel } from '../ai'
 import { matches, Menu, Segmented } from '../controls'
 import { h, SHEET_LABEL, SHEET_TONE, usePhone, useWeekParam, weekLabel } from '../hours'
-import { fmtDate, isAdmin, isLead, shortDay, todayIso, useAction, useAuth, useData, useDirectory, weekNumber, weekStartOf } from '../lib'
+import { askWho, can, fmtDate, isLead, runsTeam, shortDay, todayIso, useAction, useAuth, useData, useDirectory, weekNumber, weekStartOf } from '../lib'
 import { useShown } from '../lists'
 import { SearchBox } from '../settings-ui'
 import { Page } from '../Shell'
@@ -25,6 +25,7 @@ export default function Report() {
   const { on: assistant } = useAi()
   const [writing, setWriting] = useState(false)
   const r = data?.report
+  if (!can(me, 'report.see')) return <Page title="Report"><Empty title="The report isn't part of your role" action={<Link to="/my-work" className="btn">See your own week</Link>}>{askWho(me)}</Empty></Page>
   const pct = r?.capacity ? Math.round((r.hours / r.capacity) * 100) : 0, diff = r ? r.done - r.doneLastWeek : 0
 
   return (
@@ -32,7 +33,7 @@ export default function Report() {
       subtitle={weekLabel(weekStart)}
       actions={<><button className="btn light" onClick={() => { setView('report'); setTimeout(() => window.print(), 50) }}>Print or save as PDF</button>
         {assistant && isLead(me) && <button type="button" className="btn on-dark-ghost" onClick={() => { setView('report'); setWriting(true) }}><Icon name="spark" />AI summary</button>}
-        {isAdmin(me) && <Menu label="More" className="icon-btn" button={<Icon name="more" />} items={[
+        {can(me, 'workspace.settings') && <Menu label="More" className="icon-btn" button={<Icon name="more" />} items={[
           { label: 'Send me a test email', hint: 'This week, to your inbox', icon: 'send', onClick: () => run(() => post('/reports/weekly/test'), 'Test report sent to your inbox.') },
           { label: 'Report settings', hint: 'Who gets it, and when', icon: 'settings', to: '/settings/report' }]} />}</>}>
       <div className="tm-tools report"><Segmented label="Report view" value={view} onChange={setView} options={[{ value: 'report', label: 'Report' }, { value: 'email', label: 'Email preview' }]} />
@@ -44,7 +45,7 @@ export default function Report() {
             <section className="tm-stats" aria-label="The week in numbers">
               <Stat tone="mint" to="/tasks?status=Done" label="Tasks done" value={r.done} note={diff === 0 ? 'Same as the week before' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than the week before`} />
               <Stat tone={r.late ? 'coral' : 'sand'} to="/tasks?overdue=1" label="Late now" value={r.late} note={r.late ? 'Open past their due date' : 'Everything is on time'} />
-              <Stat tone="lavender" to={`/time?${isLead(me) ? 'tab=team&' : ''}week=${weekStart}`} label="Hours" value={h(r.hours)} bar={pct} note={`of ${h(r.capacity)}`} />
+              <Stat tone="lavender" to={`/time?${runsTeam(me) ? 'tab=team&' : ''}week=${weekStart}`} label="Hours" value={h(r.hours)} bar={pct} note={`of ${h(r.capacity)}`} />
               <Stat tone="yellow" to="/calendar" label={weekStart === weekStartOf(todayIso()) ? 'Due next week' : 'Due the week after'} value={r.dueNextWeek} note={r.dueNextWeek ? 'See them in the calendar' : 'Nothing planned yet'} />
             </section>
             <div className={r.summary.length && r.nextWeek.length ? 'tm-cols even' : 'tm-cols one'}>

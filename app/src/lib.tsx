@@ -7,6 +7,8 @@ import type { Me, Member, Session, Theme, WorkspaceChoice } from './types'
 /* ---------------- Session ---------------- */
 /** Where to go right after signing in (set by the sign-in page before the session is stored). */
 export const afterSignIn = { path: '/' }
+/** Things to finish while still signed in, such as stopping this browser's notifications. */
+export const beforeSignOut: (() => Promise<unknown>)[] = []
 interface AuthState {
   me: Me | null; workspaces: WorkspaceChoice[]; ready: boolean
   signedIn: (s: Session) => void; signOut: () => Promise<void>; switchTo: (id: string) => Promise<void>; reloadMe: () => Promise<void>
@@ -31,7 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthState>(() => ({
     me, workspaces, ready, signedIn, reloadMe,
-    signOut: async () => { try { await post('/auth/logout') } finally { forget(); setToken(null); setMe(null) } },
+    signOut: async () => { await Promise.allSettled(beforeSignOut.map(f => f())); try { await post('/auth/logout') } finally { forget(); setToken(null); setMe(null) } },
     switchTo: async (id: string) => { signedIn(await post<Session>('/auth/switch', { workspaceId: id })); location.assign('/') },
   }), [me, workspaces, ready, signedIn, reloadMe])
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>
@@ -39,6 +41,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export const isAdmin = (me: Me | null) => me?.role === 'Admin' || me?.role === 'Owner'
 export const isLead = (me: Me | null) => isAdmin(me) || me?.role === 'Lead'
+export const isGuest = (me: Me | null) => me?.role === 'Guest'
+/** The switches from Settings, Roles & permissions. The server checks them too; this is for hiding or explaining. */
+export type Permission = 'projects.create' | 'projects.edit' | 'projects.archive' | 'tasks.create' | 'tasks.assign' | 'tasks.edit' | 'tasks.delete' | 'hours.see' | 'timesheets.approve' | 'leave.approve'
+  | 'people.invite' | 'people.manage' | 'places.manage' | 'report.see' | 'data.export' | 'calls.start' | 'ai.use' | 'billing.manage' | 'workspace.settings'
+export const can = (me: Me | null, what: Permission) => !!me?.can?.includes(what)
+/** Inside one project: its lead can always run it. */
+export const canIn = (me: Me | null, project: { leadMemberId: string | null } | null | undefined, what: Permission) => can(me, what) || (!!me && !isGuest(me) && project?.leadMemberId === me.memberId)
+/** Has a team to look after: hours to see, weeks to approve. */
+export const runsTeam = (me: Me | null) => isLead(me) || !!me?.managesPeople || can(me, 'hours.see') || can(me, 'timesheets.approve')
+/** "Ask Karan to do this." */
+export const askWho = (me: Me | null, what = 'if you need this') => `Ask ${me?.ask ? firstName(me.ask) : 'an owner or admin'} ${what}.`
 
 /* ---------------- Toasts ---------------- */
 /** `to` opens a page, `onClick` does something (Undo). */

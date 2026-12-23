@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import fs from 'node:fs'
 import { Api, newPerson, seedTeam, signInUI } from './helpers'
 
@@ -55,7 +55,7 @@ test('chat: a secret is caught, locked with a password, and the server never see
 test('chat: emoji, stickers, reactions, edits, typing and pictures arrive live', async ({ page, browser }) => {
   const { other, box } = await twoPeople(page, browser, 'fun')
   await box.pressSequentially('Relese is out ')
-  await expect(other.getByText('Karan is typing…')).toBeVisible()
+  await expect(other.locator('.pane-head').getByText('Karan is typing…')).toBeVisible()
   await page.getByRole('button', { name: 'Emoji and stickers' }).click()
   await page.getByRole('button', { name: '🚀' }).click()
   await page.keyboard.press('Escape')
@@ -216,4 +216,118 @@ test('chat: finding chats and people, threads with back, and deleting', async ({
   await row.hover(); await row.getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('dialog', { name: 'Delete this message?' }).getByRole('button', { name: 'Delete' }).click()
   await expect(page.getByText('Message deleted')).toBeVisible()
+})
+
+const ticks = (row: Locator) => row.locator('.msg-state .ticks')
+
+test('chat: sent, delivered and seen, live, and only when it was really on the screen', async ({ page, browser }) => {
+  const t = await seedTeam('ticks')
+  const direct = await t.lead.call<any>('POST', '/conversations/direct', { memberId: t.dev.me.memberId })
+  await signInUI(page, t.emails.lead); await page.goto(`/messages?c=${direct.id}`)
+  const box = page.getByPlaceholder('Message Arjun Singh')
+  await box.fill('Can you look at the build?'); await page.keyboard.press('Enter')
+  const row = page.locator('.msg', { hasText: 'Can you look at the build?' })
+  await expect(ticks(row)).toHaveAttribute('data-status', 'sent') // his app is closed
+
+  // Open on another page: it has reached him, no more than that.
+  const other = await newPerson(browser)
+  await signInUI(other, t.emails.dev, undefined, '/time')
+  await expect(ticks(row)).toHaveAttribute('data-status', 'delivered')
+  // The chat is open, but the window isn't the one he is using.
+  await other.addInitScript(() => { const w = window as any; w.inUse = false; document.hasFocus = () => w.inUse })
+  await other.goto(`/messages?c=${direct.id}`)
+  await expect(other.locator('.msg', { hasText: 'Can you look at the build?' })).toBeVisible(); await other.waitForTimeout(1200)
+  await expect(ticks(row)).toHaveAttribute('data-status', 'delivered')
+  await expect(other.locator('.new-sep')).toHaveCount(1)
+  await other.evaluate(() => { (window as any).inUse = true; dispatchEvent(new Event('focus')) })
+  await expect(ticks(row)).toHaveAttribute('data-status', 'seen'); await expect(ticks(row)).toHaveAttribute('aria-label', 'Seen')
+  await page.screenshot({ path: 'sweep/x-chat-ticks.png' })
+
+  // One mark for a run of messages, at its end, and the tick changes without moving anything.
+  await box.fill('No hurry'); await page.keyboard.press('Enter')
+  await expect(page.locator('.msg', { hasText: 'No hurry' }).locator('.msg-state')).toHaveCount(1); await expect(row.locator('.msg-state')).toHaveCount(0)
+  await expect(ticks(page.locator('.msg', { hasText: 'No hurry' }))).toHaveAttribute('data-status', 'seen')
+
+  // Message info says when.
+  await row.focus(); await page.keyboard.press('Enter')
+  await page.getByRole('menuitem', { name: 'Message info' }).click()
+  await expect(page.getByRole('dialog', { name: 'Message info' }).getByRole('region', { name: 'Seen' })).toContainText(/Arjun Singh(Before )?\d+:\d\d/)
+})
+
+test('chat: groups say who has seen it, and not sharing works both ways', async ({ page, browser }) => {
+  const { t, other, box } = await twoPeople(page, browser, 'seenby')
+  await t.qa.call('PUT', '/me/receipts', { on: false })
+  await box.fill('Release at 5?'); await page.keyboard.press('Enter')
+  const line = page.locator('.msg-seen')
+  await expect(line).toContainText('Seen by 1'); await expect(ticks(page.locator('.msg'))).not.toHaveAttribute('data-status', 'seen') // not everyone
+  const chat = (await t.lead.call<any[]>('GET', '/conversations')).find(c => c.title === 'Mobile app')
+  await t.qa.call('POST', `/conversations/${chat.id}/read`, {})
+  await line.click()
+  const info = page.getByRole('dialog', { name: 'Message info' })
+  await expect(info.getByRole('region', { name: 'Seen by' })).toContainText('Arjun Singh')
+  await expect(info.getByRole('region', { name: 'Delivered to' })).toContainText('Meera Iyer') // she read it, and keeps that to herself
+  await page.screenshot({ path: 'sweep/x-chat-info.png' }); await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 780 }); await page.screenshot({ path: 'sweep/x-chat-seen-phone.png' }); await page.setViewportSize({ width: 1440, height: 900 })
+
+  // The other way round, chosen in Settings: from then on Arjun's screens show delivered at most.
+  await other.goto('/settings/emails')
+  const share = other.getByRole('switch', { name: /Let others see when I've read messages/ })
+  await expect(share).toBeChecked(); await share.click(); await expect(share).not.toBeChecked()
+  await other.goto(`/messages?c=${chat.id}`)
+  await other.getByPlaceholder('Message Mobile app').fill('Yes, 5 is fine'); await other.keyboard.press('Enter')
+  await expect(page.locator('.msg', { hasText: 'Yes, 5 is fine' })).toBeVisible(); await page.waitForTimeout(1200)
+  await expect(other.locator('.msg-seen')).toHaveText(/^(Sent|Delivered)/)
+  await box.fill('Good'); await page.keyboard.press('Enter'); await page.waitForTimeout(1200)
+  await expect(line).toHaveText(/^(Sent|Delivered)/)
+})
+
+test('chat: a message that fails keeps its words, goes out with Try again, and never twice', async ({ page, browser }) => {
+  const { other, box } = await twoPeople(page, browser, 'retry')
+  // The first try reaches the server, but its answer gets lost.
+  let tries = 0
+  await page.route('**/api/conversations/*/messages', async r => { if (r.request().method() !== 'POST') return r.continue(); if (tries++ === 0) { await r.fetch(); return r.abort() } return tries === 2 ? r.abort() : r.continue() })
+  await box.fill('Pay the invoice'); await page.keyboard.press('Enter')
+  await expect(box).toHaveValue('')
+  await expect(other.locator('.msg', { hasText: 'Pay the invoice' })).toHaveCount(1)
+  // The live connection brought it back by its id, so nothing asks to be sent again.
+  await expect(page.locator('.msg', { hasText: 'Pay the invoice' })).toHaveCount(1); await expect(page.locator('.msg-failed')).toHaveCount(0)
+
+  await box.fill('And the second one'); await page.keyboard.press('Enter')
+  const row = page.locator('.msg', { hasText: 'And the second one' })
+  await expect(row.getByText('Not sent')).toBeVisible(); await expect(other.locator('.msg', { hasText: 'And the second one' })).toHaveCount(0)
+  await page.screenshot({ path: 'sweep/x-chat-failed.png' })
+  // It is still there after going elsewhere and after a reload.
+  await page.goto('/time'); await page.goBack(); await expect(row.getByText('Not sent')).toBeVisible()
+  await page.reload(); await expect(row.getByText('Not sent')).toBeVisible()
+  await row.getByRole('button', { name: 'Try again' }).click()
+  await expect(other.locator('.msg', { hasText: 'And the second one' })).toHaveCount(1)
+  await expect(row).toHaveCount(1); await expect(row.getByText('Not sent')).toHaveCount(0); await expect(ticks(row)).toHaveAttribute('data-status', /sent|delivered|seen/)
+})
+
+test('chat: mark as unread, the exact New line, and jumping to the first unread', async ({ page }) => {
+  const t = await seedTeam('unread')
+  const chat = (await t.lead.call<any[]>('GET', '/conversations')).find(c => c.title === 'Mobile app')
+  const say = (who: Api, body: string) => who.call('POST', `/conversations/${chat.id}/messages`, { body })
+  for (let i = 1; i <= 3; i++) await say(t.lead, `Old ${i}`)
+  await t.dev.call('POST', `/conversations/${chat.id}/read`, {})
+  for (let i = 1; i <= 230; i++) await say(i === 5 ? t.dev : t.lead, `Line ${i}`) // one of them is their own, from another device
+  await signInUI(page, t.emails.dev); await page.goto(`/messages?c=${chat.id}`)
+  await expect(page.locator('.msg', { hasText: /Line 230/ })).toBeInViewport()
+  const jump = page.getByRole('button', { name: 'Jump to first unread' })
+  await jump.click()
+  const line = page.locator('.new-sep')
+  await expect(line).toBeInViewport(); await expect(jump).toHaveCount(0)
+  await expect(page.locator('[data-mid]', { has: line })).toContainText(/Line 1(?!\d)/)
+
+  // Marked unread it stays so while the chat is open, and after a reload "New" is exactly there.
+  await page.getByRole('button', { name: 'Go to the latest message' }).click()
+  const row = page.locator('.msg', { hasText: /Line 229/ })
+  await expect(row).toBeInViewport(); await page.waitForTimeout(600)
+  await row.focus(); await page.keyboard.press('Enter'); await page.getByRole('menuitem', { name: 'Mark as unread' }).click()
+  const count = page.getByRole('navigation', { name: 'Conversations' }).getByRole('button', { name: /Mobile app/ }).locator('.count')
+  await expect(count).toHaveText('2')
+  await page.waitForTimeout(1000); await expect(count).toHaveText('2')
+  await page.reload()
+  await expect(page.locator('[data-mid]', { has: line })).toContainText('Line 229')
+  await expect(count).toHaveCount(0) // on the screen again, so read again
 })

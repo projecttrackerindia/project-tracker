@@ -58,7 +58,7 @@ public static class FileEndpoints
             }
             if (buffer.Length == 0) return Bad("That file is empty.");
             var quota = config.GetValue("Files:WorkspaceQuotaMb", 5120L) * 1024 * 1024;
-            if (await db.Attachments.SumAsync(a => a.Size, ct) + buffer.Length > quota)
+            if (await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct) + buffer.Length > quota)
                 return Bad("Your workspace is out of file space. Delete old files, or write to support@projecttracker.in for more.");
 
             var safeType = type is { Length: <= 100 } && System.Text.RegularExpressions.Regex.IsMatch(type, "^[a-z0-9.+-]+/[a-z0-9.+-]+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? type.ToLowerInvariant() : "application/octet-stream";
