@@ -151,7 +151,8 @@ export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes
     if (!hub) return
     const on = async (a: Alert) => {
       dispatchEvent(new Event('pt:unread')); dispatchEvent(new Event('pt:alert'))
-      const here = onIt(a.note.link)
+      // Looking at the chat isn't noticing that someone is back, and the person asked to be told.
+      const here = a.note.kind !== 'back' && onIt(a.note.link)
       await wait(here ? 0 : looking() ? 60 : canPlay() ? 140 : 260)
       await claim(a.note.id, async () => {
         if (here) { if (a.note.group === 'calls' && !a.quiet) chime(a); await post(`/notifications/${a.note.id}/read`).catch(() => {}); dispatchEvent(new Event('pt:unread')); return }
