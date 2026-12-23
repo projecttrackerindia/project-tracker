@@ -35,12 +35,12 @@ function Card({ label, anchor, onClose, children }: { label: string; anchor: HTM
 const Close = ({ onClose }: { onClose: () => void }) => <button type="button" className="round-btn" aria-label="Close" onClick={onClose}><Icon name="x" size={16} /></button>
 
 /** A day: everything on it, and what can be added to it. */
-export function DayCard({ day, events, anchor, onClose, onOpen, onTask, onLeave }: { day: string; events: Ev[]; anchor: HTMLElement; onClose: () => void; onOpen: (ev: Ev) => void; onTask?: () => void; onLeave: () => void }) {
+export function DayCard({ day, events, wait, anchor, onClose, onOpen, onTask, onLeave }: { day: string; events: Ev[]; /** The rest of a very full day is on its way. */ wait?: boolean; anchor: HTMLElement; onClose: () => void; onOpen: (ev: Ev) => void; onTask?: () => void; onLeave: () => void }) {
   const here = onDay(events, day).sort(byWeight)
   return (
     <Card label={fullDay(day)} anchor={anchor} onClose={onClose}>
       <div className="cal-pop-head"><h3>{fmtDay(day)}</h3><Close onClose={onClose} /></div>
-      {here.length ? <div className="cal-pop-list">{here.map(ev => <EvRow key={ev.id} ev={ev} onOpen={onOpen} />)}</div> : <p className="small muted cal-pop-none">Nothing on this day yet.</p>}
+      {here.length ? <div className="cal-pop-list">{here.map(ev => <EvRow key={ev.id} ev={ev} onOpen={onOpen} />)}{wait && <span className="cal-line cal-wait" aria-hidden="true" />}</div> : <p className="small muted cal-pop-none">Nothing on this day yet.</p>}
       <div className="cal-pop-foot">{onTask && <button type="button" className="btn small" onClick={onTask}><Icon name="plus" size={16} />New task</button>}<button type="button" className="btn small ghost" onClick={onLeave}><Icon name="leave" size={16} />Time off</button></div>
     </Card>
   )
@@ -102,18 +102,19 @@ export function EventCard({ ev, anchor, onClose, onBack, onStatus, onDue }: {
 }
 
 /** Days with what's due or happening on each. `every` keeps empty days and repeats time off on each of its days. */
-export function DayList({ from, count, events, every, onOpen, onAdd, late, wait }: { /** Still loading: says nothing about empty days yet. */ wait?: boolean;  from: string; count: number; events: Ev[]; every?: boolean; onOpen: (ev: Ev, el: HTMLElement) => void; onAdd: (d: string, el: HTMLElement) => void; late?: Ev[] }) {
+export function DayList({ from, count, events, every, onOpen, onAdd, late, lateCount, lateTo, wait, extra }: { /** How many are late in all, and where the whole list is. */ lateCount?: number; lateTo?: string; /** Tasks of a very full day that are counted but not here. */ extra?: Record<string, number>; /** Still loading: says nothing about empty days yet. */ wait?: boolean;  from: string; count: number; events: Ev[]; every?: boolean; onOpen: (ev: Ev, el: HTMLElement) => void; onAdd: (d: string, el: HTMLElement) => void; late?: Ev[] }) {
   const today = todayIso()
   const days = Array.from({ length: count }, (_, i) => addDays(from, i))
   const on = (d: string) => events.filter(e => (e.kind === 'task' ? e.end === d : every ? e.start <= d && e.end >= d : e.start === d || (d === from && e.start < d && e.end >= d))).sort(byWeight)
   return (
     <div className="cal-days" aria-busy={wait || undefined}>
-      {!!late?.length && <section className="cal-dayrow" aria-label="Late"><div className="cal-dayhead late"><b>{late.length}</b><span>Late</span></div><div className="cal-dayitems">{late.map(ev => <EvRow key={ev.id} ev={ev} onOpen={onOpen} />)}</div></section>}
+      {!!late?.length && <section className="cal-dayrow" aria-label="Late"><div className="cal-dayhead late"><b>{(lateCount ?? late.length).toLocaleString('en-IN')}</b><span>Late</span></div><div className="cal-dayitems">{late.slice(0, 10).map(ev => <EvRow key={ev.id} ev={ev} onOpen={onOpen} />)}
+        {(lateCount ?? 0) > 10 && lateTo && <Link className="btn ghost small cal-rest" to={lateTo}>See all late tasks</Link>}</div></section>}
       {days.map(d => { const here = on(d); if (!here.length && !every && d !== today) return null
         const [wd, dm] = fmtDay(d).split(', '); return (
         <section key={d} className={'cal-dayrow' + (d === today ? ' today' : '')} aria-label={fullDay(d)}>
           <div className="cal-dayhead"><b>{dm.split(' ')[0]}</b><span>{d === today ? 'Today' : wd.slice(0, 3)}<small>{dm.split(' ')[1]}</small></span></div>
-          <div className="cal-dayitems">{here.map(ev => <EvRow key={ev.id} ev={ev} onOpen={onOpen} />)}{!here.length && wait && <span className="cal-line cal-wait" aria-hidden="true" />}{!here.length && !wait && <p className="muted cal-free">{d === today ? 'Nothing due today' : 'Nothing planned'}</p>}</div>
+          <div className="cal-dayitems">{here.map(ev => <EvRow key={ev.id} ev={ev} onOpen={onOpen} />)}{!!extra?.[d] && <button type="button" className="btn ghost small cal-rest" aria-label={`${extra[d]} more on ${fullDay(d)}`} onClick={e => onAdd(d, e.currentTarget)}>{extra[d]} more</button>}{!here.length && wait && <span className="cal-line cal-wait" aria-hidden="true" />}{!here.length && !wait && <p className="muted cal-free">{d === today ? 'Nothing due today' : 'Nothing planned'}</p>}</div>
           <button type="button" className="round-btn cal-add" aria-label={`Add on ${fullDay(d)}`} onClick={e => onAdd(d, e.currentTarget)}><Icon name="plus" size={16} /></button>
         </section>) })}
     </div>

@@ -2,11 +2,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom'
 import { download, post, put } from '../api'
-import { DatePicker, NumberField, Segmented, Select, useConfirm } from '../controls'
+import { DatePicker, matches, NumberField, Segmented, Select, useConfirm } from '../controls'
+import { useShown } from '../lists'
 import { Page } from '../Shell'
 import { PersonCell, SearchBox, Table, useParam, usePhone } from '../settings-ui'
-import { ago, fileSize, fmtMoment, inr, iso, planName, todayIso, useAction, useAuth, useData } from '../lib'
+import { ago, fileSize, fmtMoment, inr, iso, planName, prefetch, todayIso, useAction, useAuth, useData } from '../lib'
 import { Bar, Empty, ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
+import { hostText, MeetHostSection, type HostState } from './AdminMeet'
 import type { Sub } from './Billing'
 import { NotFound } from './Static'
 
@@ -19,6 +21,8 @@ export default function Admin() {
   const { me } = useAuth()
   const { tab = '', id } = useParams()
   const small = usePhone(), nav = useNavigate()
+  const mine = !!me?.isPlatformAdmin
+  useEffect(() => { if (mine) prefetch(['/platform/overview', '/platform/workspaces?q=&plan=&page=0', '/platform/users?q=', '/platform/payments', '/platform/privacy-requests', '/platform/settings', '/platform/meet', '/platform/audit']) }, [mine])
   if (!me?.isPlatformAdmin) return <NotFound />
   const at = id ? 'workspaces' : tab
   const body: Record<string, ReactNode> = { '': <Overview />, workspaces: id ? <Workspace key={id} id={id} /> : <Workspaces />, people: <People />, payments: <Payments />, privacy: <Privacy />, controls: <Controls />, activity: <Activity /> }
@@ -41,7 +45,7 @@ interface OverviewData {
   workspaces: number; suspended: number; newWorkspaces: number; people: number; activeWorkspaces: number; plans: { plan: string; count: number }[]; paying: number
   monthlyPaise: number; collectedPaise: number; failedPayments: number; signUps: { from: string; count: number }[]; fileBytes: number
   assistant: { configured: boolean; on: boolean; budgetUsd: number; spentUsd: number; requests: number; workspaces: number }
-  health: { emailsWaiting: number; emailsSentToday: number; lastEmailError: string; payments: 'off' | 'test' | 'live'; paymentNotices: boolean; gst: boolean; encryption: string; openPrivacyRequests: number }
+  health: { emailsWaiting: number; emailsSentToday: number; lastEmailError: string; payments: 'off' | 'test' | 'live'; paymentNotices: boolean; gst: boolean; encryption: string; openPrivacyRequests: number; calls?: HostState }
 }
 function Overview() {
   const { data: d, error, reload } = useData<OverviewData>('/platform/overview')
@@ -53,6 +57,7 @@ function Overview() {
     ['Payments', h.payments === 'live' && d.failedPayments === 0, h.payments === 'off' ? 'Switched off: no Razorpay key is set.' : h.payments === 'test' ? 'Test key: no real money moves.' : d.failedPayments ? `${d.failedPayments} renewal${d.failedPayments === 1 ? '' : 's'} failing.` : 'Live key, no failing renewals.'],
     ['Payment notices from Razorpay', h.paymentNotices, h.paymentNotices ? 'A webhook secret is set.' : 'No webhook secret: changes are picked up by a regular check instead, within a few hours.'],
     ['Assistant', a.configured && a.on && a.spentUsd < a.budgetUsd * 0.8, !a.configured ? 'Switched off: no Claude key is set.' : !a.on ? 'Switched off by you under Controls.' : a.spentUsd >= a.budgetUsd ? "This month's budget is used up, so it is paused until next month." : `Working. ${usd(Math.max(0, a.budgetUsd - a.spentUsd))} of this month's budget is left.`],
+    ...(h.calls ? [['Google Meet calls', h.calls.ready, hostText(h.calls)] as [string, boolean, string]] : []),
     ['GST', h.gst, h.gst ? 'Added to every price.' : 'Not charged, because your GST number is not set.'],
     ['Encryption keys', h.encryption.startsWith('Google'), h.encryption],
     ['Privacy requests', h.openPrivacyRequests === 0, h.openPrivacyRequests ? `${h.openPrivacyRequests} waiting. Act within 30 days.` : 'None waiting.'],
@@ -122,6 +127,8 @@ function Workspace({ id }: { id: string }) {
   const { me } = useAuth()
   const { data: w, error, reload } = useData<Detail>(`/platform/workspaces/${id}`)
   const [dialog, setDialog] = useState<'' | 'plan' | 'pause'>('')
+  const [who, setWho] = useState('')
+  const [some, more] = useShown(matches(w?.people ?? [], who, p => `${p.name} ${p.email}`), 50, who, 'people')
   const confirm = useConfirm()
   const { run, busy } = useAction()
   if (error) return <ErrorState error={error} retry={reload} />
@@ -141,7 +148,7 @@ function Workspace({ id }: { id: string }) {
         {w.subscriptions.length > 0 && <button className="btn small ghost" disabled={busy} onClick={() => act('billing/refresh', 'Checked with Razorpay.')}>Check with Razorpay</button>}
       </div>
     </Section>
-    <Section title="People" white><Table label="People" cols={[{ label: 'Person', width: '56%' }, { label: 'Role' }, { label: 'Status' }]} rows={w.people.map(p => ({ key: p.userId, cells: [<PersonCell name={p.name} sub={p.email} />, p.role, p.status === 'Invited' ? <Pill tone="yellow">Invited</Pill> : p.status] }))} /></Section>
+    <Section title="People" white action={w.people.length > 9 && <SearchBox label="Find a person" placeholder="Find a person" value={who} onChange={setWho} />}><Table label="People" cols={[{ label: 'Person', width: '56%' }, { label: 'Role' }, { label: 'Status' }]} rows={some.map(p => ({ key: p.userId, cells: [<PersonCell name={p.name} sub={p.email} />, p.role, p.status === 'Invited' ? <Pill tone="yellow">Invited</Pill> : p.status] }))} />{more}</Section>
     {w.subscriptions.length > 0 && <Section title="Subscriptions" white><Table label="Subscriptions" cols={[{ label: 'Plan', width: '30%' }, { label: 'People', num: true, width: '12%' }, { label: 'Status', width: '22%' }, { label: 'Paid until' }, { label: 'Amount', num: true }]} rows={w.subscriptions.map(s => ({ key: s.id, cells: [
       <span className="s-cut s-two"><b>{planName(s.plan)}, {s.period}</b><small className="muted s-cut">{s.providerId}</small></span>, s.seats, <>{planName(s.status)}{s.cancelAtPeriodEnd && ', will not renew'}</>, fmtMoment(s.paidThrough), <b>{inr(s.amountPaise)}</b>] }))} /></Section>}
     {w.payments.length > 0 && <Section title="Payments" white><Table label="Payments" cols={[{ label: 'Paid on', width: '30%' }, { label: 'Reference', width: '45%' }, { label: 'Amount', num: true }]} rows={w.payments.map(p => ({ key: p.id, cells: [fmtMoment(p.paidAt), <span className="muted s-cut">{p.id}</span>, <b>{inr(p.amountPaise)}</b>] }))} /></Section>}
@@ -197,11 +204,14 @@ function People() {
 interface Paid { id: string; paidAt: string; amountPaise: number; workspaceId: string; workspace: string; company: string; gstin: string; plan: string; period: string; seats: number }
 function Payments() {
   const { data, error, reload } = useData<Paid[]>('/platform/payments')
+  const [q, setQ] = useState('')
+  const [some, more] = useShown(matches(data ?? [], q, p => `${p.workspace} ${p.company} ${p.id}`), 50, q, 'payments')
   const { run, busy } = useAction()
   return <Section title="Payments" white action={<button className="btn small ghost" disabled={busy} onClick={() => run(() => download('/platform/payments.csv', 'payments.csv'))}><Icon name="download" size={14} />Download for accounts</button>}>
-    {error ? <ErrorState error={error} retry={reload} /> : !data ? <Loading rows={2} /> : data.length === 0 ? <Empty title="No payments yet">They appear here as soon as a customer pays.</Empty> :
-      <Table label="Payments" cols={[{ label: 'Paid on', width: '16%' }, { label: 'Workspace', width: '34%' }, { label: 'For', width: '32%' }, { label: 'Amount', num: true }]} rows={data.map(p => ({ key: p.id, cells: [fmtMoment(p.paidAt),
-        <span className="s-cut s-two"><Link to={`/admin/workspaces/${p.workspaceId}`} className="s-strong s-cut">{p.workspace}</Link><small className="muted s-cut">{p.id}</small></span>, `${planName(p.plan)}, ${p.seats} people, ${p.period}`, <b>{inr(p.amountPaise)}</b>] }))} />}
+    {error ? <ErrorState error={error} retry={reload} /> : !data ? <Loading rows={2} /> : data.length === 0 ? <Empty title="No payments yet">They appear here as soon as a customer pays.</Empty> : <>
+      {data.length > 9 && <SearchBox label="Search payments" placeholder="Search by workspace or reference" value={q} onChange={setQ} />}
+      <Table label="Payments" cols={[{ label: 'Paid on', width: '16%' }, { label: 'Workspace', width: '34%' }, { label: 'For', width: '32%' }, { label: 'Amount', num: true }]} rows={some.map(p => ({ key: p.id, cells: [fmtMoment(p.paidAt),
+        <span className="s-cut s-two"><Link to={`/admin/workspaces/${p.workspaceId}`} className="s-strong s-cut">{p.workspace}</Link><small className="muted s-cut">{p.id}</small></span>, `${planName(p.plan)}, ${p.seats} people, ${p.period}`, <b>{inr(p.amountPaise)}</b>] }))} />{more}</>}
     <p className="small muted s-flat">Refunds are made in the Razorpay dashboard.</p>
   </Section>
 }
@@ -230,6 +240,7 @@ function Controls() {
   return <>
     <Section title="Switches" white><div className="set-rows"><SwitchRow title="Let new companies sign up" desc="When off, invited people can still join their team." checked={data.signUpsOpen} onChange={v => save({ signUpsOpen: v })} />
       <SwitchRow title="Assistant for all workspaces" desc="When off, no workspace can use it and nothing is sent to Anthropic. Their own setting is kept." checked={data.assistantOn} onChange={v => save({ assistantOn: v })} /></div></Section>
+    <MeetHostSection />
     <Section title="Announcement" white>
       <Field label="Message to everyone" hint="Shows at the top of the main pages. Leave empty to remove it.">{i => <input id={i} className="input" value={value} maxLength={240} placeholder="Planned maintenance on Sunday, 6 to 7 am" onChange={e => setText(e.target.value)} />}</Field>
       <button className="btn small s-start" disabled={busy || value === data.announcement} onClick={() => save({ announcement: value })}>Save announcement</button>
@@ -237,7 +248,7 @@ function Controls() {
   </>
 }
 
-const DID: Record<string, string> = { plan_given: 'Changed a given plan', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
+const DID: Record<string, string> = { meet_connected: 'Connected Google Meet', meet_disconnected: 'Disconnected Google Meet', plan_given: 'Changed a given plan', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
 function Activity() {
   const { data, error, reload } = useData<{ id: number; action: string; at: string; detail: string; actor: string; workspace: string }[]>('/platform/audit')
   if (error) return <ErrorState error={error} retry={reload} />

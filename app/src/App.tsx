@@ -25,6 +25,7 @@ const Report = lazy(() => import('./pages/Report'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Assistant = lazy(() => import('./pages/Assistant'))
 const Leave = lazy(() => import('./pages/Leave'))
+const Unsubscribe = lazy(() => import('./pages/Emails').then(m => ({ default: m.Unsubscribe })))
 const Settings = lazy(() => import('./pages/Settings'))
 const Admin = lazy(() => import('./pages/Admin'))
 const Paused = lazy(() => import('./pages/Static').then(m => ({ default: m.Paused })))
@@ -75,6 +76,7 @@ export default function App() {
             <Routes>
               <Route path="/sign-in" element={<SignedOut><SignIn /></SignedOut>} />
               <Route path="/sign-up" element={<SignedOut><SignIn initial="signup" /></SignedOut>} />
+              <Route path="/unsubscribe" element={<Unsubscribe />} />
               <Route path="/legal/:doc" element={<Legal />} />
               <Route path="/*" element={<SignedIn><Routes><Route element={<Layout />}>
                 <Route index element={<Home />} />

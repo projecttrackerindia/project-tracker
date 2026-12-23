@@ -7,7 +7,7 @@ import type { Drag } from './useDrag'
 const NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 interface Shared {
   events: Ev[]; focus: string; onFocus: (d: string) => void; onDay: (d: string, el: HTMLElement) => void; onEvent: (ev: Ev, el: HTMLElement) => void
-  drag?: Drag | null; begin?: (e: RPointer, ev: Ev, edge?: boolean) => void; label: string; busy?: boolean
+  drag?: Drag | null; begin?: (e: RPointer, ev: Ev, edge?: boolean) => void; label: string; busy?: boolean; /** Tasks of a very full day that are counted but not here. */ extra?: Record<string, number>
 }
 
 /** Arrow keys, Home/End and PageUp/PageDown on any set of day buttons. The day that gets focus is the one with tabIndex 0. */
@@ -24,8 +24,8 @@ function useDayKeys(focus: string, onFocus: (d: string) => void, across = 7) {
   }
   return { ref: box, onKeyDown }
 }
-const dayLabel = (d: string, evs: Ev[]) => {
-  const here = onDay(evs, d), hol = here.filter(e => e.kind === 'holiday').map(e => e.title), rest = here.length - hol.length
+const dayLabel = (d: string, evs: Ev[], extra = 0) => {
+  const here = onDay(evs, d), hol = here.filter(e => e.kind === 'holiday').map(e => e.title), rest = here.length - hol.length + extra
   return [fullDay(d), d === todayIso() && 'today', ...hol, rest > 0 && plural(rest, 'item')].filter(Boolean).join(', ')
 }
 
@@ -56,7 +56,7 @@ const Heads = () => <div className="cal-heads" aria-hidden="true">{NAMES.map((n,
 const inDrop = (drag: Drag | null | undefined, d: string) => (drag && d >= drag.start && d <= drag.due ? ' cal-drop' : '')
 
 /** A month in six rows of the same height. `mini` draws bars without words (phones and the leave page). */
-export function MonthView({ month, events, focus, onFocus, onDay: openDay, onEvent, drag, begin, label, busy, slots = 4, mini, offDays }: Shared & { month: string; slots?: number; mini?: boolean; offDays?: Set<string> }) {
+export function MonthView({ month, events, focus, onFocus, onDay: openDay, onEvent, drag, begin, label, busy, slots = 4, mini, offDays, extra }: Shared & { month: string; slots?: number; mini?: boolean; offDays?: Set<string> }) {
   const days = gridDays(month), now = month.slice(0, 7), today = todayIso()
   const keys = useDayKeys(focus, onFocus)
   const stop = days.includes(focus) ? focus : month.slice(0, 8) + '01'
@@ -64,10 +64,10 @@ export function MonthView({ month, events, focus, onFocus, onDay: openDay, onEve
     <div className={'cal-month' + (mini ? ' mini' : '')} role="group" aria-label={label} aria-busy={busy || undefined} style={{ ['--slots' as string]: slots }} {...keys}>
       <Heads />
       {[0, 1, 2, 3, 4, 5].map(w => {
-        const week = days.slice(w * 7, w * 7 + 7), { segs, more } = layWeek(events, week[0], slots)
+        const week = days.slice(w * 7, w * 7 + 7), { segs, more } = layWeek(events, week[0], slots, extra)
         return (
           <div key={w} className="cal-week-row">
-            {week.map(d => <button key={d} type="button" data-day={d} tabIndex={d === stop ? 0 : -1} aria-label={dayLabel(d, events)} aria-current={d === today ? 'date' : undefined}
+            {week.map(d => <button key={d} type="button" data-day={d} tabIndex={d === stop ? 0 : -1} aria-label={dayLabel(d, events, extra?.[d])} aria-current={d === today ? 'date' : undefined}
               className={'cal-cell' + (isWeekend(d) || offDays?.has(d) ? ' we' : '') + (d.slice(0, 7) !== now ? ' out' : '') + inDrop(drag, d)} onClick={e => openDay(d, e.currentTarget)}>
               <span className="cal-num">{parseDate(d).getDate()}</span>{!mini && d.endsWith('-01') && <span className="cal-mon">{MONTHS[parseDate(d).getMonth()].slice(0, 3)}</span>}</button>)}
             <div className="cal-lanes" aria-hidden={mini || undefined}>
@@ -83,7 +83,7 @@ export function MonthView({ month, events, focus, onFocus, onDay: openDay, onEve
 }
 
 /** Seven columns. What runs over several days sits on top; one-day tasks follow as cards. */
-export function WeekView({ monday, events, focus, onFocus, onDay: openDay, onEvent, drag, begin, label, busy, offDays }: Shared & { monday: string; offDays?: Set<string> }) {
+export function WeekView({ monday, events, focus, onFocus, onDay: openDay, onEvent, drag, begin, label, busy, offDays, extra }: Shared & { monday: string; offDays?: Set<string> }) {
   const { byId } = useDirectory()
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i)), today = todayIso()
   const keys = useDayKeys(focus, onFocus)
@@ -91,14 +91,15 @@ export function WeekView({ monday, events, focus, onFocus, onDay: openDay, onEve
   const { segs, lanes } = layWeek(events.filter(e => !single(e)), monday)
   return (
     <div className="cal-week" role="group" aria-label={label} aria-busy={busy || undefined} {...keys}>
-      <div className="cal-cols">{days.map((d, i) => <button key={d} type="button" data-day={d} tabIndex={d === focus ? 0 : -1} aria-label={dayLabel(d, events)} aria-current={d === today ? 'date' : undefined}
+      <div className="cal-cols">{days.map((d, i) => <button key={d} type="button" data-day={d} tabIndex={d === focus ? 0 : -1} aria-label={dayLabel(d, events, extra?.[d])} aria-current={d === today ? 'date' : undefined}
         className={'cal-cell' + (isWeekend(d) || offDays?.has(d) ? ' we' : '') + inDrop(drag, d)} onClick={e => openDay(d, e.currentTarget.querySelector<HTMLElement>('.cal-num') ?? e.currentTarget)}>
         <span className="cal-wd">{NAMES[i]}</span><span className="cal-num">{parseDate(d).getDate()}</span></button>)}</div>
       {lanes > 0 && <div className="cal-lanes">{segs.map(s => <Bar key={s.ev.id} s={s} onEvent={onEvent} begin={begin} drag={drag} />)}</div>}
       <div className="cal-cards">{days.map(d => <div key={d}>{onDay(events, d).filter(single).sort(byWeight).map(ev => { const who = byId(ev.task!.assigneeMemberId); return (
         <button key={ev.id} type="button" aria-label={ev.says} className={`cal-card ${look(ev)}${ev.canMove ? ' can' : ''}${drag?.ev.id === ev.id ? ' moving' : ''}`} style={{ ['--c' as string]: ev.color }}
           onPointerDown={begin && ev.canMove ? e => begin(e, ev) : undefined} onClick={e => onEvent(ev, e.currentTarget)}>
-          <b>{ev.title}</b><span className="cal-card-foot"><Mark ev={ev} /><span className="cal-name">{ev.task!.projectName}</span>{who && <Avatar name={who.name} color={who.avatarColor} size={22} />}</span></button>) })}</div>)}</div>
+          <b>{ev.title}</b><span className="cal-card-foot"><Mark ev={ev} /><span className="cal-name">{ev.task!.projectName}</span>{who && <Avatar name={who.name} color={who.avatarColor} size={22} />}</span></button>) })}
+        {!!extra?.[d] && <button type="button" className="cal-more" aria-label={`${extra[d]} more on ${fullDay(d)}`} onClick={e => openDay(d, e.currentTarget)}>+{extra[d]} more</button>}</div>)}</div>
     </div>
   )
 }

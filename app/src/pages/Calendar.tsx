@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError, patch } from '../api'
 import { DayCard, DayList, EventCard } from '../calendar/Cards'
-import { daysBetween, gridDays, holidayEvent, isWeekend, monthName, monthStart, plural, projectEvents, shiftMonth, taskEvent, useLeaveEvents, useTimeOff, type Ev } from '../calendar/data'
+import { daysBetween, gridDays, holidayEvent, isWeekend, monthName, monthStart, projectEvents, shiftMonth, taskEvent, useLeaveEvents, useTimeOff, type Ev } from '../calendar/data'
 import { DayStrip, DotMonth, MonthView, WeekView } from '../calendar/Grid'
 import { useDrag } from '../calendar/useDrag'
 import { usePhone } from '../calendar/usePhone'
@@ -17,6 +17,7 @@ type View = 'month' | 'week' | 'agenda'
 const VIEWS: { value: View; label: string }[] = [{ value: 'month', label: 'Month' }, { value: 'week', label: 'Week' }, { value: 'agenda', label: 'Agenda' }]
 const SHOW = [['tasks', 'Tasks'], ['done', 'Finished tasks'], ['projects', 'Project start and finish'], ['leave', 'Time off'], ['holidays', 'Holidays']] as const
 const AGENDA = 35
+interface TaskCalendar { items: Task[]; hidden: Record<string, number>; late: number; dueThisWeek: number }
 type Open = { el: HTMLElement; day?: string; ev?: Ev; from?: string }
 
 export default function Calendar() {
@@ -53,10 +54,19 @@ export default function Calendar() {
   const query = new URLSearchParams()
   if (project) query.set('projectId', project)
   if (person === 'me') query.set('mine', 'true'); else if (person) query.set('assigneeId', person)
-  const { data: tasks, setData: setTasks, error, loading, reload } = useData<Task[]>('/tasks' + (query.size ? `?${query}` : ''))
   const { data: projects } = useData<Project[]>('/projects')
   const monday = weekStartOf(date), days42 = gridDays(date)
   const [first, last] = view === 'week' ? [monday, addDays(monday, 6)] : view === 'month' ? [days42[0], days42[41]] : [monthStart(date) < date ? monthStart(date) : date, addDays(date, AGENDA)]
+  // Only the days on screen. Finished work is left out by the server when it's hidden, so it doesn't take the place of open work.
+  if (hidden.has('done')) query.set('open', 'true')
+  const range = (a: string, b: string) => `/tasks/calendar?from=${a}&to=${b}${query.size ? `&${query}` : ''}`
+  const { data: cal, setData: setCal, error, loading, reload } = useData<TaskCalendar>(range(first, last) + (view === 'agenda' && date === today ? '&withLate=true' : ''))
+  const tasks = cal?.items
+  const extra = !cal || hidden.has('tasks') ? undefined : cal.hidden
+  const [open, setOpen] = useState<Open | null>(null)
+  // A very full day is only counted at first. Opening it fetches the rest.
+  const full = open?.day && extra?.[open.day] ? open.day : null
+  const { data: whole } = useData<TaskCalendar>(full ? range(full, full) : null)
   const off = useTimeOff(first, last)
   const todayOff = useTimeOff(today, today)
   const spans = !hidden.has('spans')
@@ -79,18 +89,22 @@ export default function Calendar() {
     return out
   }, [tasks, projects, off.holidays, leaveEvents, hidden, project, memberId, spans, byId])
   const myOffice = byId(myId)?.officeId
+  // The whole of the day that is open, together with what was already here.
+  const dayEvents = useMemo(() => {
+    if (!full || !whole) return events
+    const had = new Set(events.map(e => e.id))
+    return [...events, ...whole.items.filter(t => !had.has(t.id)).map(t => taskEvent(t, spans, byId(t.assigneeMemberId)?.name)).filter(e => !!e)]
+  }, [events, whole, full, spans, byId])
   const offDays = useMemo(() => new Set(off.holidays.filter(h => h.isDayOff && (!h.officeId || h.officeId === myOffice)).map(h => h.date)), [off.holidays, myOffice])
   const late = useMemo(() => events.filter(e => e.late && e.end < date).sort((a, b) => (a.end < b.end ? -1 : 1)), [events, date])
 
-  const [open, setOpen] = useState<Open | null>(null)
-
   /* ---- Changes: shown at once, put back if they fail ---- */
   const save = async function change(t: Task, body: { startDate?: string; dueDate?: string; status?: TaskStatus }, said: string, undo = true): Promise<void> {
-    const put = (x: Partial<Task>) => setTasks(list => list?.map(i => (i.id === t.id ? { ...i, ...x } : i)) ?? list)
+    const put = (x: Partial<Task>) => setCal(c => c && { ...c, items: c.items.map(i => (i.id === t.id ? { ...i, ...x } : i)) })
     const next = { ...t, ...body }, lateBy = next.status !== 'Done' && next.dueDate ? Math.max(0, daysBetween(next.dueDate, todayIso())) : 0
     put({ ...body, isLate: lateBy > 0, daysLate: lateBy })
     try {
-      put(await patch<Task>(`/tasks/${t.id}`, body))
+      put(await patch<Task>(`/tasks/${t.id}`, body)); reload()
       const back = { ...(body.startDate && t.startDate ? { startDate: t.startDate } : {}), ...(body.dueDate && t.dueDate ? { dueDate: t.dueDate } : {}), ...(body.status ? { status: t.status } : {}) }
       toast(said, false, undo ? { label: 'Undo', onClick: () => void change({ ...t, ...body }, back, 'Undone.', false) } : undefined)
     } catch (e) {
@@ -120,11 +134,11 @@ export default function Calendar() {
     return () => removeEventListener('keydown', key)
   }, [go, set])
 
-  const weekEnd = addDays(weekStartOf(today), 6), awayNow = todayOff.leave.filter(l => l.status === 'Approved' && l.type !== 'WorkFromHome' && l.startDate <= today && l.endDate >= today && !isWeekend(today)).length
-  const facts = tasks && [plural(tasks.filter(t => t.isLate).length, 'late', 'late'), `${tasks.filter(t => t.status !== 'Done' && t.dueDate && t.dueDate >= today && t.dueDate <= weekEnd).length} due this week`, awayNow ? `${awayNow} away today` : 'no one away today'].join(', ')
+  const awayNow = todayOff.leave.filter(l => l.status === 'Approved' && l.type !== 'WorkFromHome' && l.startDate <= today && l.endDate >= today && !isWeekend(today)).length
+  const facts = cal && [`${cal.late.toLocaleString('en-IN')} late`, `${cal.dueThisWeek.toLocaleString('en-IN')} due this week`, awayNow ? `${awayNow} away today` : 'no one away today'].join(', ')
   const sunday = addDays(monday, 6)
   const title = view !== 'week' ? monthName(date) : `${parseDate(monday).getDate()}${monday.slice(5, 7) !== sunday.slice(5, 7) ? ` ${fmtDate(monday).split(' ')[1]}` : ''} – ${fmtDate(sunday)}${phone ? '' : ` ${sunday.slice(0, 4)}`}`
-  const grid = { events, focus: date, onFocus: go, onDay: openDay, onEvent: openEvent, drag, begin, busy: (loading && !tasks) || undefined, offDays }
+  const grid = { events, focus: date, onFocus: go, onDay: openDay, onEvent: openEvent, drag, begin, busy: (loading && !tasks) || undefined, offDays, extra }
   const waiting = (!tasks && !error) || (!off.loaded && !off.failed)
   const hasProjects = !!projects?.length
 
@@ -148,11 +162,11 @@ export default function Calendar() {
 
       {error && !tasks ? <ErrorState error={error} retry={reload} /> : view === 'month' ? <MonthView {...grid} month={date} label={monthName(date)} mini={phone} slots={phone ? 6 : 4} />
         : view === 'week' && !phone ? <WeekView {...grid} monday={monday} label={`Week of ${title}`} />
-        : view === 'week' ? <DayList from={monday} count={7} events={events} every wait={waiting} onOpen={openEvent} onAdd={openDay} />
+        : view === 'week' ? <DayList from={monday} count={7} events={events} every extra={extra} wait={waiting} onOpen={openEvent} onAdd={openDay} />
         : <div className="cal-agenda">
           {phone ? <DayStrip month={date} events={events} focus={date} onPick={go} /> : <aside className="cal-side"><DotMonth month={date} events={events} focus={date} onPick={go} /></aside>}
           <div className="cal-agenda-list">
-            <DayList from={date} count={AGENDA} events={events} late={date === today ? late : undefined} wait={waiting} onOpen={openEvent} onAdd={openDay} />
+            <DayList from={date} count={AGENDA} events={events} late={date === today ? late : undefined} lateCount={cal?.late} lateTo={`/tasks?overdue=1${project ? `&project=${project}` : ''}${person === 'me' ? '&mine=1' : person ? `&assignee=${person}` : ''}`} extra={extra} wait={waiting} onOpen={openEvent} onAdd={openDay} />
             {tasks && off.loaded && !events.some(e => e.end >= date && e.start < addDays(date, AGENDA)) && <Empty title="Nothing in the next five weeks" action={filters ? <button className="btn ghost" onClick={() => set({ project: null, who: null, hide: null })}>Clear filters</button> : hasProjects ? <button className="btn" onClick={() => create.task({ dueDate: date })}><Icon name="plus" />New task</button> : lead ? <button className="btn" onClick={create.project}><Icon name="plus" />New project</button> : undefined}>
               {filters ? 'Your filters may be hiding something.' : 'Tasks show here on the day they are due, next to time off and holidays.'}</Empty>}
             <button type="button" className="btn ghost small cal-later" onClick={() => go(addDays(date, AGENDA))}>Later days<Icon name="right" size={16} /></button>
@@ -161,7 +175,7 @@ export default function Calendar() {
       {!(view === 'agenda') && <div className="cal-key small muted"><span><i className="k late">!</i>Late</span><span><i className="k leave" />Time off</span><span><i className="k home" />Working from home</span><span><i className="k holiday" />Holiday</span><span><i className="k pending" />Waiting for approval</span>
         {!phone && <span className="cal-tip">{view === 'month' && 'Drag a task to move it. '}Keys: T today, M month, W week, A agenda</span>}</div>}
 
-      {open?.day && <DayCard key={`d${open.day}`} day={open.day} events={events} anchor={open.el} onClose={shut} onOpen={ev => setOpen({ ev, el: open.el, from: open.day })}
+      {open?.day && <DayCard key={`d${open.day}`} day={open.day} events={dayEvents} wait={!!full && dayEvents.length === events.length} anchor={open.el} onClose={shut} onOpen={ev => setOpen({ ev, el: open.el, from: open.day })}
         onTask={hasProjects ? () => { setOpen(null); create.task({ dueDate: open.day, ...(project ? { projectId: project } : {}) }) } : undefined} onLeave={() => { setOpen(null); create.leave(open.day) }} />}
       {shown && open && <EventCard key={`e${shown.id}`} ev={shown} anchor={open.el} onClose={shut} onBack={open.from ? () => setOpen({ day: open.from, el: open.el }) : undefined}
         onStatus={s => { if (hidden.has('done') && s === 'Done') setOpen(null); void save(shown.task!, { status: s }, `“${shown.title}” is ${STATUS_LABEL[s].toLowerCase()}.`) }}

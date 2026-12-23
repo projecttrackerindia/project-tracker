@@ -23,7 +23,7 @@ public sealed record PastQuestion(string? Question, string? Answer);
 /// What the assistant can do. It proposes and explains; nothing here changes a project, task or message. What people keep is
 /// created afterwards by the normal endpoints, with the normal checks. Everything the model returns is checked before use.
 /// </summary>
-public sealed class AiAssistant(AppDbContext db, CurrentMember me, AiFacts facts, IAiClient client, AiMeter meter, AiOptions options, WeeklyReportService reports)
+public sealed partial class AiAssistant(AppDbContext db, CurrentMember me, AiFacts facts, IAiClient client, AiMeter meter, AiOptions options, WeeklyReportService reports, HoursCalculator hours)
 {
     private const int MaxDrafts = 25, MaxRounds = 5, MaxCallsPerRound = 4;
 
@@ -284,7 +284,7 @@ public sealed class AiAssistant(AppDbContext db, CurrentMember me, AiFacts facts
     public async Task<WeekSummary> WeekAsync(DateOnly weekStart, CancellationToken ct)
     {
         var ws = await facts.WorkspaceAsync(ct); var today = await facts.TodayAsync(ct); var all = await facts.PeopleAsync(ct);
-        var r = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct), all.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all)).Select(m => m.Id).ToHashSet());
+        var r = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct), HoursPrivacy.Visible(ws, me.Member!, all));
         var from = new DateTimeOffset(weekStart.ToDateTime(TimeOnly.MinValue), WorkCalendar.Zone(ws).GetUtcOffset(weekStart.ToDateTime(TimeOnly.MinValue))).ToUniversalTime(); var to = from.AddDays(7);
         var open = facts.Live.Where(t => t.Status != TaskStatus.Done);
         // Totals and tasks only. Done and late counts per person stay out, so the summary can't turn into a ranking.

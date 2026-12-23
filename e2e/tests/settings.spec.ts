@@ -136,6 +136,7 @@ test('members cannot open admin-only settings', async ({ page }) => {
 })
 
 test('a festival brings its animated scene, which can be paused and stays paused', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }) // the pause button is only there when things move
   const t = await seedTeam('festival')
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
   await t.owner.call('POST', '/holidays', { name: 'Diwali', date: today, officeId: null, isDayOff: true, festivalKey: 'diwali' })

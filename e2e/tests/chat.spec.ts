@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import fs from 'node:fs'
-import { newPerson, seedTeam, signInUI } from './helpers'
+import { Api, newPerson, seedTeam, signInUI } from './helpers'
 
 async function twoPeople(page: any, browser: any, name: string) {
   const t = await seedTeam(name)
@@ -91,22 +91,68 @@ test('chat: emoji, stickers, reactions, edits, typing and pictures arrive live',
   await expect(other.getByRole('img', { name: 'screen.png' })).toBeVisible()
 })
 
-test('chat: a Google Meet call reaches everyone, from the chat or the project', async ({ page, browser }) => {
+test('chat: without Google set up, a pasted Meet link still reaches everyone', async ({ page, browser }) => {
   const { t, other } = await twoPeople(page, browser, 'call')
+  await page.route('**/api/meet', r => (r.request().method() === 'GET' ? r.fulfill({ json: { configured: false, connected: false, ready: false } }) : r.continue()))
   await page.goto(`/tasks?project=${t.project.id}`)
   await page.getByRole('link', { name: 'Call team' }).click()
   const dialog = page.getByRole('dialog', { name: 'Call Mobile app' })
-  await expect(dialog.getByRole('link', { name: 'New meeting' })).toHaveAttribute('href', 'https://meet.google.com/new')
+  await expect(dialog.getByRole('link', { name: 'Start in Google Meet' })).toHaveAttribute('href', 'https://meet.new')
   await page.screenshot({ path: 'sweep/x-chat-call.png' })
-  await dialog.getByLabel('Google Meet link').fill('https://evil.test/abc-defg-hij'); await dialog.getByRole('button', { name: 'Share' }).click()
-  await expect(page.getByRole('status')).toContainText('Paste a Google Meet link')
-  await dialog.getByLabel('Google Meet link').fill('meet.google.com/abc-defg-hij'); await dialog.getByRole('button', { name: 'Share' }).click()
-  await expect(page.getByRole('link', { name: 'Join now' })).toHaveAttribute('href', 'https://meet.google.com/abc-defg-hij')
-  await expect(other.getByText('Karan started a call')).toBeVisible()
+  await dialog.getByLabel('Google Meet link').fill('https://evil.test/abc-defg-hij'); await dialog.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.toast')).toContainText('Paste a Google Meet link')
+  await dialog.getByLabel('Google Meet link').fill('meet.google.com/abc-defg-hij'); await dialog.getByRole('button', { name: 'Send' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(other.locator('.call-card').getByRole('link', { name: 'Join' })).toHaveAttribute('href', 'https://meet.google.com/abc-defg-hij')
   await other.goto('/notifications')
   await other.getByText(/started a call in Mobile app/).click()
   await expect(other).toHaveURL(/\/messages\?c=/)
-  await expect(other.getByRole('link', { name: 'Join', exact: true })).toBeVisible()
+  await expect(other.locator('.call-card').getByRole('link', { name: 'Join' })).toBeVisible()
+})
+
+test('chat: the owner connects Google once, then one press on Call rings everyone on any page', async ({ page, browser, context }) => {
+  test.setTimeout(150_000) // three people and an extra tab
+  const boss = await newPerson(browser), { t, other } = await twoPeople(page, browser, 'ring')
+  await Api.signUp('boss@e2e.test', 'Boss', 'Product owners').catch(() => {})
+  await signInUI(boss, 'boss@e2e.test', undefined, '/admin/controls')
+  const card = boss.getByRole('region', { name: 'Google Meet calls' }).or(boss.locator('section', { has: boss.getByRole('heading', { name: 'Google Meet calls' }) })).first()
+  await card.getByRole('button', { name: /Connect Google|Reconnect/ }).click()
+  await expect(boss.locator('.toast')).toContainText('Google connected'); await expect(boss).toHaveURL(/\/admin\/controls$/)
+  await expect(card.getByText('Connected', { exact: true })).toBeVisible()
+  await card.getByRole('button', { name: 'Test' }).click()
+  await expect(boss.locator('.toast')).toContainText('It works')
+  await boss.screenshot({ path: 'sweep/x-meet-admin.png' })
+
+  try {
+    // A teammate is somewhere else in the app; the caller starts from the project page.
+    await context.route('https://meet.google.com/**', r => r.fulfill({ contentType: 'text/html', body: '<h1>Meet</h1>' }))
+    await other.goto('/time'); await other.waitForTimeout(1500)
+    await page.goto(`/tasks?project=${t.project.id}`); await page.waitForTimeout(1000)
+    const opened = context.waitForEvent('page')
+    await page.getByRole('link', { name: 'Call team' }).click()
+    const tab = await opened
+    await expect(tab).toHaveURL(/^https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}$/)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.locator('.call-card')).toContainText('Call started')
+    await expect(page.locator('.ring')).toHaveCount(0)
+    const ring = other.locator('.ring')
+    await expect(ring).toContainText('Karan Mehta is calling'); await expect(ring).toContainText('Mobile app')
+    expect(await ring.getByRole('link', { name: 'Join' }).getAttribute('href')).toBe(tab.url())
+    await page.screenshot({ path: 'sweep/x-meet-caller.png' }); await other.screenshot({ path: 'sweep/x-meet-ring.png' })
+    await other.setViewportSize({ width: 390, height: 780 }); await other.screenshot({ path: 'sweep/x-meet-ring-phone.png' }); await other.setViewportSize({ width: 1440, height: 900 })
+    await ring.getByRole('button', { name: 'Dismiss' }).click(); await expect(ring).toHaveCount(0)
+    // Pressing Call in the chat straight after joins the same call instead of starting a second one.
+    const again = context.waitForEvent('page')
+    await page.getByRole('button', { name: 'Call Mobile app' }).click()
+    await expect(await again).toHaveURL(tab.url()); await expect(page.locator('.call-card')).toHaveCount(1)
+    // An address alone never starts a call.
+    await page.goto(`/messages?p=${t.project.id}&call=1`)
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Start call' })).toBeVisible()
+  } finally {
+    await card.getByRole('button', { name: 'Disconnect' }).click()
+    await boss.getByRole('dialog').getByRole('button', { name: 'Disconnect' }).click()
+    await expect(card.getByText('Not connected')).toBeVisible()
+  }
 })
 
 test('chat: the page fits the window, stays at the newest message, and never jumps while reading', async ({ page }) => {

@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ApiError, patch, post } from './api'
+import { api, ApiError, patch, post } from './api'
 import { Checkbox, DatePicker, NumberField, Select } from './controls'
 import { changed, STATUS_LABEL, todayIso, useAction, useData, useToast } from './lib'
 import { useMemberOptions } from './popups'
@@ -24,24 +24,31 @@ export function useSuggestion<T>() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const { reload } = useAi()
+  const now = useRef<AbortController | null>(null)
   const ask = async (path: string, body?: unknown): Promise<T | undefined> => {
+    now.current?.abort()
+    const mine = (now.current = new AbortController())
     setBusy(true); setError('')
-    try { const r = await post<T>('/ai' + path, body); setData(r); return r }
-    catch (e) { setError(e instanceof ApiError ? e.message : 'Network problem. Check your connection and try again.') }
-    finally { setBusy(false); reload() }
+    try { const r = await api<T>('/ai' + path, { method: 'POST', json: body ?? {}, signal: mine.signal }); if (now.current === mine) { setData(r); return r } }
+    catch (e) { if (now.current === mine) setError(mine.signal.aborted ? 'Stopped. Nothing was changed.' : e instanceof ApiError ? e.message : 'Network problem. Check your connection and try again.') }
+    finally { if (now.current === mine) setBusy(false); reload() }
   }
-  return { data, setData, error, busy, ask }
+  const stop = () => now.current?.abort()
+  return { data, setData, error, busy, ask, stop }
 }
 
 /* ---------------- Small parts ---------------- */
-export function Thinking({ what }: { what: string }) {
+/** Shown while an answer is on its way, always with a way out. */
+export function Thinking({ what, stop }: { what: string; stop?: () => void }) {
   const [slow, setSlow] = useState(false)
   useEffect(() => { const t = setTimeout(() => setSlow(true), 8000); return () => clearTimeout(t) }, [])
-  return <div className="card thinking" role="status"><span className="dots" aria-hidden="true"><i /><i /><i /></span><span>{what}{slow && <span className="small muted"> This can take up to a minute.</span>}</span></div>
+  return <div className="card thinking" role="status"><span className="dots" aria-hidden="true"><i /><i /><i /></span><span>{what}{slow && <span className="small muted"> This can take up to a minute.</span>}</span>{stop && <button type="button" className="btn small ghost ai-stop" onClick={stop}><Icon name="stop" size={14} />Stop</button>}</div>
 }
 export function Trouble({ text, retry }: { text: string; retry?: () => void }) {
   return <div className="card yellow spread" role="alert"><span style={{ minWidth: 0, flex: '1 1 220px' }}>{text}</span>{retry && <button className="btn small" onClick={retry}>Try again</button>}</div>
 }
+/** On everything the model wrote, so nobody takes it for a colleague's words. */
+export const AiTag = () => <span className="ai-tag"><Icon name="spark" size={13} />AI suggestion</span>
 export function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
   const toast = useToast()
   return <button type="button" className="btn small ghost" onClick={() => navigator.clipboard.writeText(text).then(() => toast('Copied.'), () => toast("Your browser didn't allow copying. Select the text instead.", true))}>{label}</button>
@@ -84,7 +91,7 @@ export function DraftPreview({ drafts, project, onCreated }: { drafts: TaskDraft
     changed(); onCreated(tasks.length)
   }, `${kept.length} task${kept.length === 1 ? '' : 's'} created.`)
 
-  return <Section title="Check before you create" action={<button type="button" className="btn small ghost" onClick={() => setRows(r => r.map(x => ({ ...x, keep: kept.length < rows.length })))}>{kept.length < rows.length ? 'Select all' : 'Select none'}</button>}>
+  return <Section title="Check before you create" action={<span className="chips ai-head"><AiTag /><button type="button" className="btn small ghost" onClick={() => setRows(r => r.map(x => ({ ...x, keep: kept.length < rows.length })))}>{kept.length < rows.length ? 'Select all' : 'Select none'}</button></span>}>
     <p className="muted ai-lead">Nothing exists yet. Change what you like and untick what you don't need.</p>
     {drafts.note && <div className="card lavender">{drafts.note}</div>}
     {rows.map((r, i) => { const late = !!r.startDate && !!r.dueDate && r.dueDate < r.startDate, waits = r.after.filter(a => rows[a]?.keep); return <div key={i} className={'card draft-row' + (r.keep ? '' : ' off')}>
@@ -118,7 +125,7 @@ const HELP: Record<Help, { title: string; busy: string; path: string }> = {
   summary: { title: 'Comments in short', busy: 'Reading the comments.', path: 'summary' },
 }
 export function TaskHelper({ taskId, help, hasDescription, onClose, onSaved }: { taskId: string; help: Help; hasDescription: boolean; onClose: () => void; onSaved: () => void }) {
-  const { data, error, busy: asking, ask } = useSuggestion<{ steps?: string[]; description?: string; summary?: string; decisions?: string[]; open?: string[] }>()
+  const { data, error, busy: asking, ask, stop } = useSuggestion<{ steps?: string[]; description?: string; summary?: string; decisions?: string[]; open?: string[] }>()
   const [steps, setSteps] = useState<{ text: string; keep: boolean }[]>([])
   const [text, setText] = useState('')
   const { run, busy } = useAction()
@@ -136,7 +143,8 @@ export function TaskHelper({ taskId, help, hasDescription, onClose, onSaved }: {
     {help === 'description' && <button className="btn" disabled={busy || !text.trim()} onClick={() => save(() => patch(`/tasks/${taskId}`, { description: text }), 'Description saved.')}>Use this</button>}
     {help === 'summary' && <button className="btn" disabled={busy} onClick={() => save(() => post(`/tasks/${taskId}/comments`, { body: 'Summary so far\n' + all }), 'Comment added.')}>Add as a comment</button>}
   </>}>
-    <div className="helper-box">{error && !asking ? <Trouble text={error} retry={start} /> : asking || !data ? <Thinking what={HELP[help].busy} /> : <>
+    <div className="helper-box">{error && !asking ? <Trouble text={error} retry={start} /> : asking || !data ? <Thinking what={HELP[help].busy} stop={stop} /> : <>
+      <AiTag />
       {help === 'steps' && steps.map((s, i) => <div key={i} className="draft-head">
         <Checkbox checked={s.keep} label={`Keep ${s.text}`} onChange={keep => setSteps(l => l.map((x, n) => (n === i ? { ...x, keep } : x)))} />
         <textarea className="textarea" rows={1} value={s.text} maxLength={200} disabled={!s.keep} aria-label={`Step ${i + 1}`} onChange={e => setSteps(l => l.map((x, n) => (n === i ? { ...x, text: e.target.value } : x)))} /></div>)}
@@ -152,19 +160,27 @@ export function TaskHelper({ taskId, help, hasDescription, onClose, onSaved }: {
 
 /* ---------------- The week, for leads ---------------- */
 const PARTS: [keyof WeekSummary, string, string][] = [['moved', 'What moved', 'mint'], ['stuck', 'What is stuck', 'coral'], ['risks', 'Risks', 'yellow'], ['next', 'Suggested next steps', 'lavender']]
-export function WeekPanel({ weekStart }: { weekStart: string }) {
-  const { data, error, busy, ask } = useSuggestion<WeekSummary>()
+/** `go` starts it at once, for a button elsewhere on the page; `onGone` says it was heard. */
+export function WeekPanel({ weekStart, go, onGone, bare }: { weekStart: string; go?: boolean; onGone?: () => void; bare?: boolean }) {
+  const { data, error, busy, ask, stop } = useSuggestion<WeekSummary>()
+  const box = useRef<HTMLDivElement>(null)
   const start = () => ask(`/week?weekStart=${weekStart}`)
+  useEffect(() => {
+    if (!go) return
+    onGone?.(); box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    if (!busy) start()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [go])
   const line = (l: WeekLine) => `- ${l.text}${l.tasks.length ? ` (${l.tasks.map(t => t.key).join(', ')})` : ''}`
   const text = data ? PARTS.filter(([k]) => data[k].length).map(([k, title]) => `${title}\n${data[k].map(line).join('\n')}`).join('\n\n') : ''
-  return <Section title="Written summary" white action={data ? <span className="chips"><CopyButton text={text} /><button type="button" className="btn small ghost" disabled={busy} onClick={start}>{busy ? 'Writing…' : 'Write again'}</button></span> : undefined}>
+  return <div ref={box} className="ai-week"><Section title="Written summary" white action={data ? <span className="chips ai-head"><AiTag /><CopyButton text={text} /><button type="button" className="btn small ghost" disabled={busy} onClick={start}>{busy ? 'Writing…' : 'Write again'}</button></span> : undefined}>
     {error && !busy && <Trouble text={error} retry={start} />}
-    {busy && !data ? <Thinking what="Reading the week." /> : error && !data ? null : !data ? <>
+    {busy && !data ? <Thinking what="Reading the week." stop={stop} /> : error && !data ? null : !data ? <>
       <p style={{ margin: 0 }}>What moved, what is stuck, the risks and what to do next, in a few lines you can share. It covers the work, not how people performed.</p>
       <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={start}>Write a summary</button></> :
       <div className={'week-parts' + (busy ? ' ai-old' : '')}>{PARTS.filter(([k]) => data[k].length).map(([k, title, tone]) => <div key={k} className={`card ${tone}`}><h3>{title}</h3>
         <ul className="plain">{data[k].map((l, i) => <li key={i}>{l.text} {l.tasks.map(t => <Link key={t.id} to={`/tasks/${t.id}`} title={t.title} className="small key">{t.key}</Link>)}</li>)}</ul></div>)}</div>}
-    <AiNote />
-  </Section>
+    {!bare && <AiNote />}
+  </Section></div>
 }
 

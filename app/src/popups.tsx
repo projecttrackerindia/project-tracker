@@ -1,8 +1,8 @@
-import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { post, put } from './api'
 import { useAi } from './ai'
-import { Checkbox, DatePicker, Dot, NumberField, Segmented, Select } from './controls'
+import { Checkbox, DatePicker, Dot, matches, NumberField, Segmented, Select } from './controls'
 import { changed, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory, useToast } from './lib'
 import type { Priority, Project, Task } from './types'
 import { Avatar, Empty, Field, Icon, Loading, Modal } from './ui'
@@ -34,12 +34,13 @@ export function CreateProvider({ children }: { children: ReactNode }) {
 }
 
 /* ---------------- Shared option lists ---------------- */
-export const projectOptions = (projects: Project[]) => projects.map(p => ({ value: p.id, label: p.name, hint: p.key, icon: <Dot color={p.color} /> }))
+export const projectOptions = (projects: Project[]) => projects.map(p => ({ value: p.id, label: p.name, tag: p.key, kind: 'project' as const, icon: <Dot color={p.color} /> }))
 /** People as dropdown options with their picture. Pass `none` to add an "everyone / no one" choice first. */
 export function useMemberOptions(none?: string) {
   const { members } = useDirectory()
-  return useMemo(() => [...(none ? [{ value: '', label: none }] : []), ...members.map(m => ({
-    value: m.id, label: m.name, hint: m.status === 'Invited' ? 'Invited' : m.title || undefined, icon: <Avatar name={m.name} color={m.avatarColor} size={24} /> }))], [members, none])
+  const { me } = useAuth()
+  return useMemo(() => [...(none ? [{ value: '', label: none }] : []), ...[...members.filter(m => m.id === me?.memberId), ...members.filter(m => m.id !== me?.memberId)].map(m => ({
+    value: m.id, label: m.name, kind: 'person' as const, hint: m.status === 'Invited' ? 'Invited' : m.id === me?.memberId ? 'You' : m.title || undefined, icon: <Avatar name={m.name} color={m.avatarColor} size={24} /> }))], [members, none, me?.memberId])
 }
 
 /* ---------------- Task ---------------- */
@@ -106,7 +107,11 @@ function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectIn
   const people = useMemberOptions()
   const { members } = useDirectory()
   const [q, setQ] = useState('')
-  const team = members.filter(m => m.id !== v.leadMemberId && (!q || m.name.toLowerCase().includes(q.toLowerCase())))
+  // Whoever is already in comes first. The order is settled when the search changes, so nobody moves under the pointer.
+  const picked = useRef(v.memberIds)
+  useEffect(() => { picked.current = v.memberIds })
+  const order = useMemo(() => { const has = new Set(picked.current), all = matches(members, q, m => `${m.name} ${m.title}`); return [...all.filter(m => has.has(m.id)), ...all.filter(m => !has.has(m.id))] }, [members, q])
+  const team = order.filter(m => m.id !== v.leadMemberId), some = team.slice(0, 40)
   return <>
     <Field label="Project name">{i => <input id={i} className="input big" value={v.name} onChange={e => set({ name: e.target.value })} required maxLength={120} autoFocus placeholder="e.g. Mobile app v2" />}</Field>
     <Field label="Goal" hint="One sentence: what does done look like?">{i => <textarea id={i} className="textarea short" value={v.goal} onChange={e => set({ goal: e.target.value })} maxLength={300} />}</Field>
@@ -118,11 +123,12 @@ function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectIn
     </div>
     <div className="field"><span className="label">Colour</span><div className="swatches">{COLORS.map(([c, n]) => <button key={c} type="button" aria-label={n} title={n} aria-pressed={v.color.toUpperCase() === c} style={{ background: c }} onClick={() => set({ color: c })}>{v.color.toUpperCase() === c && <Icon name="check" size={16} />}</button>)}</div></div>
     <div className="field"><div className="spread"><span className="label">Team <span className="muted" style={{ fontWeight: 500 }}>· {v.memberIds.filter(x => x !== v.leadMemberId).length} added</span></span>
-      {members.length > 8 && <input className="input" style={{ width: 200, height: 36 }} placeholder="Find a person" aria-label="Find a person" value={q} onChange={e => setQ(e.target.value)} />}</div>
+      {members.length > 6 && <input className="input pick-find" placeholder="Find a person" aria-label="Find a person" value={q} onChange={e => setQ(e.target.value)} />}</div>
       {members.length <= 1 ? <p className="small muted" style={{ margin: 0 }}>No one else yet. <Link to="/settings/team">Invite your team</Link>.</p>
-        : <div className="people-pick">{team.map(m => { const on = v.memberIds.includes(m.id); return (
+        : <div className="people-pick">{some.map(m => { const on = v.memberIds.includes(m.id); return (
           <button key={m.id} type="button" role="checkbox" aria-checked={on} aria-label={m.name} className={on ? 'on' : ''} onClick={() => set({ memberIds: on ? v.memberIds.filter(x => x !== m.id) : [...v.memberIds, m.id] })}>
-            <Avatar name={m.name} color={m.avatarColor} size={26} /><span>{m.name}</span>{on && <Icon name="check" size={15} />}</button>) })}</div>}
+            <Avatar name={m.name} color={m.avatarColor} size={26} /><span>{m.name}</span>{on && <Icon name="check" size={15} />}</button>) })}
+          {team.length > some.length && <p className="small muted">{team.length - some.length} more. Type a name to find them.</p>}{!team.length && <p className="small muted">No one matches “{q.trim()}”.</p>}</div>}
       <span className="hint">They see the project and join its chat. You can change this later.</span></div>
   </>
 }
@@ -143,7 +149,7 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
       <form id="project-form" className="stack" style={{ gap: 18 }} onSubmit={e => {
         e.preventDefault()
         const plan = (e.nativeEvent as SubmitEvent).submitter?.id === 'plan-it'
-        run(async () => { const p = await post<Project>('/projects', body(v)); changed(); onClose(); nav(plan ? `/assistant?do=plan&project=${p.id}` : `/tasks?project=${p.id}`) }, plan ? 'Project created.' : 'Project created. Add its first tasks.')
+        run(async () => { const p = await post<Project>('/projects', body(v)); changed(); onClose(); if (plan || window.location.pathname !== '/welcome') nav(plan ? `/assistant?do=plan&project=${p.id}` : `/tasks?project=${p.id}`) /* the welcome page ticks it off and shows the next step */ }, plan ? 'Project created.' : 'Project created. Add its first tasks.')
       }}><ProjectFields v={v} set={x => setV(o => ({ ...o, ...x }))} /></form>
     </Modal>
   )

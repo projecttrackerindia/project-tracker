@@ -21,62 +21,75 @@ public static class InsightEndpoints
             var today = WorkCalendar.Today(ws, clock);
             var weekStart = WorkCalendar.WeekStart(today);
             var all = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
-            var visible = all.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all)).ToList();
-            var week = await hours.WeekAsync(ws, visible, weekStart, ct);
+            var may = HoursPrivacy.Visible(ws, me.Member!, all);
+            var visible = all.Where(m => may.Contains(m.Id)).ToList();
+            var everyone = await hours.WeekAsync(ws, all, weekStart, ct);
+            var week = visible.ToDictionary(m => m.Id, m => everyone[m.Id]);
 
-            var overdue = await WorkEndpoints.ToDtosAsync(db, me, db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate < today)
-                .OrderBy(t => t.DueDate), today, ct);
-            var dueWeek = await db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= weekStart.AddDays(6))
-                .OrderBy(t => t.DueDate).Select(t => t.DueDate).ToListAsync(ct);
-            var projects = await WorkEndpoints.ProjectDtosAsync(db, db.Projects.Where(p => p.ArchivedAt == null).OrderBy(p => p.EndDate), today, ct);
-            var report = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct), visible.Select(v => v.Id).ToHashSet());
+            var late = db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate < today);
+            var overdueCount = await late.CountAsync(ct);
+            var overdue = await WorkEndpoints.ToDtosAsync(db, me, late.OrderBy(t => t.DueDate).ThenBy(t => t.Id).Take(3), today, ct);
+            var weekEnd = weekStart.AddDays(6);
+            var due = db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= weekEnd);
+            var dueCount = await due.CountAsync(ct);
+            var nextDue = await due.MinAsync(t => t.DueDate, ct);
+            // The page shows the few that need a look, and the count says how many there are. What ends soonest comes first, finished projects last.
+            var active = db.Projects.Where(p => p.ArchivedAt == null);
+            var projectCount = await active.CountAsync(ct);
+            var projects = (await WorkEndpoints.ProjectDtosAsync(db, active.OrderBy(p => p.EndDate < today && db.Tasks.Any(t => t.ProjectId == p.Id) && !db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done))
+                .ThenBy(p => p.EndDate).ThenBy(p => p.Name).Take(50), today, ct));
+            var report = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct, (all, everyone)), may);
 
-            var running = await db.RunningTimers.AsNoTracking().Join(db.Tasks, r => r.TaskId, t => t.Id, (r, t) => new { r.MemberId, t.Title }).ToListAsync(ct);
-            var inProgress = await db.Tasks.AsNoTracking().Where(t => t.Status == TaskStatus.InProgress && t.AssigneeMemberId != null)
-                .OrderByDescending(t => t.UpdatedAt).Select(t => new { t.AssigneeMemberId, t.Title }).ToListAsync(ct);
-            var openCounts = await db.Tasks.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.AssigneeMemberId != null)
+            var busiest = visible.OrderByDescending(m => week[m.Id].Overtime).ThenByDescending(m => week[m.Id].Logged).Take(50).ToList();
+            var shown = busiest.Select(m => m.Id).ToList();
+            var running = (await db.RunningTimers.AsNoTracking().Where(r => shown.Contains(r.MemberId)).Join(db.Tasks, r => r.TaskId, t => t.Id, (r, t) => new { r.MemberId, t.Title }).ToListAsync(ct)).ToLookup(r => r.MemberId, r => r.Title);
+            var inProgress = (await db.Tasks.AsNoTracking().Where(t => t.Status == TaskStatus.InProgress && t.AssigneeMemberId != null && shown.Contains(t.AssigneeMemberId.Value))
+                .OrderByDescending(t => t.UpdatedAt).Select(t => new { t.AssigneeMemberId, t.Title }).ToListAsync(ct)).ToLookup(t => t.AssigneeMemberId, t => t.Title);
+            var openCounts = await db.Tasks.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.AssigneeMemberId != null && shown.Contains(t.AssigneeMemberId.Value))
                 .GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-            var team = visible.Select(m => new
+            var team = busiest.Select(m => new
             {
                 memberId = m.Id, name = m.User!.Name,
-                working = running.FirstOrDefault(r => r.MemberId == m.Id)?.Title ?? inProgress.FirstOrDefault(t => t.AssigneeMemberId == m.Id)?.Title,
-                timerRunning = running.Any(r => r.MemberId == m.Id),
+                working = running[m.Id].FirstOrDefault() ?? inProgress[m.Id].FirstOrDefault(),
+                timerRunning = running.Contains(m.Id),
                 hours = week[m.Id].Logged, expected = week[m.Id].Expected, overtime = week[m.Id].Overtime,
                 openTasks = openCounts.GetValueOrDefault(m.Id),
-            }).OrderByDescending(x => x.overtime).ThenByDescending(x => x.hours).ToList();
+            }).ToList();
 
             // "Needs you today": items with a one-tap action.
             var needs = new List<object>();
-            foreach (var t in team.Where(t => t.overtime))
+            var over = week.Values.Count(w => w.Overtime);
+            foreach (var t in team.Where(t => t.overtime).Take(over > 3 ? 2 : 3))
                 needs.Add(new { kind = "overload", tone = "coral", text = $"{t.name.Split(' ')[0]} logged {t.hours:0.##}h with {t.openTasks} tasks open.", action = "Review their tasks", link = $"/tasks?assignee={t.memberId}" });
+            if (over > 3) needs.Add(new { kind = "overload", tone = "coral", text = $"{over - 2} more people logged more than the overtime line.", action = "See team hours", link = me.IsLeadOrAbove ? "/time?tab=team" : "/report" });
             var sheetsToReview = await db.Timesheets.AsNoTracking().Where(s => s.Status == TimesheetStatus.Submitted && s.ReviewerMemberId == me.Id).CountAsync(ct);
             if (sheetsToReview > 0) needs.Add(new { kind = "timesheets", tone = "yellow", text = $"{sheetsToReview} timesheet{(sheetsToReview == 1 ? " waits" : "s wait")} for your approval.", action = "Review now", link = "/time" });
             var leaveToDecide = await db.LeaveRequests.AsNoTracking().CountAsync(l => l.Status == LeaveStatus.Pending && l.ApproverMemberId == me.Id, ct);
             if (leaveToDecide > 0) needs.Add(new { kind = "leave", tone = "yellow", text = $"{leaveToDecide} leave request{(leaveToDecide == 1 ? " waits" : "s wait")} for you.", action = "Decide", link = "/leave" });
             if (me.IsLeadOrAbove)
             {
-                var missing = report.People.Where(p => visible.Any(v => v.Id == p.MemberId) && p.Timesheet is "Draft" or "Returned"
+                var missing = report.People.Where(p => may.Contains(p.MemberId) && p.Timesheet is "Draft" or "Returned"
                     && today.DayOfWeek >= ws.TimesheetDueDay && p.Expected > 0).ToList();
                 if (missing.Count > 0)
                 {
-                    var due = (await TimeEndpoints.RemindersAsync(db, ws, me, weekStart, hours, clock, ct)).Due;
-                    needs.Add(new { kind = "missing", tone = "yellow", text = $"{string.Join(" and ", missing.Take(3).Select(p => p.Name.Split(' ')[0]))} haven't sent timesheets.", action = "Send reminder", link = "/time",
-                        remind = missing.Where(p => due.Contains(p.MemberId)).Select(p => p.MemberId) });
+                    var remind = (await TimeEndpoints.RemindersAsync(db, ws, me, weekStart, hours, clock, ct)).Due;
+                    needs.Add(new { kind = "missing", tone = "yellow", text = missing.Count > 3 ? $"{missing.Count} people haven't sent timesheets." : $"{string.Join(" and ", missing.Select(p => p.Name.Split(' ')[0]))} haven't sent timesheets.", action = "Send reminder", link = "/time",
+                        remind = missing.Where(p => remind.Contains(p.MemberId)).Select(p => p.MemberId) });
                 }
             }
 
-            var headline = overdue.Count > 0
-                ? $"{overdue.Count} task{(overdue.Count == 1 ? " is" : "s are")} late." + (team.FirstOrDefault(t => t.overtime) is { } o ? $" {o.name.Split(' ')[0]} needs help." : "")
+            var headline = overdueCount > 0
+                ? $"{overdueCount} task{(overdueCount == 1 ? " is" : "s are")} late." + (team.FirstOrDefault(t => t.overtime) is { } o ? $" {o.name.Split(' ')[0]} needs help." : "")
                 : team.Any(t => t.overtime) ? $"Nothing late. {team.First(t => t.overtime).name.Split(' ')[0]} is overloaded." : "Nothing late. A calm week.";
 
             return Results.Ok(new
             {
                 today, weekStart, headline, summary = report.Summary,
-                overdueCount = overdue.Count, oldestOverdueDays = overdue.Select(t => t.DaysLate).DefaultIfEmpty(0).Max(),
-                overdue = overdue.Take(3), dueThisWeek = dueWeek.Count, nextDue = dueWeek.FirstOrDefault(),
+                overdueCount, oldestOverdueDays = overdue.Select(t => t.DaysLate).DefaultIfEmpty(0).Max(),
+                overdue, dueThisWeek = dueCount, nextDue,
                 hours = week.Values.Sum(w => w.Logged), capacity = week.Values.Sum(w => w.Expected),
                 done = report.Done, doneDiff = report.Done - report.DoneLastWeek,
-                projects, team, needs,
+                projects, projectCount, team, teamCount = visible.Count, needs,
             });
         });
 
@@ -114,7 +127,7 @@ public static class InsightEndpoints
             var report = await reports.BuildAsync(ws, WorkCalendar.WeekStart(weekStart ?? today), today, ct);
             var all = await db.Members.AsNoTracking().ToListAsync(ct);
             // The preview shows only people this viewer may see.
-            report = WeeklyReportService.Restrict(report, all.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all)).Select(m => m.Id).ToHashSet());
+            report = WeeklyReportService.Restrict(report, HoursPrivacy.Visible(ws, me.Member!, all));
             return Results.Ok(new { report, html = WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? "") });
         });
 
@@ -125,7 +138,7 @@ public static class InsightEndpoints
             var today = WorkCalendar.Today(ws, clock);
             var report = await reports.BuildAsync(ws, WorkCalendar.WeekStart(today), today, ct);
             var email = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Email).FirstAsync(ct);
-            outbox.Queue(email, "[Test] Weekly report", WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? ""));
+            outbox.Queue(email, $"[Test] Weekly report for {ws.Name}", WeeklyReportService.RenderHtml(report, config["App:PublicUrl"] ?? ""));
             await db.SaveChangesAsync(ct);
             return Results.Accepted();
         }).RequireRateLimiting("heavy");

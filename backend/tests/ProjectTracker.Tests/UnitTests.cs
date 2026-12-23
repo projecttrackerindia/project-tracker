@@ -165,18 +165,48 @@ public class CsvTests
         var people = new List<PersonWeek> { new(Guid.NewGuid(), "Ananya Rao", 38.5m, 40, 6, 0, false, "Approved"), new(Guid.NewGuid(), "Karan <b>Mehta", 47, 40, 4, 2, true, "Submitted") };
         var report = new WeeklyReport(Guid.NewGuid(), "Acme & Sons", new DateOnly(2026, 12, 21), 85.5m, 80, 10, 7, 2, 3, people,
             [new("Offline cart sync", "Karan Mehta", new DateOnly(2026, 12, 29)), new("Payment retry rules for failed UPI payments", "Ananya Rao", new DateOnly(2026, 12, 31))], ["10 tasks were finished, 3 more than last week.", "2 are overdue."]);
-        var all = new Dictionary<string, string>
+        const string bad = "<script>alert(1)</script> Offline cart sync";
+        var day = new DateOnly(2026, 12, 29);
+        TaskLine Line(string title, string project = "Mobile app", string color = "#CDBEFF", int plus = 0, TaskPriority p = TaskPriority.Normal) => new(title, project, color, day.AddDays(plus), p, app + "/tasks/1");
+        var mails = new Dictionary<string, (string Subject, string Html)>
         {
-            ["1-sign-in"] = EmailTemplates.LoginCode("640042"),
-            ["2-welcome"] = EmailTemplates.Welcome("Prasanna", "Acme & Sons", app),
-            ["3-invitation"] = EmailTemplates.Invitation("Ananya Rao", "Acme & Sons", "Member", "karan@acme.in", app + "/sign-in?email=karan%40acme.in"),
-            ["4-new-task"] = EmailTemplates.Notification("assigned", "You have a new task: <script>alert(1)</script> Offline cart sync", "Mobile app \u00B7 due Tue 29 Dec", app + "/tasks/1"),
-            ["5-leave-request"] = EmailTemplates.Notification("approve-leave", "Karan Mehta asked for leave", "Mon 4 Jan \u2013 Wed 6 Jan", app + "/leave"),
-            ["6-leave-approved"] = EmailTemplates.Notification("leave-approved", "Your time off on 4 Jan is approved", "Enjoy your break!", app + "/leave"),
-            ["7-timesheet"] = EmailTemplates.Notification("timesheet-returned", "Your timesheet for 21 Dec was sent back", "Please add Thursday's hours.", app + "/my-work"),
-            ["8-reminder"] = EmailTemplates.Notification("timesheet-reminder", "Your timesheet is due at 4:00 PM", "Check your week and send it.", app + "/my-work"),
-            ["9-weekly-report"] = WeeklyReportService.RenderHtml(report, app),
+            ["01-sign-in-code"] = EmailTemplates.LoginCode("640042"),
+            ["02-sign-up-code"] = EmailTemplates.SignUpCode("640042"),
+            ["03-join-code"] = EmailTemplates.JoinCode("640042", "Acme & Sons"),
+            ["04-welcome"] = EmailTemplates.Welcome("Prasanna", "Acme & Sons", app),
+            ["05-joined"] = EmailTemplates.Joined("Meera", "Acme & Sons", "Ananya Rao", ["Website launch", "Mobile app"], 3, app),
+            ["06-member-joined"] = EmailTemplates.MemberJoined("Meera Nair", "Acme & Sons", app),
+            ["07-invitation"] = EmailTemplates.Invitation("Ananya Rao", "Acme & Sons", "Member", "karan@acme.in", app + "/sign-in?email=karan%40acme.in"),
+            ["08-invitation-reminder"] = EmailTemplates.Invitation("Ananya Rao", "Acme & Sons", "Member", "karan@acme.in", app + "/sign-in?email=karan%40acme.in", reminder: true),
+            ["09-project"] = EmailTemplates.ProjectAdded("Website launch", "#8DE5BE", "Sell online before Pongal", "Ananya Rao", day, day.AddDays(20), "Ananya Rao", false, app + "/board"),
+            ["10-project-lead"] = EmailTemplates.ProjectAdded("Website launch", "#F7A8D0", "", "Karan Mehta", null, day, "Ananya Rao", true, app + "/board"),
+            ["11-new-task"] = EmailTemplates.TasksGiven([Line(bad, p: TaskPriority.High)], ["Ananya Rao"], app),
+            ["12-new-tasks"] = EmailTemplates.TasksGiven([Line("Build the contact form"), Line("Payment retry rules for failed UPI payments, with a clear message for the customer", "Website launch", "#FFD54A", 3, TaskPriority.High), Line("Test on phones", "Website launch", "#FFD54A", 9)], ["Ananya Rao", "Karan Mehta"], app),
+            ["13-comment"] = EmailTemplates.Comments(Line("Build the contact form"), ["Karan Mehta", "Ananya Rao"], 3, false),
+            ["14-mention"] = EmailTemplates.Comments(Line("Build the contact form"), ["Karan Mehta"], 1, true),
+            ["15-daily-list"] = EmailTemplates.Digest("Meera", day, [new("Late", EmailTemplates.Coral, [Line("Write the homepage text", plus: -3)], 2), new("Due today", EmailTemplates.Yellow, [Line("Build the contact form", p: TaskPriority.High), Line("Call the printer", "Website launch", "#FFD54A")], 0), new("Due tomorrow", EmailTemplates.Lavender, [Line("Test on phones", plus: 1)], 0)], app),
+            ["16-paid"] = EmailTemplates.Paid("Acme & Sons", "Team", 12, "yearly", 3382000, new DateTimeOffset(2027, 12, 23, 0, 0, 0, TimeSpan.Zero), app),
+            ["17-payment-failed"] = EmailTemplates.PaymentFailed("Acme & Sons", "Team", false, new DateTimeOffset(2026, 12, 27, 0, 0, 0, TimeSpan.Zero), app),
+            ["18-plan-stopped"] = EmailTemplates.PaymentFailed("Acme & Sons", "Team", true, new DateTimeOffset(2026, 12, 27, 0, 0, 0, TimeSpan.Zero), app),
+            ["19-leave-request"] = ("", EmailTemplates.Notification("approve-leave", "Karan Mehta asked for time off", "Mon 4 Jan \u2013 Wed 6 Jan", app + "/leave")),
+            ["20-leave-approved"] = ("", EmailTemplates.Notification("leave-approved", "Your time off on 4 Jan is approved", "Mon 4 Jan", app + "/leave")),
+            ["21-leave-declined"] = ("", EmailTemplates.Notification("leave-declined", "Your time off on 4 Jan was declined", "Mon 4 Jan. There is a note for you in the app.", app + "/leave")),
+            ["22-timesheet-to-approve"] = ("", EmailTemplates.Notification("approve-timesheet", "Karan Mehta sent their timesheet: 38.5 hours", "Week of 21 Dec", app + "/time")),
+            ["23-timesheet-approved"] = ("", EmailTemplates.Notification("timesheet-approved", "Your timesheet for 21 Dec is approved", "21 Dec to 27 Dec", app + "/my-work")),
+            ["24-timesheet-returned"] = ("", EmailTemplates.Notification("timesheet-returned", "Your timesheet for 21 Dec was sent back", "Read the note in the app, fix your week and send it again.", app + "/my-work")),
+            ["25-timesheet-reminder"] = ("", EmailTemplates.Notification("timesheet-reminder", "Your timesheet is due at 4:00 PM", "Check your week and send it.", app + "/my-work")),
+            ["26-privacy"] = ("", EmailTemplates.Notification("privacy", "A team member asked to delete their data", "Please act on it within 30 days.", app + "/settings")),
+            ["27-weekly-report"] = ("", WeeklyReportService.RenderHtml(report, app)),
         };
+        // The ones a person can turn off carry the links for it, as when they are really sent.
+        var all = mails.ToDictionary(m => m.Key, m => string.CompareOrdinal(m.Key, "09") >= 0 && !m.Key.Contains("pa") && !m.Key.Contains("plan") && !m.Key.Contains("privacy")
+            ? EmailTemplates.WithChoices(m.Value.Html, EmailTopic.Tasks, app + "/unsubscribe?t=abc", app) : m.Value.Html);
+        Assert.Equal(mails.Values.Count(m => m.Subject.Length > 0), mails.Values.Where(m => m.Subject.Length > 0).Select(m => m.Subject).Distinct().Count());
+        Assert.All(mails.Values, m => Assert.DoesNotContain("640042", m.Subject));
+        Assert.All(new[] { "01-sign-in-code", "02-sign-up-code", "03-join-code" }, k => { Assert.Contains("code", mails[k].Subject); Assert.Matches("letter-spacing:8px\">640042<", mails[k].Html); });
+        Assert.Contains("create your Project Tracker account", mails["02-sign-up-code"].Subject);
+        Assert.Contains("\u20B933,820", EmailTemplates.PlainText(all["16-paid"]));
+        Assert.Equal("\u20B91,20,00,500.50", EmailTemplates.Rupees(1200050050));
         var folder = Environment.GetEnvironmentVariable("EMAIL_PREVIEWS");
         foreach (var (name, html) in all)
         {
@@ -186,9 +216,10 @@ public class CsvTests
             Assert.Contains("support@projecttracker.in", html);
             var text = EmailTemplates.PlainText(html);
             Assert.DoesNotContain("style=", text); Assert.DoesNotContain("&nbsp;", text);
+            Assert.DoesNotContain("<!--", text);
             if (folder is not null) { File.WriteAllText(Path.Combine(folder, name + ".html"), html); File.WriteAllText(Path.Combine(folder, name + ".txt"), text); }
         }
-        Assert.Contains("640042", EmailTemplates.PlainText(all["1-sign-in"]));
-        Assert.Contains(app + "/tasks/1", EmailTemplates.PlainText(all["4-new-task"]));
+        Assert.Contains("640042", EmailTemplates.PlainText(all["01-sign-in-code"]));
+        Assert.Contains(app + "/tasks/1", EmailTemplates.PlainText(all["11-new-task"]));
     }
 }

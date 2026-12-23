@@ -4,8 +4,8 @@ import { chromium } from '@playwright/test'
 import pg from 'pg'
 import fs from 'node:fs'
 const OUT = process.env.UI_DIR ?? '/tmp/ui'; fs.mkdirSync(OUT, { recursive: true })
-const API = 'http://localhost:5081/api', APP = 'http://localhost:5174'
-const pool = new pg.Pool({ host: 'localhost', port: 5432, database: 'project_tracker_e2e', user: 'postgres', password: 'postgres', max: 2 })
+const API = (process.env.API_URL ?? 'http://localhost:5081') + '/api', APP = process.env.APP_URL ?? 'http://localhost:5174'
+const pool = new pg.Pool({ host: 'localhost', port: 5432, database: process.env.DB ?? 'project_tracker_e2e', user: 'postgres', password: 'postgres', max: 2 })
 const tag = Date.now().toString(36)
 const post = async (path, body, token) => { const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + await r.text()); const t = await r.text(); return t ? JSON.parse(t) : null }
 const code = async (email, after) => { for (let i = 0; i < 50; i++) { const r = await pool.query(`select "HtmlBody","CreatedAt" from "OutboxEmails" where "To"=$1 and "Subject" like '%code%' order by "CreatedAt" desc limit 1`, [email]); if (r.rows[0] && +new Date(r.rows[0].CreatedAt) > after) return /letter-spacing:8px">(\d{6})</.exec(r.rows[0].HtmlBody)[1]; await new Promise(r => setTimeout(r, 200)) } throw new Error('no code') }

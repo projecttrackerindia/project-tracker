@@ -6,6 +6,7 @@ import { MonthView } from '../calendar/Grid'
 import { DatePicker, Segmented, useConfirm } from '../controls'
 import { addDays, changed, firstName, fmtDate, LEAVE_LABEL, parseDate, shortDay, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { useCreate } from '../popups'
+import { useShown } from '../lists'
 import { Page } from '../Shell'
 import type { Leave as LeaveT, WorkspaceSettings } from '../types'
 import { Avatar, Empty, Field, Icon, Loading, Modal, Pill, Section } from '../ui'
@@ -13,6 +14,7 @@ import { Avatar, Empty, Field, Icon, Loading, Modal, Pill, Section } from '../ui
 const STATUS_TONE: Record<string, string> = { Pending: 'yellow', Approved: 'mint', Declined: 'coral', Cancelled: 'sand' }
 const TYPES = ['Leave', 'Sick', 'HalfDay', 'WorkFromHome'] as const
 const dates = (l: { startDate: string; endDate: string }) => `${shortDay(l.startDate)} ${fmtDate(l.startDate)}${l.endDate !== l.startDate ? ` – ${shortDay(l.endDate)} ${fmtDate(l.endDate)}` : ''}`
+const few = (names: (string | undefined)[]) => names.length > 6 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ')
 const days = (n: number) => plural(n, 'working day')
 
 export default function Leave() {
@@ -30,6 +32,7 @@ export default function Leave() {
   const mine = all.filter(l => l.memberId === me?.memberId)
   const coming = mine.filter(l => l.endDate >= today), past = mine.filter(l => l.endDate < today && l.startDate >= `${year}-01-01`).reverse()
   const away = all.filter(l => l.status === 'Approved' && l.endDate >= today && l.startDate <= addDays(today, 30))
+  const [someAway, moreAway] = useShown(away, 20, '', 'people'), [asks, moreAsks] = useShown(toDecide, 20, '', 'requests')
   const awayToday = away.filter(l => l.startDate <= today && l.type !== 'WorkFromHome')
   const taken = (types: string[]) => mine.filter(l => l.status === 'Approved' && types.includes(l.type) && l.startDate >= `${year}-01-01` && l.startDate <= today).reduce((n, l) => n + l.workingDays, 0)
   const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? `${params.get('month')}-01` : monthStart(today)
@@ -48,7 +51,7 @@ export default function Leave() {
       {!ready ? near.error ? <Empty title="We couldn't load this" action={<button className="btn" onClick={changed}>Try again</button>}>Check your connection.</Empty> : <div className="lv-grid"><Loading rows={3} /><Loading rows={2} /></div> : <div className="lv-grid">
         <div className="stack lv-col">
           {toDecide.length > 0 && <Section title="Waiting for you" action={<Pill tone="yellow">{toDecide.length}</Pill>}>
-            {toDecide.map(l => <Decide key={l.id} l={l} also={all.filter(x => x.status === 'Approved' && x.type !== 'WorkFromHome' && x.memberId !== l.memberId && x.startDate <= l.endDate && x.endDate >= l.startDate)} />)}
+            {asks.map(l => <Decide key={l.id} l={l} also={all.filter(x => x.status === 'Approved' && x.type !== 'WorkFromHome' && x.memberId !== l.memberId && x.startDate <= l.endDate && x.endDate >= l.startDate)} />)}{moreAsks}
           </Section>}
           <Section title="Your time off" white>
             <div className="lv-sums" aria-label={`Taken in ${year}`}>
@@ -67,9 +70,9 @@ export default function Leave() {
           </Section>
           <Section title="Away soon" action={<Link className="btn ghost small" to="/calendar?view=agenda&hide=tasks,projects">See in calendar</Link>}>
             {away.length === 0 && <p className="muted lv-none">No one is away in the next 30 days.</p>}
-            {away.length > 0 && <div className="lv-away">{away.map(l => { const m = byId(l.memberId); return (
+            {away.length > 0 && <div className="lv-away">{someAway.map(l => { const m = byId(l.memberId); return (
               <div key={l.id}><Avatar name={m?.name} color={m?.avatarColor} size={36} /><span className="lv-text"><b>{m?.name}</b><small>{LEAVE_LABEL[l.type]} · {dates(l)}</small></span>
-                {l.startDate <= today && <Pill tone={l.type === 'WorkFromHome' ? 'lavender' : 'pink'}>Today</Pill>}</div>) })}</div>}
+                {l.startDate <= today && <Pill tone={l.type === 'WorkFromHome' ? 'lavender' : 'pink'}>Today</Pill>}</div>) })}{moreAway}</div>}
           </Section>
         </div>
       </div>}
@@ -98,7 +101,7 @@ function Decide({ l, also }: { l: LeaveT; also: LeaveT[] }) {
     <div className="card lv-ask" role="group" aria-label={`${m?.name}, ${LEAVE_LABEL[l.type].toLowerCase()}, ${dates(l)}`}>
       <div className="lv-ask-who"><Avatar name={m?.name} color={m?.avatarColor} size={44} /><span className="lv-text"><b>{m?.name}</b><small>{LEAVE_LABEL[l.type]} · {days(l.workingDays)}</small></span><b className="lv-when">{dates(l)}</b></div>
       {l.reason && <p className="lv-reason">{l.reason}</p>}
-      {also.length > 0 && <p className="small muted lv-also">Also away then: {[...new Set(also.map(x => byId(x.memberId)?.name))].join(', ')}</p>}
+      {also.length > 0 && <p className="small muted lv-also">Also away then: {few([...new Set(also.map(x => byId(x.memberId)?.name))])}</p>}
       <div className="lv-answer"><input className="input" placeholder={`Note to ${name} (optional)`} aria-label={`Note to ${m?.name}`} value={note} maxLength={500} onChange={e => setNote(e.target.value)} />
         <button type="button" className="btn" disabled={busy} onClick={() => answer(true)}>Approve</button><button type="button" className="btn ghost" disabled={busy} onClick={() => answer(false)}>Decline</button></div>
     </div>
@@ -153,7 +156,7 @@ export function RequestModal({ day, onClose, onDone }: { day?: string; onClose: 
       </div>
       <div className={'lv-count' + (own ? ' bad' : '')} role="status"><b>{count}</b>
         <span>{own ? <>You already have {LEAVE_LABEL[own.type].toLowerCase()} on {dates(own)}</> : <>{count === 1 ? 'working day' : count === 0.5 ? 'of a working day' : 'working days'}{start !== end ? `, back on ${nextDay(end, works, holidays.filter(h => h.isDayOff && (!h.officeId || h.officeId === office)).map(h => h.date))}` : ''}</>}
-          <small>{own ? 'Pick other days, or cancel that one first.' : [free.length > 0 && `${free.map(h => h.name).join(', ')} not counted.`, count === 0 && 'These days are already free.', others.length > 0 && `Also away: ${others.join(', ')}.`, type === 'WorkFromHome' && 'Your hours target stays the same.'].filter(Boolean).join(' ') || (loaded ? 'No one else is away then.' : ' ')}</small></span></div>
+          <small>{own ? 'Pick other days, or cancel that one first.' : [free.length > 0 && `${free.map(h => h.name).join(', ')} not counted.`, count === 0 && 'These days are already free.', others.length > 0 && `Also away: ${few(others)}.`, type === 'WorkFromHome' && 'Your hours target stays the same.'].filter(Boolean).join(' ') || (loaded ? 'No one else is away then.' : ' ')}</small></span></div>
       <Field label="Reason" hint="Optional. Encrypted, seen only by you, your approver and admins.">{id => <textarea id={id} className="textarea short" value={reason} onChange={e => setReason(e.target.value)} maxLength={500} />}</Field>
     </Modal>
   )

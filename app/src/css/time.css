@@ -214,3 +214,5 @@ div.tm-need .btn.ghost { border-color: rgba(17,17,17,.4); }
   .tm-stat, .panel, .tm-row, .tm-grid tr { break-inside: avoid; } .tm-stat, .pill, .bar > span, .bar { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .tm-stats { grid-template-columns: repeat(4, 1fr); }
   .main:has(.thinking) .thinking { display: none; } .tm-stat-label svg { display: none; }
 }
+
+.panel > .s-find { flex: none; width: 100%; }

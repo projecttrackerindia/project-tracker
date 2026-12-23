@@ -7,7 +7,7 @@ export interface Me {
   workspaceName: string; avatarColor: string; themeOptOut: boolean; isPlatformAdmin: boolean
 }
 export interface WorkspaceChoice { id: string; name: string; role: Role }
-export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[] }
+export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[]; /** Set once: what to congratulate this person on. */ welcome?: 'created' | 'joined' | null }
 
 export interface Member {
   id: string; userId: string; name: string; email: string; role: Role; status: 'Invited' | 'Active' | 'Removed'
@@ -91,7 +91,8 @@ export interface WorkspaceSettings {
 export interface Dashboard {
   today: string; weekStart: string; headline: string; summary: string[]; overdueCount: number; oldestOverdueDays: number
   overdue: Task[]; dueThisWeek: number; nextDue: string | null; hours: number; capacity: number; done: number; doneDiff: number
-  projects: Project[]
+  /** Up to 50, the ones that need a look first. The counts are of all of them. */
+  projects: Project[]; projectCount?: number; teamCount?: number
   team: { memberId: string; name: string; working: string | null; timerRunning: boolean; hours: number; expected: number; overtime: boolean; openTasks: number }[]
   needs: { kind: string; tone: 'coral' | 'yellow' | 'mint'; text: string; action: string; link: string; /** People who can be reminded now. */ remind?: string[] }[]
 }
@@ -121,3 +122,10 @@ export interface DayPlan { items: { task: TaskLink; reason: string }[]; standup:
 export interface AiAnswer { answer: string; tasks: TaskLink[] }
 export interface WeekLine { text: string; tasks: TaskLink[] }
 export interface WeekSummary { moved: WeekLine[]; stuck: WeekLine[]; risks: WeekLine[]; next: WeekLine[] }
+export interface SplitPart { title: string; hours: number | null }
+export interface RiskFix { kind: 'assign' | 'date' | 'split'; assigneeMemberId: string | null; dueDate: string | null; parts: SplitPart[] }
+export interface RiskItem { task: TaskLink; projectId: string; project: string; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null; signs: string[]; why: string; fix: RiskFix | null }
+export interface RiskReport { late: number; noOwner: number; overloaded: number; stalled: number; items: RiskItem[]; note: string }
+export interface HoursLine { task: TaskLink; project: string; date: string; hours: number; note: string; because: string; /** False when nothing shows work on that very day. */ sure: boolean }
+export interface HoursDraft { weekStart: string; gaps: { date: string; missing: number }[]; lines: HoursLine[]; note: string }
+export interface AiHint { agent: string; title: string; text: string; projectId: string | null; weekStart: string | null }

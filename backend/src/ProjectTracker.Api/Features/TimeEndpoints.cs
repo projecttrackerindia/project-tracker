@@ -197,7 +197,8 @@ public static class TimeEndpoints
             var ws = await WsAsync(db, me, ct);
             var start = WorkCalendar.WeekStart(weekStart ?? WorkCalendar.Today(ws, clock));
             var all = await db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
-            var visible = all.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all)).ToList();
+            var may = HoursPrivacy.Visible(ws, me.Member!, all);
+            var visible = all.Where(m => may.Contains(m.Id)).ToList();
             var week = await hours.WeekAsync(ws, visible, start, ct);
             var ids = visible.Select(v => v.Id).ToList();
             var from = start.ToDateTime(TimeOnly.MinValue); var to = start.AddDays(7).ToDateTime(TimeOnly.MinValue);
@@ -296,16 +297,19 @@ public static class TimeEndpoints
             return Results.Ok(new { sent = due.Count, memberIds = due });
         }).RequireRateLimiting("heavy");
 
-        g.MapGet("/timesheets/review", async (CurrentMember me, AppDbContext db, ApprovalRouter router, CancellationToken ct) =>
+        g.MapGet("/timesheets/review", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             var sheets = await db.Timesheets.AsNoTracking().Where(s => s.Status == TimesheetStatus.Submitted).OrderBy(s => s.SubmittedAt).ToListAsync(ct);
             var members = await db.Members.AsNoTracking().ToDictionaryAsync(m => m.Id, ct);
-            var mine = new List<object>();
-            foreach (var s in sheets)
-                if (members.TryGetValue(s.MemberId, out var m) && (s.ReviewerMemberId == me.Id || await router.CanApproveAsync(me.Member!, m, ct)))
-                    mine.Add(new { s.Id, s.MemberId, s.WeekStart, s.SubmittedAt,
-                        hours = Math.Round(await db.TimeEntries.Where(e => e.MemberId == s.MemberId && e.Date >= s.WeekStart && e.Date <= s.WeekStart.AddDays(6)).SumAsync(e => e.Minutes, ct) / 60m, 2) });
-            return Results.Ok(mine);
+            var may = ApprovalRouter.CanApprove(me.Member!, members.Values);
+            var mine = sheets.Where(s => members.TryGetValue(s.MemberId, out var m) && (s.ReviewerMemberId == me.Id || may.Contains(s.MemberId) || m.Id == me.Id && me.Member!.Role == MemberRole.Owner)).ToList();
+            if (mine.Count == 0) return Results.Ok(Array.Empty<object>());
+            DateOnly from = mine.Min(s => s.WeekStart), to = mine.Max(s => s.WeekStart).AddDays(6);
+            var who = mine.Select(s => s.MemberId).Distinct().ToList();
+            var days = (await db.TimeEntries.Where(e => who.Contains(e.MemberId) && e.Date >= from && e.Date <= to).GroupBy(e => new { e.MemberId, e.Date })
+                .Select(x => new { x.Key.MemberId, x.Key.Date, Minutes = x.Sum(e => e.Minutes) }).ToListAsync(ct)).ToLookup(x => x.MemberId);
+            return Results.Ok(mine.Select(s => new { s.Id, s.MemberId, s.WeekStart, s.SubmittedAt,
+                hours = Math.Round(days[s.MemberId].Where(d => d.Date >= s.WeekStart && d.Date <= s.WeekStart.AddDays(6)).Sum(d => d.Minutes) / 60m, 2) }));
         });
 
         g.MapGet("/timesheets/{id:guid}", async (Guid id, AppDbContext db, CurrentMember me, ApprovalRouter router, CancellationToken ct) =>
@@ -336,7 +340,8 @@ public static class TimeEndpoints
             s.ReviewedAt = DateTimeOffset.UtcNow; s.ReviewerMemberId = me.Id; s.ReviewNote = Validation.Clean(req.Note, 1000);
             await notify.NotifyAsync(s.MemberId, approve ? "timesheet-approved" : "timesheet-returned",
                 approve ? $"Your timesheet for {s.WeekStart:d MMM} is approved" : $"Your timesheet for {s.WeekStart:d MMM} was sent back",
-                s.ReviewNote, "/my-work", email: !approve, ct: ct);
+                s.ReviewNote, "/my-work", mail: n => new Mail(EmailTopic.Time, n.Title, EmailTemplates.Notification(n.Kind, n.Title,
+                    approve ? $"{s.WeekStart:d MMM} to {s.WeekStart.AddDays(6):d MMM}" : "Read the note in the app, fix your week and send it again.", notify.App + "/my-work")), ct: ct);
             audit.Log(me.UserId, approve ? "timesheet.approved" : "timesheet.returned", "Timesheet", s.Id);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { s.Id, status = s.Status.ToString() });

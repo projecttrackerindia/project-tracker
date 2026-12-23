@@ -167,7 +167,7 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
         var detail = await Ok(await t.lead.GetAsync($"/api/tasks/{created[1].GetProperty("id")}"));
         Assert.Equal("Design the cart", detail.GetProperty("dependencies")[0].GetProperty("title").GetString());
         // One message for two tasks.
-        Assert.Equal(1, await Db(db => db.OutboxEmails.CountAsync(e => e.To == "d@acme.in" && e.Subject == "You have 2 new tasks")));
+        Assert.Equal(1, await Db(db => db.OutboxEmails.CountAsync(e => e.To == "d@acme.in" && e.Subject.StartsWith("2 new tasks in "))));
     }
 
     [Fact]
@@ -457,6 +457,90 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
         var (owner, _) = await SignInAsync("o@acme.in", "Ananya", "Acme", slow);
         for (var i = 0; i < 2; i++) await Refused(await owner.PostAsync("/api/ai/ask", JsonContent.Create(new { question = "Hi" })), HttpStatusCode.Conflict, "AI_OFF");
         Assert.Equal(HttpStatusCode.TooManyRequests, (await owner.PostAsJsonAsync("/api/ai/ask", new { question = "Hi" })).StatusCode);
+    }
+
+    // ---------- Risk scout and timesheet helper ----------
+    [Fact]
+    public async Task The_risk_scout_suggests_only_fixes_that_can_be_applied_and_changes_nothing()
+    {
+        var t = await TeamAsync();
+        Assert.Empty((await Ok(await t.lead.PostAsJsonAsync("/api/ai/risks", new { }))).GetProperty("items").EnumerateArray());
+        Assert.Empty(ai.Sent); // nothing was wrong, so nothing was sent or counted
+        Assert.Equal(0, (await Ok(await t.lead.GetAsync("/api/ai/status"))).GetProperty("used").GetInt32());
+
+        var late = await NewTask(t.lead, t.project, "Payment gateway", t.leadId, Day(-3));
+        await NewTask(t.lead, t.project, "Nobody's job");
+        await NewTask(t.lead, t.project, "Big rewrite", t.leadId, Day(-1));
+        await NewTask(t.lead, t.project, "On track", t.devId, Day(9));
+        // P1 Ananya, P2 Arjun, P3 Karan.
+        ai.Says(new { note = "Two are late.", items = new object[] {
+            new { key = "MA-1", why = "The release needs it.", fix = "assign", owner = "P2", due = "", parts = Array.Empty<object>() },
+            new { key = "MA-2", why = "Nobody has it.", fix = "assign", owner = "P99", due = "", parts = Array.Empty<object>() },
+            new { key = "MA-3", why = "It is too big.", fix = "split", owner = "", due = "", parts = new object[] { new { title = "Write the plan", hours = 3.1 }, new { title = " ", hours = 1 }, new { title = "Build it", hours = 0 } } },
+            new { key = "MA-4", why = "Fine already.", fix = "date", owner = "", due = Day(20), parts = Array.Empty<object>() },
+            new { key = "ZZ-9", why = "Not real.", fix = "none", owner = "", due = "", parts = Array.Empty<object>() } } });
+        var r = await Ok(await t.lead.PostAsJsonAsync("/api/ai/risks", new { projectId = t.project }));
+        Assert.Equal(2, r.GetProperty("late").GetInt32()); Assert.Equal(1, r.GetProperty("noOwner").GetInt32());
+        var items = r.GetProperty("items");
+        Assert.Equal(["MA-1", "MA-2", "MA-3"], items.EnumerateArray().Select(x => x.GetProperty("task").GetProperty("key").GetString())); // on-track and made-up tasks fall out
+        Assert.Equal(t.devId, items[0].GetProperty("fix").GetProperty("assigneeMemberId").GetGuid());
+        Assert.Equal("3 days late", items[0].GetProperty("signs")[0].GetString());
+        Assert.Equal(JsonValueKind.Null, items[1].GetProperty("fix").ValueKind); // an unknown person
+        Assert.Equal(2, items[2].GetProperty("fix").GetProperty("parts").GetArrayLength());
+        Assert.Equal(t.leadId, await Db(db => db.Tasks.IgnoreQueryFilters().Where(x => x.Id == late).Select(x => x.AssigneeMemberId!.Value).FirstAsync()));
+        Assert.Equal(4, await Db(db => db.Tasks.IgnoreQueryFilters().CountAsync()));
+        Assert.Equal("claude-haiku-5-5", ai.Sent.Single().Model);
+        Assert.DoesNotContain("acme.in", ai.AllSent);
+
+        // A member is shown only tasks they may change, and other companies' projects don't exist.
+        ai.Sent.Clear();
+        Assert.Empty((await Ok(await t.dev.PostAsJsonAsync("/api/ai/risks", new { }))).GetProperty("items").EnumerateArray());
+        Assert.Empty(ai.Sent);
+        var (other, _) = await SignInAsync("o@globex.in", "Rahul", "Globex"); await Ok(await TurnOn(other));
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsJsonAsync("/api/ai/risks", new { projectId = t.project })).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_timesheet_helper_drafts_only_missing_hours_on_tasks_the_person_touched()
+    {
+        var t = await TeamAsync();
+        var week = WorkCalendar.WeekStart(DateOnly.Parse(Day(0))).AddDays(-7); string On(int i) => week.AddDays(i).ToString("yyyy-MM-dd");
+        var none = await Ok(await t.dev.PostAsJsonAsync("/api/ai/hours", new { weekStart = week }));
+        Assert.Equal(5, none.GetProperty("gaps").GetArrayLength()); Assert.Empty(none.GetProperty("lines").EnumerateArray());
+        Assert.Empty(ai.Sent); // no activity, so no question and no guess
+
+        var sync = await NewTask(t.lead, t.project, "Offline sync", t.devId);
+        await NewTask(t.lead, t.project, "Somebody else's", t.leadId);
+        await Ok(await t.lead.PostAsJsonAsync("/api/time", new { taskId = sync, date = On(0), hours = 4, note = "LEADNOTE" }));
+        await Ok(await t.dev.PostAsJsonAsync("/api/time", new { taskId = sync, date = On(0), hours = 8, note = "Queue" }));
+        await Ok(await t.dev.PostAsJsonAsync("/api/time", new { taskId = sync, date = On(1), hours = 5 }));
+        await Ok(await t.dev.PostAsJsonAsync($"/api/tasks/{sync}/comments", new { body = "COMMENTSECRET" }));
+        object Line(string key, string date, double hours) => new { key, date, hours, note = "Sync queue" };
+        ai.Says(new { remark = "Friday is open.", lines = new[] { Line("MA-1", On(1), 9), Line("MA-1", On(0), 2), Line("MA-2", On(2), 3), Line("MA-1", On(2), 6.1), Line("MA-1", On(2), 1), Line("MA-1", On(6), 2), Line("MA-1", On(3), -4) } });
+        var d = await Ok(await t.dev.PostAsJsonAsync("/api/ai/hours", new { weekStart = week }));
+        Assert.Equal(new[] { (On(1), 3m), (On(2), 6m) }, d.GetProperty("lines").EnumerateArray().Select(l => (l.GetProperty("date").GetString()!, l.GetProperty("hours").GetDecimal()))); // never more than is missing
+        Assert.False(d.GetProperty("lines")[0].GetProperty("sure").GetBoolean());
+        Assert.Equal("You logged time on it that week", d.GetProperty("lines")[0].GetProperty("because").GetString());
+        Assert.Equal(3, await Db(db => db.TimeEntries.IgnoreQueryFilters().CountAsync())); // nothing was saved
+        Assert.DoesNotContain("LEADNOTE", ai.AllSent); Assert.DoesNotContain("COMMENTSECRET", ai.AllSent); Assert.DoesNotContain("Somebody else", ai.AllSent);
+
+        await Ok(await t.dev.PostAsJsonAsync("/api/timesheets/submit", new { weekStart = week }));
+        await Refused(await t.dev.PostAsJsonAsync("/api/ai/hours", new { weekStart = week }), HttpStatusCode.Conflict, "WEEK_LOCKED");
+    }
+
+    [Fact]
+    public async Task Suggestions_follow_plain_rules_and_never_ask_the_model()
+    {
+        var t = await TeamAsync();
+        async Task<string[]> Hints(HttpClient c) => [.. (await Ok(await c.GetAsync("/api/ai/suggestions"))).EnumerateArray().Select(x => x.GetProperty("agent").GetString()!)];
+        Assert.Equal("plan", (await Hints(t.lead))[0]); // a project without tasks
+        await NewTask(t.lead, t.project, "Payment gateway", t.devId, Day(-3));
+        Assert.Equal(["risks", "day", "notes"], await Hints(t.dev)); // joined today, so no hours are missing yet
+        await Db(async db => { await db.Members.IgnoreQueryFilters().ExecuteUpdateAsync(s => s.SetProperty(m => m.CreatedAt, DateTimeOffset.UtcNow.AddDays(-60))); return 0; });
+        Assert.Contains("hours", await Hints(t.dev));
+        await Ok(await t.owner.PutAsJsonAsync("/api/ai/enabled", new { enabled = false }));
+        Assert.Empty(await Hints(t.dev));
+        Assert.Empty(ai.Sent);
     }
 }
 

@@ -16,34 +16,36 @@ public sealed record WeeklyReport(Guid WorkspaceId, string WorkspaceName, DateOn
 /// <summary>Builds the Friday report and the short plain-language summary used on Home and in the email.</summary>
 public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
 {
-    public async Task<WeeklyReport> BuildAsync(Workspace ws, DateOnly weekStart, DateOnly today, CancellationToken ct)
+    /// <param name="known">The active people with their users and hours of that week, when the caller already has them.</param>
+    public async Task<WeeklyReport> BuildAsync(Workspace ws, DateOnly weekStart, DateOnly today, CancellationToken ct, (List<Member> People, Dictionary<Guid, WeekHours> Week)? known = null)
     {
-        var members = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
-        var week = await hours.WeekAsync(ws, members, weekStart, ct);
-        var from = new DateTimeOffset(weekStart.ToDateTime(TimeOnly.MinValue), WorkCalendar.Zone(ws).GetUtcOffset(DateTime.UtcNow));
-        var to = from.AddDays(7);
-        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project).Where(t => t.Project!.ArchivedAt == null).ToListAsync(ct);
+        var members = known?.People ?? await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
+        var week = known?.Week ?? await hours.WeekAsync(ws, members, weekStart, ct);
+        var from = new DateTimeOffset(weekStart.ToDateTime(TimeOnly.MinValue), WorkCalendar.Zone(ws).GetUtcOffset(DateTime.UtcNow)).ToUniversalTime();
+        var to = from.AddDays(7); var before = from.AddDays(-7);
+        // Counted in the database: a workspace can have many thousands of tasks.
+        var tasks = db.Tasks.AsNoTracking().Where(t => t.Project!.ArchivedAt == null);
+        var open = tasks.Where(t => t.Status != TaskStatus.Done);
+        var done = await tasks.Where(t => t.AssigneeMemberId != null && t.CompletedAt >= from && t.CompletedAt < to).GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var late = await open.Where(t => t.AssigneeMemberId != null && t.DueDate < today).GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         var sheets = await db.Timesheets.AsNoTracking().Where(s => s.WeekStart == weekStart).ToDictionaryAsync(s => s.MemberId, ct);
 
         var people = members.Select(m =>
         {
             var w = week[m.Id];
             return new PersonWeek(m.Id, m.User!.Name, w.Logged, w.Expected,
-                tasks.Count(t => t.AssigneeMemberId == m.Id && t.CompletedAt >= from && t.CompletedAt < to),
-                tasks.Count(t => t.AssigneeMemberId == m.Id && t.Status != TaskStatus.Done && t.DueDate < today),
-                w.Overtime, (sheets.GetValueOrDefault(m.Id)?.Status ?? TimesheetStatus.Draft).ToString());
+                done.GetValueOrDefault(m.Id), late.GetValueOrDefault(m.Id), w.Overtime, (sheets.GetValueOrDefault(m.Id)?.Status ?? TimesheetStatus.Draft).ToString());
         }).OrderByDescending(p => p.Hours).ToList();
 
-        var nextStart = weekStart.AddDays(7);
-        var nextWeek = tasks.Where(t => t.Status != TaskStatus.Done && t.DueDate >= nextStart && t.DueDate <= nextStart.AddDays(6))
-            .OrderBy(t => t.DueDate).Take(8)
-            .Select(t => new DueItem(t.Title, members.FirstOrDefault(m => m.Id == t.AssigneeMemberId)?.User?.Name ?? "Unassigned", t.DueDate!.Value)).ToList();
-        var doneLast = tasks.Count(t => t.CompletedAt >= from.AddDays(-7) && t.CompletedAt < from);
+        DateOnly nextStart = weekStart.AddDays(7), nextEnd = weekStart.AddDays(13);
+        var next = open.Where(t => t.DueDate >= nextStart && t.DueDate <= nextEnd);
+        var nextWeek = (await next.OrderBy(t => t.DueDate).ThenBy(t => t.SortOrder).Take(8).Select(t => new { t.Title, t.AssigneeMemberId, Due = t.DueDate!.Value }).ToListAsync(ct))
+            .Select(t => new DueItem(t.Title, members.FirstOrDefault(m => m.Id == t.AssigneeMemberId)?.User?.Name ?? "Unassigned", t.Due)).ToList();
+        var lateProjects = await db.Projects.Where(p => p.ArchivedAt == null && p.EndDate < today && open.Any(t => t.ProjectId == p.Id)).OrderBy(p => p.EndDate).Select(p => p.Name).ToListAsync(ct);
         var report = new WeeklyReport(ws.Id, ws.Name, weekStart, people.Sum(p => p.Hours), people.Sum(p => p.Expected),
-            people.Sum(p => p.Done), doneLast, people.Sum(p => p.Late),
-            tasks.Count(t => t.Status != TaskStatus.Done && t.DueDate >= nextStart && t.DueDate <= nextStart.AddDays(6)),
-            people, nextWeek, []);
-        return report with { Summary = Summarize(report, tasks, today) };
+            people.Sum(p => p.Done), await tasks.CountAsync(t => t.CompletedAt >= before && t.CompletedAt < from, ct), people.Sum(p => p.Late),
+            await next.CountAsync(ct), people, nextWeek, []);
+        return report with { Summary = Summarize(report, lateProjects) };
     }
 
     public const string OvertimeSuffix = " worked more than the overtime line.";
@@ -62,17 +64,16 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         return r with { People = people, Hours = people.Sum(p => p.Hours), Capacity = people.Sum(p => p.Expected), Summary = summary };
     }
 
-    private static string OvertimeLine(IEnumerable<PersonWeek> over) =>
-        string.Join(", ", over.Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.##}h)")) + OvertimeSuffix;
+    private static string OvertimeLine(IReadOnlyCollection<PersonWeek> over) =>
+        string.Join(", ", over.Take(5).Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.##}h)")) + (over.Count > 5 ? $" and {over.Count - 5} more" : "") + OvertimeSuffix;
 
     /// <summary>Plain, rule-based sentences: what went well and what needs attention.</summary>
-    public static List<string> Summarize(WeeklyReport r, List<TaskItem> tasks, DateOnly today)
+    public static List<string> Summarize(WeeklyReport r, IReadOnlyList<string> lateProjects)
     {
         var lines = new List<string>();
         var diff = r.Done - r.DoneLastWeek;
         lines.Add(diff > 0 ? $"{r.Done} tasks done, {diff} more than last week." : diff < 0 ? $"{r.Done} tasks done, {-diff} fewer than last week." : $"{r.Done} tasks done, the same as last week.");
-        var lateProjects = tasks.Where(t => t.Project!.EndDate < today && t.Status != TaskStatus.Done).Select(t => t.Project!.Name).Distinct().Take(2).ToList();
-        if (lateProjects.Count > 0) lines.Add($"{string.Join(" and ", lateProjects)} {(lateProjects.Count == 1 ? "is" : "are")} past the end date.");
+        if (lateProjects.Count > 0) lines.Add($"{(lateProjects.Count > 2 ? $"{lateProjects[0]}, {lateProjects[1]} and {lateProjects.Count - 2} more" : string.Join(" and ", lateProjects))} {(lateProjects.Count == 1 ? "is" : "are")} past the end date.");
         var over = r.People.Where(p => p.Overtime).ToList();
         if (over.Count > 0) lines.Add(OvertimeLine(over));
         var missing = r.People.Count(p => p.Timesheet is "Draft" or "Returned");
@@ -86,25 +87,27 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         const string font = "font-family:'Segoe UI',Arial,Helvetica,sans-serif;";
         static string Tile(string color, string number, string label) =>
             $"""<td width="25%" valign="top" style="padding:0 3px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{color}" style="background-color:{color};border-radius:12px"><tr><td class="pt-num" style="{font}padding:14px 12px 0 12px;font-size:24px;line-height:28px;font-weight:bold;color:#111111">{E(number)}</td></tr><tr><td style="{font}padding:2px 12px 14px 12px;font-size:12px;line-height:16px;color:#111111">{E(label)}</td></tr></table></td>""";
-        static string Cell(string text, bool number = false, string style = "") =>
-            $"""<td{(number ? " align=\"right\"" : "")} style="{font}padding:10px 6px;border-bottom:1px solid #E4E4E0;font-size:14px;line-height:20px;color:#111111;{style}">{E(text)}</td>""";
+        static string Cell(string text, bool number = false, string style = "", string css = "pt-ink") =>
+            $"""<td class="{css} pt-cell"{(number ? " align=\"right\"" : "")} style="{font}padding:10px 6px;border-bottom:1px solid #E4E4E0;font-size:14px;line-height:20px;color:#111111;{style}">{E(text)}</td>""";
         static string Head(string text, bool number = false) =>
-            $"""<th align="{(number ? "right" : "left")}" style="{font}padding:0 6px 6px 6px;border-bottom:1px solid #111111;font-size:12px;line-height:16px;font-weight:normal;color:#5C5C5C">{E(text)}</th>""";
-        static string Heading(string text) => EmailTemplates.Row(E(text), "6px 32px 10px 32px", "font-size:17px;line-height:24px;font-weight:bold;color:#111111;");
+            $"""<th class="pt-soft pt-cell" align="{(number ? "right" : "left")}" style="{font}padding:0 6px 6px 6px;border-bottom:1px solid #111111;font-size:12px;line-height:16px;font-weight:normal;color:#5C5C5C">{E(text)}</th>""";
+        static string Heading(string text) => EmailTemplates.Heading(text);
         static string Table(string rows) => EmailTemplates.Row($"""<table width="100%" cellpadding="0" cellspacing="0" border="0">{rows}</table>""");
 
-        var people = string.Concat(r.People.Select(p => $"<tr>{Cell(p.Name)}{Cell($"{p.Hours:0.##}", true, p.Overtime ? "color:#B3261E;font-weight:bold;" : "")}{Cell(p.Done.ToString(), true)}{Cell(p.Late.ToString(), true, p.Late > 0 ? "color:#B3261E;font-weight:bold;" : "")}</tr>"));
-        var due = string.Concat(r.NextWeek.Select(d => $"<tr>{Cell(d.Title)}{Cell(d.Person, false, "color:#5C5C5C;")}{Cell($"{d.Due:ddd d MMM}", true)}</tr>"));
+        // A very long table is cut off by mail readers, so the email shows the first 60 and the page has everyone.
+        var people = string.Concat(r.People.Take(60).Select(p => $"<tr>{Cell(p.Name)}{Cell($"{p.Hours:0.##}", true, p.Overtime ? "color:#B3261E;font-weight:bold;" : "", p.Overtime ? "pt-bad" : "pt-ink")}{Cell(p.Done.ToString(), true)}{Cell(p.Late.ToString(), true, p.Late > 0 ? "color:#B3261E;font-weight:bold;" : "", p.Late > 0 ? "pt-bad" : "pt-ink")}</tr>"));
+        if (r.People.Count > 60) people += $"<tr>{Cell($"{r.People.Count - 60} more in the full report", false, "color:#5C5C5C;", "pt-soft")}{Cell("")}{Cell("")}{Cell("")}</tr>";
+        var due = string.Concat(r.NextWeek.Select(d => $"<tr>{Cell(d.Title)}{Cell(d.Person, false, "color:#5C5C5C;", "pt-soft")}{Cell($"{d.Due:ddd d MMM}", true)}</tr>"));
         var title = r.Late > 0 || r.People.Any(p => p.Overtime) ? "A busy week. A few things to fix." : "A good week.";
         var summary = string.Join(" ", r.Summary);
-        return EmailTemplates.Shell("Weekly report", "#8DE5BE", title, summary,
-            EmailTemplates.Row($"{E(r.WorkspaceName)} &middot; {r.WeekStart:d MMM} to {r.WeekStart.AddDays(6):d MMM}", style: "font-size:14px;color:#5C5C5C;") +
+        return EmailTemplates.Shell("Weekly report", EmailTemplates.Mint, "chart", title, summary,
+            EmailTemplates.Row($"{E(r.WorkspaceName)} &middot; {r.WeekStart:d MMM} to {r.WeekStart.AddDays(6):d MMM}", style: "font-size:14px;color:#5C5C5C;", css: "pt-soft") +
             EmailTemplates.Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>{Tile("#CDBEFF", $"{r.Hours:0.##}h", "logged")}{Tile("#8DE5BE", r.Done.ToString(), "tasks done")}{Tile("#FF8A65", r.Late.ToString(), "overdue")}{Tile("#FFD54A", r.DueNextWeek.ToString(), "due next")}</tr></table>""", "0 29px 20px 29px") +
             EmailTemplates.Paragraph(summary) +
             Heading("People") + Table($"<tr>{Head("Person")}{Head("Hours", true)}{Head("Done", true)}{Head("Late", true)}</tr>{people}") +
             Heading("Due next week") + (due.Length == 0 ? EmailTemplates.Paragraph("Nothing is due.") : Table(due)) +
             EmailTemplates.Button("Open the full report", appUrl + "/report"),
-            "You get this every week as part of this workspace. An admin can change the day or turn it off under Settings, Weekly report.");
+            "You get this every week as part of this workspace. An admin chooses the day under Settings.");
     }
 }
 
@@ -125,7 +128,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
     {
         List<Guid> ids;
         using (var scope = scopes.CreateScope())
-            ids = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Workspaces.AsNoTracking().Select(w => w.Id).ToListAsync(ct);
+            ids = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Workspaces.AsNoTracking().Where(w => w.SuspendedAt == null).Select(w => w.Id).ToListAsync(ct);
 
         foreach (var id in ids)
         {
@@ -144,7 +147,70 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
 
             if (today.DayOfWeek == ws.TimesheetDueDay && time >= ws.TimesheetDueTime.AddHours(-2) && time < ws.TimesheetDueTime)
                 await RemindTimesheetsAsync(sp, db, ws, weekStart, ct);
+
+            // Mornings only: after a long stop, yesterday's list isn't sent at night.
+            if (time >= DigestTime && time < DigestTime.AddHours(4) && ws.LastDigestDate != today && WorkCalendar.IsWorkDay(ws, today))
+                await SendDigestsAsync(sp, db, ws, today, ct);
+            if (time >= DigestTime && time < DigestTime.AddHours(9) && WorkCalendar.IsWorkDay(ws, today)) await RemindInvitedAsync(sp, db, ws, ct);
         }
+    }
+
+    private static readonly TimeOnly DigestTime = new(8, 30);
+
+    /// <summary>One list a person each work day: what is late, due today, and due up to the next work day. Nobody who is off, and never an empty one.</summary>
+    private static async Task SendDigestsAsync(IServiceProvider sp, AppDbContext db, Workspace ws, DateOnly today, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // Whoever marks the day first sends, also with more than one API instance.
+        if (await db.Workspaces.Where(w => w.Id == ws.Id && (w.LastDigestDate == null || w.LastDigestDate < today)).ExecuteUpdateAsync(s => s.SetProperty(w => w.LastDigestDate, today), ct) == 0) return;
+        var app = sp.GetRequiredService<EmailLinks>().App;
+        var outbox = sp.GetRequiredService<EmailOutbox>();
+        var next = today.AddDays(1);
+        while (!WorkCalendar.IsWorkDay(ws, next)) next = next.AddDays(1);
+        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project)
+            .Where(t => t.AssigneeMemberId != null && t.Status != TaskStatus.Done && t.DueDate <= next && t.Project!.ArchivedAt == null)
+            .OrderBy(t => t.DueDate).ThenByDescending(t => t.Priority).ToListAsync(ct);
+        var ids = tasks.Select(t => t.AssigneeMemberId!.Value).Distinct().ToList();
+        var off = await db.Holidays.AsNoTracking().Where(h => h.IsDayOff && h.Date == today).Select(h => h.OfficeId).ToListAsync(ct);
+        var away = await db.LeaveRequests.AsNoTracking().Where(l => l.Status == LeaveStatus.Approved && (l.Type == LeaveType.Leave || l.Type == LeaveType.Sick) && l.StartDate <= today && l.EndDate >= today).Select(l => l.MemberId).ToListAsync(ct);
+        foreach (var m in await db.Members.AsNoTracking().Include(m => m.User).Where(m => ids.Contains(m.Id) && m.Status == MemberStatus.Active).ToListAsync(ct))
+        {
+            if (m.EmailOff.HasFlag(EmailTopic.Digest) || away.Contains(m.Id) || off.Any(o => o == null || o == m.OfficeId)) continue;
+            var mine = tasks.Where(t => t.AssigneeMemberId == m.Id).ToList();
+            DigestSection Part(string heading, string color, IEnumerable<TaskItem> list, int show)
+            {
+                var all = list.ToList();
+                return new(heading, color, [.. all.Take(show).Select(t => MailGroups.Line(t, app))], Math.Max(0, all.Count - show));
+            }
+            var parts = new[]
+            {
+                Part("Late", EmailTemplates.Coral, mine.Where(t => t.DueDate < today), 5), Part("Due today", EmailTemplates.Yellow, mine.Where(t => t.DueDate == today), 8),
+                Part(next == today.AddDays(1) ? "Due tomorrow" : $"Due by {next:dddd}", EmailTemplates.Lavender, mine.Where(t => t.DueDate > today), 8),
+            }.Where(s => s.Tasks.Count > 0).ToList();
+            var (subject, html) = EmailTemplates.Digest(m.User!.Name.Split(' ')[0], today, parts, app);
+            outbox.Queue(m, new Mail(EmailTopic.Digest, subject, html));
+        }
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+    }
+
+    /// <summary>One reminder, three days after an invitation nobody used. Invitations from before this existed have no date and get none.</summary>
+    private static async Task RemindInvitedAsync(IServiceProvider sp, AppDbContext db, Workspace ws, CancellationToken ct)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow, due = now.AddDays(-3), old = now.AddDays(-14);
+        var waiting = await db.Members.Include(m => m.User).Where(m => m.Status == MemberStatus.Invited && m.InviteRemindedAt == null && m.InvitedAt <= due && m.InvitedAt > old).Take(50).ToListAsync(ct);
+        if (waiting.Count == 0) return;
+        var app = sp.GetRequiredService<EmailLinks>().App;
+        var outbox = sp.GetRequiredService<EmailOutbox>();
+        foreach (var m in waiting)
+        {
+            // Claimed one by one, so two API instances can't both remind the same person.
+            if (await db.Members.Where(x => x.Id == m.Id && x.InviteRemindedAt == null).ExecuteUpdateAsync(s => s.SetProperty(x => x.InviteRemindedAt, now), ct) == 0) continue;
+            var inviter = await db.Members.Where(x => x.Id == m.InvitedByMemberId && x.Status == MemberStatus.Active).Select(x => x.User!.Name).FirstOrDefaultAsync(ct) ?? "Your team";
+            var (subject, html) = EmailTemplates.Invitation(inviter, ws.Name, m.Role.ToString(), m.User!.Email, $"{app}/sign-in?email={Uri.EscapeDataString(m.User.Email)}", reminder: true);
+            outbox.Queue(m.User.Email, subject, html);
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task SendWeeklyAsync(IServiceProvider sp, AppDbContext db, Workspace ws, DateOnly weekStart, DateOnly today, CancellationToken ct)
@@ -157,14 +223,15 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         foreach (var m in recipients)
         {
             // Never more than the hours-privacy setting lets this person see, whatever the report audience says.
-            var visible = recipients.Where(x => HoursPrivacy.CanSee(ws, m, x, recipients)).Select(x => x.Id).ToHashSet();
+            var visible = HoursPrivacy.Visible(ws, m, recipients);
             var wantsTeam = ws.WeeklyReportAudience == ReportAudience.Everyone || m.Role >= MemberRole.Lead;
             var seesAll = visible.Count == recipients.Count;
-            if (wantsTeam && seesAll) outbox.Queue(m.User!.Email, $"Weekly report · {report.Hours:0.##}h logged, {report.Done} done, {report.Late} late", html);
+            if (m.EmailOff.HasFlag(EmailTopic.Weekly)) continue;
+            if (wantsTeam && seesAll) outbox.Queue(m, new Mail(EmailTopic.Weekly, $"{ws.Name} this week: {report.Hours:0.##}h logged, {report.Done} done, {report.Late} late", html));
             else
             {
                 var mine = WeeklyReportService.Restrict(report, wantsTeam ? visible : new HashSet<Guid> { m.Id });
-                outbox.Queue(m.User!.Email, wantsTeam ? "Weekly report for your team" : "Your week in Project Tracker", WeeklyReportService.RenderHtml(mine, appUrl));
+                outbox.Queue(m, new Mail(EmailTopic.Weekly, wantsTeam ? $"Weekly report for your team in {ws.Name}" : $"Your week in {ws.Name}", WeeklyReportService.RenderHtml(mine, appUrl)));
             }
         }
         ws.LastWeeklyReportWeek = weekStart;

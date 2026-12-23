@@ -13,7 +13,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'report' }]],
   use: {
-    baseURL: 'http://localhost:5174',
+    baseURL: process.env.APP_URL ?? 'http://localhost:5174',
     trace: 'retain-on-failure',
     contextOptions: { reducedMotion: 'reduce' }, // colours are checked on the finished page, not halfway through a fade
     actionTimeout: 15_000,
@@ -27,6 +27,7 @@ export default defineConfig({
   ],
   webServer: [
     { command: 'node tests/fake-claude.mjs', url: 'http://localhost:5082/', reuseExistingServer: !process.env.CI },
+    { command: 'node tests/fake-google.mjs', url: 'http://localhost:5083/', reuseExistingServer: !process.env.CI },
     {
       command: 'dotnet run --project ../backend/src/ProjectTracker.Api --no-launch-profile',
       url: 'http://localhost:5081/health',
@@ -38,6 +39,7 @@ export default defineConfig({
         App__PublicUrl: 'http://localhost:5174', App__AllowedOrigins: 'http://localhost:5174',
         Auth__RateLimitPerMinute: '10000', Auth__SessionRateLimitPerMinute: '10000', Auth__CodesPerWindow: '10000', Platform__Admins: 'boss@e2e.test',
         // The assistant talks to tests/fake-claude.mjs, never to the real API.
+        Google__ClientId: 'test', Google__ClientSecret: 'test', Google__AuthBase: 'http://localhost:5083', Google__TokenBase: 'http://localhost:5083', Google__MeetBase: 'http://localhost:5083', // tests/fake-google.mjs
         Ai__AnthropicApiKey: 'test-key', Ai__BaseUrl: 'http://localhost:5082', RateLimits__RequestsPerMinute: '20000', RateLimits__AiPerMinute: '1000', RateLimits__HeavyPerMinute: '1000',
       },
     },

@@ -98,6 +98,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<RefreshToken>().HasIndex(x => x.TokenHash).IsUnique();
         b.Entity<DataKey>().HasIndex(x => new { x.WorkspaceId, x.Active });
         b.Entity<OutboxEmail>().HasIndex(x => x.SentAt);
+        // Database defaults, so the version still running while a new one is rolled out can keep adding rows.
+        b.Entity<OutboxEmail>().Property(x => x.GroupKey).HasMaxLength(120).HasDefaultValue("");
+        b.Entity<OutboxEmail>().Property(x => x.Data).HasDefaultValue("");
+        b.Entity<OutboxEmail>().Property(x => x.UnsubscribeUrl).HasDefaultValue("");
+        b.Entity<Member>().Property(x => x.EmailOff).HasDefaultValue(EmailTopic.None);
         b.Entity<AuditLog>().HasIndex(x => new { x.WorkspaceId, x.CreatedAt });
 
         b.Entity<Subscription>().HasIndex(x => x.ProviderId).IsUnique();
@@ -108,6 +113,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<PlatformSetting>().HasKey(x => x.Key);
         b.Entity<AiUsage>().HasIndex(x => new { x.WorkspaceId, x.MemberId, x.Day }).IsUnique();
         b.Entity<AiUsage>().HasIndex(x => x.Day);
+
+        // What lists, counts and reports look up in big workspaces (measured with 20,000 tasks and 60,000 time entries).
+        b.Entity<TimeEntry>().HasIndex(x => x.TaskId).IncludeProperties(x => x.Minutes);
+        b.Entity<TimeEntry>().HasIndex(x => x.ProjectId).IncludeProperties(x => x.Minutes);
+        b.Entity<TimeEntry>().HasIndex(x => new { x.WorkspaceId, x.Date });
+        b.Entity<TaskItem>().HasIndex(x => new { x.WorkspaceId, x.Status, x.DueDate });
+        b.Entity<TaskItem>().HasIndex(x => new { x.WorkspaceId, x.SortOrder });
+        b.Entity<TaskItem>().HasIndex(x => new { x.WorkspaceId, x.CompletedAt });
+        b.Entity<Comment>().HasIndex(x => x.TaskId);
+        b.Entity<Message>().HasIndex(x => x.ParentMessageId);
+        b.Entity<ConversationMember>().HasIndex(x => x.MemberId);
+        b.Entity<Conversation>().HasIndex(x => x.ProjectId);
+        b.Entity<Timesheet>().HasIndex(x => new { x.WorkspaceId, x.WeekStart });
+        b.Entity<TaskDependency>().HasIndex(x => x.DependsOnTaskId);
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))

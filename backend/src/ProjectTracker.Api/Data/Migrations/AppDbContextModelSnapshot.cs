@@ -208,6 +208,8 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("TaskId");
+
                     b.ToTable("Comments");
                 });
 
@@ -259,6 +261,8 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ProjectId");
+
                     b.ToTable("Conversations");
                 });
 
@@ -277,6 +281,8 @@ namespace ProjectTracker.Api.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("ConversationId", "MemberId");
+
+                    b.HasIndex("MemberId");
 
                     b.ToTable("ConversationMembers");
                 });
@@ -492,6 +498,20 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("EmailOff")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTimeOffset?>("InviteRemindedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("InvitedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("InvitedByMemberId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("OfficeId")
                         .HasColumnType("uuid");
 
@@ -581,6 +601,8 @@ namespace ProjectTracker.Api.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ParentMessageId");
 
                     b.HasIndex("ConversationId", "CreatedAt");
 
@@ -685,6 +707,19 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Data")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("GroupKey")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasDefaultValue("");
+
                     b.Property<string>("HtmlBody")
                         .IsRequired()
                         .HasColumnType("text");
@@ -692,6 +727,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<string>("LastError")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("SendAfter")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset?>("SentAt")
                         .HasColumnType("timestamp with time zone");
@@ -703,6 +741,12 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<string>("To")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("UnsubscribeUrl")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("");
 
                     b.HasKey("Id");
 
@@ -973,6 +1017,8 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasKey("TaskId", "DependsOnTaskId");
 
+                    b.HasIndex("DependsOnTaskId");
+
                     b.ToTable("TaskDependencies");
                 });
 
@@ -1038,7 +1084,13 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasIndex("ProjectId", "Number")
                         .IsUnique();
 
+                    b.HasIndex("WorkspaceId", "CompletedAt");
+
+                    b.HasIndex("WorkspaceId", "SortOrder");
+
                     b.HasIndex("WorkspaceId", "AssigneeMemberId", "Status");
+
+                    b.HasIndex("WorkspaceId", "Status", "DueDate");
 
                     b.ToTable("Tasks");
                 });
@@ -1110,6 +1162,16 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ProjectId");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("ProjectId"), new[] { "Minutes" });
+
+                    b.HasIndex("TaskId");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex("TaskId"), new[] { "Minutes" });
+
+                    b.HasIndex("WorkspaceId", "Date");
+
                     b.HasIndex("WorkspaceId", "MemberId", "Date");
 
                     b.ToTable("TimeEntries");
@@ -1150,6 +1212,8 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasIndex("MemberId", "WeekStart")
                         .IsUnique();
+
+                    b.HasIndex("WorkspaceId", "WeekStart");
 
                     b.ToTable("Timesheets");
                 });
@@ -1225,6 +1289,9 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.Property<int>("HoursVisibility")
                         .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("LastDigestDate")
+                        .HasColumnType("date");
 
                     b.Property<DateOnly?>("LastWeeklyReportWeek")
                         .HasColumnType("date");

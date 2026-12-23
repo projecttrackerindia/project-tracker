@@ -26,6 +26,13 @@ public record MessageDto(Guid Id, Guid ConversationId, Guid AuthorMemberId, stri
 /// <summary>Live chat updates. Clients join only conversations they belong to; sending still goes through the REST API.</summary>
 public sealed class ChatHub(AppDbContext db, TenantContext tenant) : Hub
 {
+    /// <summary>Each connection also listens for things meant for that one person, such as a call, on any page.</summary>
+    public override async Task OnConnectedAsync()
+    {
+        if (Guid.TryParse(Context.User?.FindFirst(Claims.Member)?.Value, out var who)) await Groups.AddToGroupAsync(Context.ConnectionId, CallEndpoints.GroupPrefix + who);
+        await base.OnConnectedAsync();
+    }
+
     /// <summary>"Priya is typing". Only for the conversation this connection was let into; nothing is stored.</summary>
     public Task Typing(Guid conversationId) =>
         Context.Items.TryGetValue("joined", out var j) && j is Guid g && g == conversationId && Guid.TryParse(Context.User?.FindFirst(Claims.Member)?.Value, out var who)
@@ -73,7 +80,7 @@ public static partial class PeopleEndpoints
 
         // ---------- Leave ----------
         // One month (year and month), or any range of up to 13 months (from and to). A range also has your own declined requests.
-        g.MapGet("/leave", async (int? year, int? month, [FromQuery(Name = "from")] DateOnly? rangeFrom, [FromQuery(Name = "to")] DateOnly? rangeTo, CurrentMember me, AppDbContext db, ApprovalRouter router, IFieldCipher cipher, CancellationToken ct) =>
+        g.MapGet("/leave", async (int? year, int? month, [FromQuery(Name = "from")] DateOnly? rangeFrom, [FromQuery(Name = "to")] DateOnly? rangeTo, CurrentMember me, AppDbContext db, IFieldCipher cipher, CancellationToken ct) =>
         {
             var ws = await WsAsync(db, me, ct);
             DateOnly from, to;
@@ -96,10 +103,11 @@ public static partial class PeopleEndpoints
                 .Where(l => l.StartDate <= to && l.EndDate >= from && l.Status != LeaveStatus.Cancelled
                     && (l.Status != LeaveStatus.Declined || range && l.MemberId == me.Id))
                 .OrderBy(l => l.StartDate).ToListAsync(ct);
+            var may = ApprovalRouter.CanApprove(me.Member!, members.Values);
             var list = new List<LeaveDto>();
             foreach (var l in rows)
             {
-                var canDecide = l.Status == LeaveStatus.Pending && (l.ApproverMemberId == me.Id || await router.CanApproveAsync(me.Member!, members[l.MemberId], ct));
+                var canDecide = l.Status == LeaveStatus.Pending && (l.ApproverMemberId == me.Id || may.Contains(l.MemberId) || l.MemberId == me.Id && me.Member!.Role == MemberRole.Owner);
                 var mine = l.MemberId == me.Id;
                 // Everyone can see who's away. Pending requests and reasons only reach the person and whoever decides.
                 if (l.Status == LeaveStatus.Pending && !mine && !canDecide && !me.IsAdmin) continue;
@@ -131,7 +139,9 @@ public static partial class PeopleEndpoints
             var name = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
             if (approver.Id == me.Id) { l.Status = LeaveStatus.Approved; l.DecidedAt = DateTimeOffset.UtcNow; }
             else await notify.NotifyAsync(approver.Id, "approve-leave", $"{name} asked {type switch { LeaveType.Sick => "for sick leave", LeaveType.HalfDay => "for a half day", LeaveType.WorkFromHome => "to work from home", _ => "for leave" }}",
-                $"{req.StartDate:ddd d MMM}{(req.EndDate != req.StartDate ? $" – {req.EndDate:ddd d MMM}" : "")}", "/leave", email: true, ct: ct);
+                $"{req.StartDate:ddd d MMM}{(req.EndDate != req.StartDate ? $" – {req.EndDate:ddd d MMM}" : "")}", "/leave",
+                // The email doesn't say which kind of leave: that can be about someone's health.
+                mail: n => new Mail(EmailTopic.Time, $"{name} asked for time off", EmailTemplates.Notification("approve-leave", $"{name} asked for time off", n.Body, notify.App + "/leave")), ct: ct);
             db.LeaveRequests.Add(l);
             audit.Log(me.UserId, "leave.requested", "LeaveRequest", l.Id);
             await db.SaveChangesAsync(ct);
@@ -150,7 +160,8 @@ public static partial class PeopleEndpoints
             l.DecidedAt = DateTimeOffset.UtcNow; l.ApproverMemberId = me.Id; l.DecisionNote = Validation.Clean(req.Note, 500);
             await notify.NotifyAsync(l.MemberId, approve ? "leave-approved" : "leave-declined",
                 approve ? $"Your time off on {l.StartDate:d MMM} is approved" : $"Your time off on {l.StartDate:d MMM} was declined",
-                l.DecisionNote, "/leave", email: true, ct: ct);
+                l.DecisionNote, "/leave", mail: n => new Mail(EmailTopic.Time, n.Title, EmailTemplates.Notification(n.Kind, n.Title,
+                    $"{l.StartDate:ddd d MMM}{(l.EndDate != l.StartDate ? $" – {l.EndDate:ddd d MMM}" : "")}{(l.DecisionNote.Length > 0 ? ". There is a note for you in the app." : "")}", notify.App + "/leave")), ct: ct);
             audit.Log(me.UserId, approve ? "leave.approved" : "leave.declined", "LeaveRequest", l.Id);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { l.Id, status = l.Status.ToString() });
@@ -173,15 +184,20 @@ public static partial class PeopleEndpoints
         {
             var convs = await db.Conversations.AsNoTracking().Include(c => c.Members)
                 .Where(c => c.Members.Any(m => m.MemberId == me.Id)).ToListAsync(ct);
-            var names = await db.Members.AsNoTracking().Include(m => m.User).ToDictionaryAsync(m => m.Id, m => m.User!.Name, ct);
-            var projects = await db.Projects.AsNoTracking().ToDictionaryAsync(p => p.Id, ct);
+            var names = await db.Members.AsNoTracking().Select(m => new { m.Id, m.User!.Name }).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
+            var projectIds = convs.Where(c => c.ProjectId != null).Select(c => c.ProjectId!.Value).ToList();
+            var projects = await db.Projects.AsNoTracking().Where(p => projectIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+            // The newest message and the unread count of every chat in one question each, however many chats there are.
+            var newest = await db.Messages.FromSql($"""
+                select m.* from "ConversationMembers" c cross join lateral (select * from "Messages" x where x."ConversationId" = c."ConversationId"
+                  and x."DeletedAt" is null and x."ParentMessageId" is null order by x."CreatedAt" desc limit 1) m where c."MemberId" = {me.Id}
+                """).AsNoTracking().ToDictionaryAsync(m => m.ConversationId, ct);
+            var counts = await Unread(db, me.Id).GroupBy(m => m.ConversationId).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
             var list = new List<ConversationDto>();
             foreach (var c in convs)
             {
-                var lastRead = c.Members.First(m => m.MemberId == me.Id).LastReadAt;
-                var last = await db.Messages.AsNoTracking().Where(m => m.ConversationId == c.Id && m.DeletedAt == null && m.ParentMessageId == null)
-                    .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(ct);
-                var unread = await db.Messages.CountAsync(m => m.ConversationId == c.Id && m.CreatedAt > lastRead && m.AuthorMemberId != me.Id && m.DeletedAt == null, ct);
+                var last = newest.GetValueOrDefault(c.Id);
+                var unread = counts.GetValueOrDefault(c.Id);
                 var other = c.Kind == ConversationKind.Direct ? c.Members.Select(m => m.MemberId).FirstOrDefault(id => id != me.Id) : (Guid?)null;
                 var preview = last is null ? "" : $"{names.GetValueOrDefault(last.AuthorMemberId, "Someone").Split(' ')[0]}: {await Summary(last, db, cipher, ct)}";
                 var title = c.Kind == ConversationKind.Project && c.ProjectId is { } pid && projects.TryGetValue(pid, out var p) ? p.Name
@@ -192,6 +208,9 @@ public static partial class PeopleEndpoints
             }
             return Results.Ok(list.OrderByDescending(x => x.LastAt));
         });
+
+        // Only the number on the Messages menu: asked every minute by every open page.
+        g.MapGet("/conversations/unread", async (CurrentMember me, AppDbContext db, CancellationToken ct) => Results.Ok(new { unread = await Unread(db, me.Id).CountAsync(ct) }));
 
         g.MapPost("/conversations/direct", async (DirectRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
@@ -205,6 +224,11 @@ public static partial class PeopleEndpoints
             db.Conversations.Add(conv); await db.SaveChangesAsync(ct);
             return Results.Ok(new { id = conv.Id });
         });
+
+        static IQueryable<Message> Unread(AppDbContext db, Guid me) =>
+            from c in db.ConversationMembers where c.MemberId == me
+            from m in db.Messages where m.ConversationId == c.ConversationId && m.CreatedAt > c.LastReadAt && m.AuthorMemberId != me && m.DeletedAt == null
+            select m;
 
         static async Task<string> Summary(Message m, AppDbContext db, IFieldCipher cipher, CancellationToken ct)
         {
@@ -324,14 +348,28 @@ public static partial class PeopleEndpoints
         });
 
         // ---------- Notifications ----------
-        g.MapGet("/notifications", async (string? kind, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        // Newest first, 100 at a time. Before continues from the oldest one shown; group is one of the filters on the page.
+        g.MapGet("/notifications", async (string? kind, string? group, DateTimeOffset? before, int? take, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             var q = db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id);
             if (!string.IsNullOrEmpty(kind)) q = q.Where(n => n.Kind.StartsWith(kind));
+            q = group switch
+            {
+                "new" => q.Where(n => n.ReadAt == null),
+                "time" => q.Where(n => n.Kind.Contains("timesheet")),
+                "leave" => q.Where(n => n.Kind.Contains("leave")),
+                "messages" => q.Where(n => n.Kind == "message"),
+                "mentions" => q.Where(n => n.Kind == "mention" || n.Kind == "comment"),
+                "tasks" => q.Where(n => n.Kind == "assigned" || n.Kind == "done" || n.Kind == "project" || n.Kind.StartsWith("task")),
+                _ => q,
+            };
+            if (before is { } b) q = q.Where(n => n.CreatedAt < b);
+            var size = Math.Clamp(take ?? 100, 1, 500);
+            var items = await q.OrderByDescending(n => n.CreatedAt).Take(size + 1).ToListAsync(ct);
             return Results.Ok(new
             {
                 unread = await db.Notifications.CountAsync(n => n.RecipientMemberId == me.Id && n.ReadAt == null, ct),
-                items = await q.OrderByDescending(n => n.CreatedAt).Take(100).ToListAsync(ct),
+                items = items.Take(size), more = items.Count > size,
             });
         });
         g.MapPost("/notifications/{id:guid}/read", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
@@ -354,10 +392,9 @@ public static partial class PeopleEndpoints
     internal static async Task<List<MessageDto>> ToDtos(List<Message> msgs, AppDbContext db, IFieldCipher cipher, CancellationToken ct)
     {
         var ids = msgs.Select(m => m.Id).ToList();
-        var replies = await db.Messages.AsNoTracking().Where(m => m.ParentMessageId != null && ids.Contains(m.ParentMessageId.Value) && m.DeletedAt == null)
-            .GroupBy(m => m.ParentMessageId!.Value)
-            .Select(x => new { x.Key, Count = x.Count(), Last = x.Max(m => m.CreatedAt), Who = x.Select(m => m.AuthorMemberId).Distinct().Take(3).ToList() })
-            .ToDictionaryAsync(x => x.Key, ct);
+        var replies = (await db.Messages.AsNoTracking().Where(m => m.ParentMessageId != null && ids.Contains(m.ParentMessageId.Value) && m.DeletedAt == null)
+            .Select(m => new { Parent = m.ParentMessageId!.Value, m.CreatedAt, m.AuthorMemberId }).ToListAsync(ct)).GroupBy(m => m.Parent)
+            .ToDictionary(x => x.Key, x => new { Count = x.Count(), Last = x.Max(m => m.CreatedAt), Who = x.Select(m => m.AuthorMemberId).Distinct().Take(3).ToList() });
         var taskIds = msgs.Where(m => m.SharedTaskId != null).Select(m => m.SharedTaskId!.Value).ToList();
         var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project).Where(t => taskIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
         var reactions = (await db.MessageReactions.AsNoTracking().Where(r => ids.Contains(r.MessageId)).OrderBy(r => r.CreatedAt).ToListAsync(ct)).ToLookup(r => r.MessageId);

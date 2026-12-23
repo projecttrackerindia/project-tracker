@@ -1,10 +1,13 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import { ApiError, del, download, get, post } from '../api'
-import { DatePicker, Dot, Segmented, Select, useConfirm } from '../controls'
+import { useAi } from '../ai'
+import { DatePicker, Dot, matches, Segmented, Select, useConfirm } from '../controls'
 import { days, h, num, readHours, SHEET_LABEL, SHEET_TONE, useDailyTarget, usePhone, useRemind, useSendTimesheet, useWeekParam, weekLabel } from '../hours'
 import { addDays, fmtDate, fmtDay, iso, isLead, parseDate, shortDay, todayIso, useAction, useAuth, useData, useDirectory, useToast, weekNumber, weekStartOf } from '../lib'
 import { useCreate } from '../popups'
+import { useShown } from '../lists'
+import { SearchBox } from '../settings-ui'
 import { Page } from '../Shell'
 import { StopButton } from '../timer'
 import type { MyWeek, Task, TeamRow, Timer, WeekRow } from '../types'
@@ -30,8 +33,8 @@ export default function Time() {
 
   const waiting = queue?.length ?? 0
   const title = tab === 'team' ? team && `${h(team.total)} of ${h(team.expected)}` : tab === 'approve' ? queue && (waiting ? `${waiting} timesheet${waiting === 1 ? '' : 's'} to approve` : 'Nothing to approve') : week && `${h(week.total)} of ${h(week.expected)}`
-  const subtitle = tab === 'team' ? 'Hours logged by the people you can see.' : tab === 'approve' ? 'Check the week, then approve it or send it back with a note.'
-    : timer ? `Timer running on ${timer.taskTitle}.` : week?.daysAway ? `Your target is lower this week: ${days(week.daysAway)} off.` : 'Type hours into the week, or use the timer on a task.'
+  const subtitle = tab === 'team' ? 'Hours logged by the people you can see.' : tab === 'approve' ? 'Approve a week, or send it back with a note.'
+    : timer ? `Timer running on ${timer.taskTitle}.` : week?.daysAway ? `Your target is lower this week: ${days(week.daysAway)} off.` : 'Type your hours, or use the timer on a task.'
 
   return (
     <Page eyebrow={tab === 'approve' ? 'Time' : `Week ${weekNumber(weekStart)} · ${weekLabel(weekStart)}`} title={title || undefined} subtitle={subtitle}
@@ -61,6 +64,7 @@ export function TimesheetReview() {
 const Wait = () => <div className="stack" role="group" aria-busy="true" aria-label="Loading"><div className="skeleton" style={{ minHeight: 76 }} /><div className="skeleton" style={{ height: 440 }} /></div>
 
 /* ---------------- My week ---------------- */
+const asOption = (t: Task) => ({ value: t.id, label: t.title, hint: `${t.key} · ${t.projectName}`, icon: <Dot color={t.projectColor} /> })
 const blank = (t: Task): WeekRow => ({ taskId: t.id, title: t.title, projectName: t.projectName, projectColor: t.projectColor, perDay: [0, 0, 0, 0, 0, 0, 0], total: 0, entries: [] })
 /** By project, then task, so a row keeps its place when its hours change. */
 const byName = (a: WeekRow, b: WeekRow) => Number(!a.taskId) - Number(!b.taskId) || a.projectName.localeCompare(b.projectName) || a.title.localeCompare(b.title) || (a.taskId ?? '').localeCompare(b.taskId ?? '')
@@ -71,10 +75,16 @@ function MyTimesheet({ week, weekStart, timer, setTimer, setWeek, reload }: {
   const { me } = useAuth()
   const confirm = useConfirm()
   const toast = useToast()
+  const { on: ai } = useAi()
   const { run } = useAction()
   const { send, busy: sending } = useSendTimesheet()
   const { perDay: target } = useDailyTarget()
-  const { data: tasks } = useData<Task[]>('/tasks?open=true')
+  // Your own open tasks and a hundred others; typing in the box asks for the rest.
+  const { data: own } = useData<Task[]>('/tasks?mine=true&open=true')
+  const { data: others } = useData<Task[]>('/tasks?open=true&take=100')
+  const [found, setFound] = useState<Task[]>([])
+  const tasks = useMemo(() => own && [...new Map([...own, ...(others ?? []), ...found].map(t => [t.id, t])).values()], [own, others, found])
+  const findTasks = useCallback(async (q: string) => { const list = await get<Task[]>(`/tasks?open=true&take=30&q=${encodeURIComponent(q)}`); setFound(old => [...old, ...list]); return list.map(asOption) }, [])
   const [extra, setExtra] = useState<WeekRow[]>([])
   const [saving, setSaving] = useState(false)
   const line = useRef(Promise.resolve()), left = useRef(0)
@@ -91,7 +101,7 @@ function MyTimesheet({ week, weekStart, timer, setTimer, setWeek, reload }: {
   const choices = useMemo(() => {
     const used = new Set(rows.map(r => r.taskId)), mine = (t: Task) => Number(t.assigneeMemberId !== me?.memberId)
     return [...(tasks ?? [])].filter(t => !used.has(t.id)).sort((a, b) => mine(a) - mine(b) || a.title.localeCompare(b.title))
-      .map(t => ({ value: t.id, label: t.title, hint: `${t.key} · ${t.projectName}`, icon: <Dot color={t.projectColor} /> }))
+      .map(asOption)
       .concat(used.has(null) ? [] : [{ value: 'none', label: 'Other work', hint: 'Not for a task', icon: <Dot color="#D8D8D3" /> }])
   }, [rows, tasks, me])
 
@@ -156,8 +166,9 @@ function MyTimesheet({ week, weekStart, timer, setTimer, setWeek, reload }: {
         side={thisWeek && !week.locked ? r => r.taskId && (timer?.taskId === r.taskId ? <span className="timer-live tm-on" title="Timer running"><span className="pulse" /></span>
           : <button type="button" className="round-btn tm-play" aria-label={`Start timer on ${r.title}`} title="Start timer" onClick={() => run(async () => { setTimer(await post<Timer>('/timer/start', { taskId: r.taskId })); reload() }, 'Timer started.')}><Icon name="play" size={14} /></button>) : undefined}
         empty={week.locked ? 'No hours were logged this week.' : 'No rows yet. Add a task below, then type your hours.'} />
-      {!week.locked && <div className="tm-add"><Select label="Add a task to the timesheet" value="" placeholder="Add a task" options={choices} onChange={add} search small disabled={!ready} />
+      {!week.locked && <div className="tm-add"><Select label="Add a task to the timesheet" value="" placeholder="Add a task" options={choices} find={findTasks} onChange={add} search small disabled={!ready} />
         <button type="button" className="btn ghost small" disabled={!ready} onClick={copyLast}>Add last week's tasks</button>
+        {ai && <Link to={`/assistant?do=hours${thisWeek ? '' : `&week=${weekStart}`}`} className="btn ghost small"><Icon name="spark" size={15} />Fill missing hours</Link>}
         <span className="small muted tm-tip">You can type 2, 1.5 or 1:30.</span></div>}
     </section>
     {week.byProject.length > 0 && <Section title="By project" action={<span className="small muted">{h(week.timerHours)} from the timer, {h(week.total - week.timerHours)} typed in</span>}><Split parts={week.byProject} /></Section>}
@@ -238,6 +249,8 @@ function TeamHours({ team, weekStart }: { team: TeamWeek; weekStart: string }) {
   const person = params.get('person')
   const show = (id: string | null) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('person', id); else n.delete('person'); return n }, { replace: !id })
   const { rows } = team
+  const [q, setQ] = useState('')
+  const [some, more] = useShown(useMemo(() => matches(rows, q, r => byId(r.memberId)?.name ?? ''), [rows, q, byId]), 50, q, 'people')
   const { remind, busy } = useRemind(), due = rows.filter(r => r.canRemind).map(r => r.memberId)
   const pill = (r: TeamRow) => r.timesheetStatus === 'Submitted' ? <Link to={`/time?tab=approve&sheet=${r.timesheetId}`} className="pill lavender tm-pill-link">Waiting for approval<Icon name="right" size={13} /></Link> : <Pill tone={SHEET_TONE[r.timesheetStatus]}>{SHEET_LABEL[r.timesheetStatus]}</Pill>
   const who = (r: TeamRow) => { const m = byId(r.memberId); return <button type="button" className="tm-open" onClick={() => show(r.memberId)}><Avatar name={m?.name} color={m?.avatarColor} size={32} /><span>{m?.name}</span></button> }
@@ -248,11 +261,14 @@ function TeamHours({ team, weekStart }: { team: TeamWeek; weekStart: string }) {
         {team.overtime > 0 && <Pill tone="coral">{team.overtime} over the limit</Pill>}{team.toReview > 0 && <Link to="/time?tab=approve" className="pill lavender tm-pill-link">{team.toReview} to approve<Icon name="right" size={13} /></Link>}<Pill tone={team.missing ? 'yellow' : 'mint'}>{team.missing ? `${team.missing} not sent` : 'All sent'}</Pill>
         {due.length > 0 ? <button type="button" className="btn small" disabled={busy} onClick={() => remind(weekStart, due)}><Icon name="bell" size={15} />Send reminder</button>
           : rows.some(r => r.remindedToday && (r.timesheetStatus === 'Draft' || r.timesheetStatus === 'Returned')) && <span className="small muted">Reminded today</span>}</span></div>
+      {rows.length > 9 && <SearchBox label="Find a person" placeholder="Find a person" value={q} onChange={setQ} />}
       {rows.length === 0 ? <Empty title="No one to show">Hours appear here for the people you can see under your privacy settings.</Empty>
-        : phone ? <div className="tm-list">{rows.map(r => <div key={r.memberId} className="tm-team-card"><span className="spread">{who(r)}{r.overtime && <Pill tone="coral">Overtime</Pill>}</span>{total(r)}<span>{pill(r)}</span></div>)}</div>
+        : some.length === 0 ? <p className="muted tm-p">No one matches “{q.trim()}”.</p>
+        : phone ? <div className="tm-list">{some.map(r => <div key={r.memberId} className="tm-team-card"><span className="spread">{who(r)}{r.overtime && <Pill tone="coral">Overtime</Pill>}</span>{total(r)}<span>{pill(r)}</span></div>)}</div>
           : <div className="tm-grid-wrap"><table className="tm-grid team"><thead><tr><th scope="col">Person</th>{Array.from({ length: 7 }, (_, i) => { const d = addDays(weekStart, i); return <th key={d} scope="col" className={clash(d)}><small>{shortDay(d)}</small><b>{parseDate(d).getDate()}</b></th> })}<th scope="col" className="wide">Week</th><th scope="col" className="state">Timesheet</th></tr></thead>
-            <tbody>{rows.map(r => <tr key={r.memberId}><th scope="row">{who(r)}</th>{r.perDay.map((x, i) => <td key={i} className={clash(addDays(weekStart, i))}><span className={'tm-fixed' + (x ? '' : ' none')}>{x ? num(x) : '–'}</span></td>)}
+            <tbody>{some.map(r => <tr key={r.memberId}><th scope="row">{who(r)}</th>{r.perDay.map((x, i) => <td key={i} className={clash(addDays(weekStart, i))}><span className={'tm-fixed' + (x ? '' : ' none')}>{x ? num(x) : '–'}</span></td>)}
               <td className={'wide' + (r.overtime ? ' over' : '')}>{total(r)}</td><td className="state">{pill(r)}</td></tr>)}</tbody></table></div>}
+      {more}
     </section>
     {person && <PersonWeek memberId={person} weekStart={weekStart} onClose={() => show(null)} />}
   </>
@@ -279,6 +295,8 @@ function Review({ queue, reload }: { queue: Waiting[]; reload: () => void }) {
   const asked = params.get('sheet'), gone = asked && !queue.some(q => q.id === asked)
   const open = queue.find(q => q.id === asked) ?? queue[0]
   const { data: week, error } = useData<MyWeek>(open ? `/time/week?weekStart=${open.weekStart}&memberId=${open.memberId}` : null, [open?.id])
+  const [q, setQ] = useState('')
+  const [some, more] = useShown(matches(queue, q, w => byId(w.memberId)?.name ?? ''), 50, q, 'timesheets')
   const pick = (id: string | null) => { setNote(''); setParams(p => { const n = new URLSearchParams(p); if (id) n.set('sheet', id); else n.delete('sheet'); return n }, { replace: true }) }
   const name = byId(open?.memberId)?.name ?? ''
   const decide = (what: 'approve' | 'return') => run(async () => { await post(`/timesheets/${open.id}/${what}`, { note }); pick(null); reload() }, what === 'approve' ? `Approved. ${name} will be told.` : 'Sent back with your note.')
@@ -287,9 +305,9 @@ function Review({ queue, reload }: { queue: Waiting[]; reload: () => void }) {
   return <>
     {gone && <p className="tm-note" role="status">That timesheet has already been checked. Here is the next one.</p>}
     <div className="tm-review">
-      <section className="panel" aria-label="Waiting"><h2>Waiting</h2><div className="tm-queue">
-        {queue.map(q => { const m = byId(q.memberId); return <button key={q.id} type="button" className={'convo' + (open.id === q.id ? ' on' : '')} aria-pressed={open.id === q.id} onClick={() => pick(q.id)}>
-          <Avatar name={m?.name} color={m?.avatarColor} size={36} /><span className="tm-name"><b>{m?.name}</b><small>{weekLabel(q.weekStart)}</small></span><b className="num">{h(q.hours)}</b></button> })}</div></section>
+      <section className="panel" aria-label="Waiting"><h2>Waiting</h2>{queue.length > 9 && <SearchBox label="Find a person" placeholder="Find a person" value={q} onChange={setQ} />}<div className="tm-queue">
+        {some.length === 0 && <p className="small muted tm-p">No one matches “{q.trim()}”.</p>}{some.map(q => { const m = byId(q.memberId); return <button key={q.id} type="button" className={'convo' + (open.id === q.id ? ' on' : '')} aria-pressed={open.id === q.id} onClick={() => pick(q.id)}>
+          <Avatar name={m?.name} color={m?.avatarColor} size={36} /><span className="tm-name"><b>{m?.name}</b><small>{weekLabel(q.weekStart)}</small></span><b className="num">{h(q.hours)}</b></button> })}{more}</div></section>
       <section className="panel white" aria-label="Timesheet to check">
         <div className="spread"><h2>{name}</h2><span className="muted">{weekLabel(open.weekStart)}</span></div>
         <div className="tm-review-week">{week && week.weekStart === open.weekStart ? <><WeekFacts week={week} /><WeekGrid key={open.id} week={week} /></> : error ? <ErrorState error={error} /> : <div className="skeleton" aria-busy="true" style={{ height: 260 }} />}</div>

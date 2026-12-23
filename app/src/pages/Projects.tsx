@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { post } from '../api'
 import { Segmented, Select } from '../controls'
 import { changed, isLead, useAction, useAuth, useData, useDirectory } from '../lib'
 import { useCreate } from '../popups'
+import { useShown } from '../lists'
 import { Page } from '../Shell'
 import type { Project } from '../types'
 import { Empty, ErrorState, Icon, Pill } from '../ui'
@@ -28,15 +29,18 @@ export default function Projects() {
   const archived = useData<Project[]>(show === 'archived' ? '/projects?archived=true' : null)
   const view = params.get('view') === 'list' ? 'list' : 'cards', sort = SORTS[params.get('sort') ?? ''] ? params.get('sort')! : 'name'
   const [q, setQ] = useState(params.get('q') ?? '')
+  const asked = params.get('q') ?? ''
+  useEffect(() => { setQ(old => (old.trim() === asked ? old : asked)) }, [asked]) // from the search in the header, or Back
   const set = (k: string, v: string | null) => setParams(o => { const p = new URLSearchParams(o); if (v) p.set(k, v); else p.delete(k); return p }, { replace: true })
   const search = (v: string) => { setQ(v); set('q', v.trim() || null) }
   const list = show === 'archived' ? archived.data : data
-  const shown = useMemo(() => {
+  const found = useMemo(() => {
     const s = q.trim().toLowerCase()
-    return (list ?? []).filter(p => !s || `${p.name} ${p.key} ${p.goal}`.toLowerCase().includes(s))
+    return (list ?? []).filter(p => s.split(/\s+/).every(w => `${p.name} ${p.key} ${p.goal}`.toLowerCase().includes(w)))
       .filter(p => show === 'mine' ? p.leadMemberId === me?.memberId || p.memberIds.includes(me?.memberId ?? '') : show === 'late' ? p.health === 'Late' : true)
       .sort((a, b) => SORTS[sort].by(a, b) || a.name.localeCompare(b.name))
   }, [list, q, show, sort, me?.memberId])
+  const [shown, more] = useShown(found, 48, `${show} ${sort} ${q}`, 'projects')
   const late = data?.filter(p => p.health === 'Late').length ?? 0
   const failed = show === 'archived' ? archived.error : error
 
@@ -56,6 +60,7 @@ export default function Projects() {
         : shown.length === 0 ? <None show={show} q={q} any={!!data?.length} onClear={() => { setQ(''); setParams({}, { replace: true }) }} />
           : view === 'list' ? <ul className="proj-list">{shown.map(p => <Item key={p.id} p={p} row archived={show === 'archived'} />)}</ul>
             : <ul className="proj-grid">{shown.map(p => <Item key={p.id} p={p} archived={show === 'archived'} />)}</ul>}
+      {more}
     </Page>
   )
 }

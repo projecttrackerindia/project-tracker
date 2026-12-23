@@ -55,6 +55,27 @@ extras() { # KEY=VALUE lines on standard input replace those keys in api.env; no
   done
 }
 
+meet() { # the Google client for calls: the earlier site's own, else KEY=VALUE lines on standard input. Only the client's public number is printed.
+  local id secret line prefix
+  for prefix in GoogleCalendar__ Auth__Google__; do
+    id=$(bare "$(get "${prefix}ClientId")"); secret=$(bare "$(get "${prefix}ClientSecret")")
+    [ -z "$id" ] || [ -z "$secret" ] || { echo "Using the earlier site's Google client."; break; }
+    id=; secret=
+  done
+  if [ -z "$id" ]; then
+    while IFS= read -r line; do case "$line" in Google__ClientId=?*) id=$(bare "${line#*=}");; Google__ClientSecret=?*) secret=$(bare "${line#*=}");; esac; done
+    [ -n "$id" ] && [ -n "$secret" ] || { echo "No Google client on the earlier site or in Secret Manager. See google-meet.md." >&2; exit 1; }
+    echo "Using the Google client from Secret Manager."
+  fi
+  [[ "$id" =~ ^([0-9]+)-([a-z0-9]+)\.apps\.googleusercontent\.com$ ]] || { echo "That Google client ID doesn't look right, so nothing was changed." >&2; exit 1; }
+  echo "CLIENT ${BASH_REMATCH[1]} ${BASH_REMATCH[2]: -6}"
+  printf 'Google__ClientId=%s\nGoogle__ClientSecret=%s\n' "$id" "$secret" | extras
+  cd "$NEW"; docker compose up -d --no-deps pt2-api # restarts it only if a setting changed
+  for _ in $(seq 30); do old exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && { echo "The app is healthy."; return; }; sleep 3; done
+  echo "The app does not answer yet. Its log: Logs Explorer, container pt2-pt2-api-1" >&2; exit 1
+}
+bare() { local v=${1%$'\r'}; v=${v#[\"\']}; printf '%s' "${v%[\"\']}"; } # without quotes around it
+
 free_mb() { df -Pm / | awk 'NR==2{print $4}'; }
 
 trim() { # trim <name part> <keep>: removes older release images that no container uses. They stay in Google's registry.
@@ -112,6 +133,6 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
 }
 
 case "$1" in
-  settings) settings;; extras) extras;; clean) clean;; start) start;; publish) publish;;
+  settings) settings;; extras) extras;; meet) meet;; clean) clean;; start) start;; publish) publish;;
   off) publish off; cd "$NEW" && docker compose --profile site stop; echo "The new app is off. Its data is kept.";;
 esac

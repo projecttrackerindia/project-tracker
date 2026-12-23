@@ -32,7 +32,9 @@ public static class PlatformEndpoints
             return sp.GetRequiredService<PlatformAdmins>().Has(email) ? await BillingEndpoints.Guarded(ctx, next) : Results.NotFound();
         });
 
-        g.MapGet("/overview", async (AppDbContext db, BillingOptions opts, AiOptions ai, AiMeter meter, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
+        CallEndpoints.MapHost(g);
+
+        g.MapGet("/overview", async (AppDbContext db, MeetHost calls, BillingOptions opts, AiOptions ai, AiMeter meter, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
         {
             var now = clock.GetUtcNow();
             DateTimeOffset day = now.AddDays(-1), week = now.AddDays(-7), month = now.AddDays(-30), eight = now.AddDays(-56);
@@ -71,6 +73,7 @@ public static class PlatformEndpoints
                     paymentNotices = opts.RazorpayWebhookSecret.Length > 0,
                     gst = opts.Gstin.Length > 0,
                     encryption = config["Encryption:Provider"] == "GcpKms" ? "Google Cloud KMS" : "Local key",
+                    calls = await calls.ViewAsync(ct),
                     openPrivacyRequests = await db.DataRequests.CountAsync(r => r.CompletedAt == null, ct),
                 },
             });
@@ -270,6 +273,6 @@ public static class PlatformEndpoints
     private static string Cell(string v) => "\"" + (v.Length > 0 && "=+-@\t\r".Contains(v[0]) ? "'" + v : v).Replace("\"", "\"\"") + "\"";
 
     /// <summary>Kept with the customer's workspace when it concerns one, so its admins see in their own activity log what we did.</summary>
-    private static void Log(AppDbContext db, CurrentMember me, string action, Guid? workspaceId, string details, Guid? target = null) =>
+    internal static void Log(AppDbContext db, CurrentMember me, string action, Guid? workspaceId, string details, Guid? target = null) =>
         db.AuditLogs.Add(new AuditLog { WorkspaceId = workspaceId, ActorUserId = me.UserId, Action = action, TargetType = workspaceId is null ? "Platform" : "Workspace", TargetId = (target ?? workspaceId)?.ToString() ?? "", Details = details });
 }

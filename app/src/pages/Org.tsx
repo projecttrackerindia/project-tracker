@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as Drag } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { post, put } from '../api'
-import { Select } from '../controls'
+import { matches, Select } from '../controls'
+import { useShown } from '../lists'
 import { Page } from '../Shell'
 import { isAdmin, useAction, useAuth, useData, useDirectory } from '../lib'
 import { below, managerOptions, peopleOptions, useParam } from '../settings-ui'
@@ -13,7 +14,6 @@ export function OrgChart() {
   const { me } = useAuth()
   const { members, byId, reload } = useDirectory()
   const { data: teams } = useData<Team[]>('/teams')
-  const [closed, setClosed] = useState<Set<string>>(new Set())
   const [found, setFound] = useParam('person')
   const [open, setOpen] = useState<string | null>(null)
   const pane = useRef<HTMLDivElement>(null)
@@ -25,16 +25,24 @@ export function OrgChart() {
   // People with nobody above or below them sit under the chart, so it doesn't grow wide with loose cards.
   const inChart = tops.filter(m => kids.has(m.id)), loose = tops.filter(m => !kids.has(m.id))
   const ready = members.length > 0
+  // In a big company only the top two rows are open at first.
+  const [folds, setClosed] = useState<Set<string> | null>(null)
+  const start = useMemo(() => new Set(members.length > 60 ? [...kids.keys()].filter(id => !inChart.some(t => t.id === id)) : []), [members, kids]) // eslint-disable-line react-hooks/exhaustive-deps
+  const closed = folds ?? start
+  const [q, setQ] = useParam('q')
+  const people2 = useMemo(() => matches(members, q, m => `${m.name} ${m.title} ${m.email}`), [members, q])
+  const [hits, moreHits] = useShown(people2, 48, q, 'people')
+  const [looseShown, moreLoose] = useShown(loose, 48, '', 'people')
 
   // Start in the middle, where the top of the chart is.
   useLayoutEffect(() => { const p = pane.current; if (p && ready) p.scrollLeft = (p.scrollWidth - p.clientWidth) / 2 }, [ready])
   // Someone picked in the search box or linked from another page: open the branches above them and bring them into view.
   useEffect(() => {
     if (!found || !ready) return
-    setClosed(old => { const next = new Set(old); let at = byId(found)?.reportsToMemberId, n = 0; while (at && n++ < 50) { next.delete(at); at = byId(at)?.reportsToMemberId ?? null } return next.size === old.size ? old : next })
+    setClosed(was => { const old = was ?? start, next = new Set(old); let at = byId(found)?.reportsToMemberId, n = 0; while (at && n++ < 50) { next.delete(at); at = byId(at)?.reportsToMemberId ?? null } return next.size === old.size ? was : next })
     const t = setTimeout(() => document.getElementById('org-' + found)?.scrollIntoView({ block: 'center', inline: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 80)
     return () => clearTimeout(t)
-  }, [found, ready, byId])
+  }, [found, ready, byId, start])
 
   const card = (m: Member) => {
     const under = kids.get(m.id)?.length ?? 0, shut = closed.has(m.id)
@@ -42,7 +50,7 @@ export function OrgChart() {
       <button type="button" className="org-person" aria-label={`${m.name}, ${m.title || m.role}`} onClick={() => { if (!drag.current?.moved) setOpen(m.id) }}><Avatar name={m.name} color={m.avatarColor} size={40} />
         <span className="s-cut"><b className="s-cut" title={m.name}>{m.name}</b><small className="s-cut">{m.status === 'Invited' ? 'Invited' : [m.title || m.role, teams?.find(t => t.id === m.teamId)?.name].filter(Boolean).join(' · ')}</small></span></button>
       {under > 0 && <button type="button" className="org-fold" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} ${under} ${under === 1 ? 'person' : 'people'} under ${m.name}`}
-        onClick={() => setClosed(s => { const n = new Set(s); if (!n.delete(m.id)) n.add(m.id); return n })}>{under}<Icon name="down" size={12} stroke={3} /></button>}
+        onClick={() => setClosed(s => { const n = new Set(s ?? start); if (!n.delete(m.id)) n.add(m.id); return n })}>{under}<Icon name="down" size={12} stroke={3} /></button>}
     </div>
   }
   const branch = (m: Member, depth: number) => {
@@ -64,10 +72,12 @@ export function OrgChart() {
           <span className="small muted org-count">{members.length} {members.length === 1 ? 'person' : 'people'}</span>
           {kids.size > 0 && <button type="button" className="btn ghost small" onClick={() => setClosed(closed.size ? new Set() : new Set([...kids.keys()].filter(id => !inChart.some(r => r.id === id))))}>{closed.size ? 'Open all' : 'Close all'}</button>}
         </div>
+        {q.trim() ? <section className="org-loose"><div className="spread"><h2>{people2.length ? `${people2.length} ${people2.length === 1 ? 'person matches' : 'people match'} “${q.trim()}”` : `No one matches “${q.trim()}”`}</h2><button type="button" className="btn ghost small" onClick={() => setQ('')}>Back to the chart</button></div>
+          <div className="org-grid">{hits.map(m => <div key={m.id}>{card(m)}</div>)}</div>{moreHits}</section> : <>
         {inChart.length > 0 && <div ref={pane} className="org-pane" tabIndex={0} role="region" aria-label="Org chart" {...pan}><ul className="org">{inChart.map(m => branch(m, 0))}</ul></div>}
         {loose.length > 0 && <section className="org-loose"><h2>{inChart.length ? 'Not in the chart yet' : members.length === 1 ? 'Just you so far' : 'Nobody reports to anyone yet'}</h2>
           {members.length === 1 ? <Empty title="Your chart starts here" action={admin && <Link to="/settings/team" className="btn">Invite people</Link>}>Invite your team and choose who each person reports to.</Empty>
-            : <><p className="muted s-flat">{admin ? 'Choose someone to set who they report to.' : 'They have no manager and no one reports to them.'}</p><div className="org-grid">{loose.map(m => <div key={m.id}>{card(m)}</div>)}</div></>}</section>}
+            : <><p className="muted s-flat">{admin ? 'Choose someone to set who they report to.' : 'They have no manager and no one reports to them.'}</p><div className="org-grid">{looseShown.map(m => <div key={m.id}>{card(m)}</div>)}</div>{moreLoose}</>}</section>}</>}
       </>}
       {person && <PersonModal key={person.id} m={person} team={teams?.find(t => t.id === person.teamId)?.name} onClose={() => setOpen(null)} onOpen={id => { setOpen(id); setFound(id) }} onSaved={reload} />}
     </Page>

@@ -4,12 +4,14 @@ import { api, ApiError, del, get, patch, post } from '../api'
 import { Composer, type Outgoing, type Unsent } from '../chat/Composer'
 import { useChatHub, useKeyboardRoom, useMedia } from '../chat/live'
 import { MessageItem, type MessageActions } from '../chat/MessageItem'
+import { answered, callReady, loadMeet, openCallTab, sendTab, takePress, type MeetState } from '../chat/calls'
 import { CallDialog, GroupIcon, VideoIcon } from '../chat/parts'
 import { Scroller } from '../chat/Scroller'
 import { lock } from '../chat/secure'
 import { dayName, dayOf, follows, when } from '../chat/text'
-import { useConfirm } from '../controls'
-import { firstName, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { matches, useConfirm } from '../controls'
+import { firstName, kept, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { ShowMore } from '../lists'
 import { Page } from '../Shell'
 import type { Attachment, Conversation, Member, Message, Reaction } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Loading, Modal } from '../ui'
@@ -39,9 +41,12 @@ export default function Messages() {
 
   // Wide screens show the list beside a chat. Phones show one at a time, so nothing is opened (or marked read) unasked.
   const phone = useMedia('(max-width: 760px)')
-  const activeId = params.get('c'), threadId = params.get('t')
+  // A chat read earlier opens in the first frame; the address follows.
+  const known = kept.get<Record<string, Chat>>('chats'), first = !phone && !params.get('p') && convos?.length && known?.[convos[0].id] ? convos[0].id : null
+  const activeId = params.get('c') ?? first, threadId = params.get('t')
   const active = convos?.find(c => c.id === activeId)
-  const [chats, setChats] = useState<Record<string, Chat>>({})
+  const [chats, setChats] = useState<Record<string, Chat>>(() => kept.get('chats') ?? {}) // coming back shows the chat at once
+  useEffect(() => kept.set('chats', chats), [chats])
   const [threads, setThreads] = useState<Record<string, Message[]>>({})
   const [parent, setParent] = useState<Message | null>(null) // only for a thread older than what is loaded
   const [failed, setFailed] = useState<string | null>(null)
@@ -50,7 +55,9 @@ export default function Messages() {
   const [typing, setTyping] = useState<{ chat: string; name: string } | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [details, setDetails] = useState(false)
-  const [calling, setCalling] = useState(params.get('call') === '1')
+  const [calling, setCalling] = useState<{ manual?: boolean; note?: string } | null>(() => (params.get('call') && params.get('c') ? {} : null))
+  const [starting, setStarting] = useState(false)
+  const came = useRef<string | null>(null) // the project link already dealt with
   const { run } = useAction()
   const confirm = useConfirm()
   const toast = useToast()
@@ -93,6 +100,23 @@ export default function Messages() {
     if (!mine && !here) dispatchEvent(new Event('pt:unread'))
   }
 
+  /** One press: the meeting is made, this person's new tab goes to it, and everyone else gets Join. */
+  const begin = async (id: string, tab: Window | null) => {
+    setStarting(true); setCalling(null)
+    try {
+      const m = await post<Message>(`/conversations/${id}/call`, {})
+      if (!sendTab(tab, m.callUrl!)) toast('Your call is ready.', false, { label: 'Join', onClick: () => { window.open(m.callUrl!, '_blank', 'noopener') } })
+      answered(m.id); arrive(m)
+    } catch (e) {
+      tab?.close()
+      if (e instanceof ApiError && e.code === 'MEET_CONNECT') setCalling({ manual: true, note: e.message.startsWith('Google') ? e.message : undefined })
+      else toast(e instanceof ApiError ? e.message : 'Network problem. Check your connection.', true)
+    } finally { setStarting(false) }
+  }
+  const beginNow = useRef(begin)
+  useLayoutEffect(() => { beginNow.current = begin })
+  useEffect(() => { loadMeet().catch(() => {}) }, [])
+
   const { hub, version } = useChatHub({
     onMessage: arrive,
     onDeleted: id => { everywhere(id, x => ({ ...x, deleted: true, body: '', sticker: null, callUrl: null, attachments: [], reactions: [] })); reload() },
@@ -128,11 +152,13 @@ export default function Messages() {
     if (projectId) {
       const c = convos.find(x => x.projectId === projectId)
       if (!c && !fresh) return
+      if (came.current === projectId) return
+      came.current = projectId
       if (!c) toast("You're not in a chat for that project.")
-      else if (params.get('call')) setCalling(true)
+      else if (params.get('call')) { const press = takePress(); if (press) void beginNow.current(c.id, press.tab); else setCalling({}) }
       setParams(c ? { c: c.id } : {}, { replace: true })
-    } else if (!activeId && !phone && fresh && convos.length) setParams({ c: convos[0].id }, { replace: true })
-  }, [projectId, convos, fresh, activeId, phone, params, setParams, toast])
+    } else if (!params.get('c') && !phone && convos.length && (fresh || first)) setParams({ c: convos[0].id }, { replace: true })
+  }, [projectId, convos, fresh, first, phone, params, setParams, toast])
   const openChat = useCallback((id: string) => { if (id !== now.current.activeId) setParams({ c: id }, { state: { list: true } }) }, [setParams])
   const toList = () => { if ((loc.state as { list?: boolean } | null)?.list) nav(-1); else setParams({}, { replace: true }) }
   const openThread = (m: Message) => setParams({ c: activeId!, t: m.id }, { state: { ...(loc.state as object | null), thread: true } })
@@ -204,6 +230,7 @@ export default function Messages() {
     setNewOpen(false); setDetails(false); openChat(id)
   })
 
+  const endAsk = () => { setCalling(null); if (params.get('call') && activeId) setParams({ c: activeId }, { replace: true }) }
   const chat = activeId ? chats[activeId] : undefined
   const others = members.filter(m => m.id !== me?.memberId && m.status === 'Active')
   const threadTop = threadId ? chat?.items.find(m => m.id === threadId) ?? (parent?.id === threadId ? parent : null) : null
@@ -224,7 +251,7 @@ export default function Messages() {
                     <ChatFace c={active} name={title(active)} size={40} />
                     <span><h2>{title(active)}</h2><small className={typing?.chat === activeId ? 'is-typing' : ''} aria-live="polite">{typing?.chat === activeId ? `${typing.name} is typing…` : active.kind === 'Direct' ? byId(active.otherMemberId)?.title || 'Direct message' : `${active.memberIds.length} member${active.memberIds.length === 1 ? '' : 's'}`}</small></span></button>
                   {active.kind !== 'Direct' && <button type="button" className="pane-members" onClick={() => setDetails(true)} title="Members" aria-label="Members"><span className="avatars">{active.memberIds.slice(0, 4).map(id => <Avatar key={id} name={byId(id)?.name} color={byId(id)?.avatarColor} size={30} />)}</span>{active.memberIds.length > 4 && <span>+{active.memberIds.length - 4}</span>}</button>}
-                  <button type="button" className="btn small ghost pane-call" onClick={() => setCalling(true)} aria-label={`Call ${title(active)}`} title="Call"><VideoIcon /><span>Call</span></button>
+                  <button type="button" className="btn small ghost pane-call" disabled={starting} onClick={() => { if (callReady()) void begin(active.id, openCallTab()); else setCalling({}) }} aria-label={`Call ${title(active)}`} title="Call"><VideoIcon /><span>Call</span></button>
                 </> : <span className="pane-who" aria-hidden="true"><i className="sk round" /><span><i className="sk line" /></span></span>}
               </header>
               {!chat ? failed ? <div className="msgs-wrap note"><p>{failed}</p><button className="btn small" onClick={() => setTries(t => t + 1)}>Try again</button></div> : <Waiting />
@@ -245,7 +272,7 @@ export default function Messages() {
           {threadId && activeId && <ThreadPane key={threadId} top={threadTop} replies={threads[threadId]} actions={actions} projectId={active?.projectId} chat={active ? title(active) : ''} onClose={closeThread} onSend={b => send(b, threadId)} me={me?.memberId} />}
         </div>
       )}
-      {calling && active && <CallDialog title={title(active)} conversationId={active.id} onStarted={arrive} onClose={() => { setCalling(false); if (params.get('call')) setParams({ c: active.id }, { replace: true }) }} />}
+      {calling && active && <CallDialog title={title(active)} conversationId={active.id} manual={calling.manual} note={calling.note} onStart={() => { void begin(active.id, openCallTab()); if (params.get('call')) setParams({ c: active.id }, { replace: true }) }} onSent={m => { arrive(m); endAsk() }} onClose={endAsk} />}
       {details && active && <Details c={active} name={title(active)} onClose={() => setDetails(false)} onDirect={direct} />}
       {newOpen && <NewMessage people={others} onClose={() => setNewOpen(false)} onPick={direct} />}
     </Page>
@@ -270,6 +297,7 @@ function ChatList({ convos, activeId, title, people, onOpen, onDirect, onNew }: 
   const shown = (convos ?? []).filter(c => !find || title(c).toLowerCase().includes(find))
   const known = new Set((convos ?? []).filter(c => c.kind === 'Direct').map(c => c.otherMemberId))
   const strangers = find ? people.filter(m => !known.has(m.id) && m.name.toLowerCase().includes(find)) : []
+  const [sizes, setSizes] = useState<Record<string, number>>({})
   const parts = ([['projects', 'Projects', shown.filter(c => c.kind === 'Project' && c.projectId)], ['groups', 'Groups', shown.filter(c => c.kind === 'Project' && !c.projectId)], ['direct', 'Direct', shown.filter(c => c.kind === 'Direct')]] as const)
     .filter(([k, , l]) => l.length > 0 || (k === 'direct' && !find))
   // In a direct chat the name is already above, so only "You" needs saying.
@@ -296,12 +324,13 @@ function ChatList({ convos, activeId, title, people, onOpen, onDirect, onNew }: 
           {parts.map(([k, name, list]) => { const closed = !find && shut.includes(k), unread = list.reduce((n, c) => n + c.unread, 0); return <section key={k} aria-label={name}>
             <div className="chat-part"><button type="button" aria-expanded={!closed} onClick={() => toggle(k)}><Icon name="down" size={14} />{name}{list.length > 0 && <span>{list.length}</span>}{closed && unread > 0 && <b className="count">{unread}</b>}</button>
               {k === 'direct' && <button type="button" className="chat-add" aria-label="Message someone" title="Message someone" onClick={onNew}><Icon name="plus" size={16} /></button>}</div>
-            {!closed && list.map(c => (
+            {!closed && list.filter((c, i) => i < (sizes[k] ?? 40) || c.id === activeId).map(c => (
               <button key={c.id} type="button" className={'convo' + (c.id === activeId ? ' on' : '') + (c.unread ? ' unread' : '')} onClick={() => { onOpen(c.id); setQ('') }} aria-current={c.id === activeId || undefined} title={title(c)}>
                 <ChatFace c={c} name={title(c)} size={42} />
                 <span className="convo-text"><span><b>{title(c)}</b>{c.preview && <time>{when(c.lastAt)}</time>}</span>
                   <span><small>{preview(c)}</small>{c.unread > 0 && <span className="count" aria-label={`${c.unread} unread`}>{c.unread > 99 ? '99+' : c.unread}</span>}</span></span>
               </button>))}
+            {!closed && <ShowMore what={`${name.toLowerCase()} chats`} left={list.length - (sizes[k] ?? 40)} step={40} onMore={() => setSizes(o => ({ ...o, [k]: (o[k] ?? 40) + 40 }))} />}
             {!closed && k === 'direct' && !list.length && <p className="small muted chat-hint">Message anyone in your team, one to one.</p>}
           </section> })}
           {strangers.length > 0 && <section aria-label="People"><div className="chat-part"><span>People</span></div>
@@ -337,6 +366,8 @@ function Details({ c, name, onClose, onDirect }: { c: Conversation; name: string
   const { byId } = useDirectory()
   const people = c.memberIds.map(byId).filter((m): m is Member => !!m).sort((a, b) => a.name.localeCompare(b.name))
   const other = byId(c.otherMemberId)
+  const { data: meet, reload } = useData<MeetState>('/meet')
+  const { run, busy } = useAction()
   const row = (m: Member, action?: ReactNode) => <div key={m.id} className="person-line"><Avatar name={m.name} color={m.avatarColor} size={38} /><span><b>{m.name}{m.id === me?.memberId && ' (you)'}</b><small>{m.status === 'Removed' ? 'Left the team' : m.title || m.role}</small></span>{action}</div>
   return (
     <Modal title={name} size="small" onClose={onClose}>
@@ -344,6 +375,7 @@ function Details({ c, name, onClose, onDirect }: { c: Conversation; name: string
         {c.projectId && <Link className="btn ghost" to={`/tasks?project=${c.projectId}`}><Icon name="folder" />Open the project</Link>}
         <div><h3 className="details-h">{people.length} member{people.length === 1 ? '' : 's'}</h3>
           {people.map(m => row(m, m.id !== me?.memberId && m.status === 'Active' && <button type="button" className="round-btn" aria-label={`Message ${m.name}`} title={`Message ${m.name}`} onClick={() => onDirect(m.id)}><Icon name="chat" size={17} /></button>))}</div></>}
+      {meet?.connected && <p className="small muted s-flat">Your calls use your own Google account. <button type="button" className="link-btn" disabled={busy} onClick={() => run(async () => { await del('/meet'); await loadMeet(); reload() }, 'Google disconnected.')}>Disconnect</button></p>}
       <p className="small muted details-note"><Icon name="lock" size={15} />Messages and files are encrypted when stored.</p>
     </Modal>
   )
@@ -353,8 +385,7 @@ function NewMessage({ people, onClose, onPick }: { people: Member[]; onClose: ()
   const [q, setQ] = useState('')
   const [at, setAt] = useState(0)
   const list = useRef<HTMLDivElement>(null)
-  const s = q.trim().toLowerCase()
-  const shown = people.filter(m => !s || `${m.name} ${m.title}`.toLowerCase().includes(s))
+  const found = matches(people, q, m => `${m.name} ${m.title}`), shown = found.slice(0, 60)
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }) }, [at])
   return (
     <Modal title="New message" size="small" onClose={onClose}>
@@ -366,13 +397,14 @@ function NewMessage({ people, onClose, onPick }: { people: Member[]; onClose: ()
         }} /></label>
         <div ref={list} className="people-list">
           {shown.map((m, i) => <button key={m.id} type="button" className={'person-line' + (i === at ? ' at' : '')} onMouseMove={() => setAt(i)} onClick={() => onPick(m.id)}><Avatar name={m.name} color={m.avatarColor} size={38} /><span><b>{m.name}</b><small>{m.title || m.role}</small></span></button>)}
+          {found.length > shown.length && <p className="muted small">{found.length - shown.length} more. Keep typing to narrow them down.</p>}
           {!shown.length && <p className="muted small">No one matches “{q.trim()}”.</p>}
         </div></>}
     </Modal>
   )
 }
 
-/** Google sends people back here after they allow Meet links. */
+/** Google sends people back here after they allow Meet links: someone for their own calls, or the product's owner for everybody's. */
 export function MeetConnected() {
   const [params] = useSearchParams()
   const nav = useNavigate()
@@ -385,8 +417,10 @@ export function MeetConnected() {
     try { back = sessionStorage.getItem('pt:after-meet') ?? back; sessionStorage.removeItem('pt:after-meet') } catch { /* fall back to Messages */ }
     if (!back.startsWith('/messages')) back = '/messages'
     const code = params.get('code'), state = params.get('state')
+    const host = !!state?.startsWith('host-')
+    if (host) back = '/admin/controls'
     if (!code || !state) { nav(back, { replace: true }); return }
-    run(() => post('/meet/connect', { code, state }), 'Google connected. Calls are one tap now.').finally(() => nav(back, { replace: true }))
+    run(() => post(host ? '/platform/meet/connect' : '/meet/connect', { code, state }), 'Google connected. One press starts a call now.').finally(() => nav(back, { replace: true }))
   }, [params, nav, run])
   return <Page back={{ to: '/messages', label: 'Messages' }} title="Connecting Google…"><Loading rows={1} /></Page>
 }

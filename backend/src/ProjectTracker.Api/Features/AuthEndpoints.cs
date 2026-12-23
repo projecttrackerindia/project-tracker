@@ -10,7 +10,7 @@ public record StartRequest(string Email);
 public record VerifyRequest(string Email, string Code, string? Name, string? WorkspaceName, Guid? WorkspaceId, bool AcceptTerms);
 public record SwitchRequest(Guid WorkspaceId);
 public record WorkspaceChoice(Guid Id, string Name, string Role);
-public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces);
+public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces, string? Welcome = null);
 public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
     string WorkspaceName, string AvatarColor, bool ThemeOptOut, bool IsPlatformAdmin);
 
@@ -29,15 +29,21 @@ public static class AuthEndpoints
             var code = await codes.IssueAsync(req.Email, ct);
             if (code is not null)
             {
-                // The code is only in the body (erased once sent), never the subject, which is kept with the outbox row.
-                outbox.Queue(LoginCodeService.Normalize(req.Email), "Your Project Tracker sign-in code", EmailTemplates.LoginCode(code));
+                // Which of the three it is shows only in the inbox: the answer to this request is always the same.
+                var email = LoginCodeService.Normalize(req.Email);
+                var places = await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => m.User!.Email == email && m.Status != MemberStatus.Removed)
+                    .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { m.Status, m.InvitedAt, w.Name }).ToListAsync(ct);
+                var (subject, html) = places.Count == 0 ? EmailTemplates.SignUpCode(code)
+                    : places.Any(p => p.Status == MemberStatus.Active) ? EmailTemplates.LoginCode(code)
+                    : EmailTemplates.JoinCode(code, places.OrderByDescending(p => p.InvitedAt).First().Name);
+                outbox.Queue(email, subject, html);
                 await db.SaveChangesAsync(ct);
             }
             return Results.Accepted();
         }).RequireRateLimiting("auth");
 
         g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, AppDbContext db,
-            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, PlatformAdmins platform, EmailOutbox outbox, IConfiguration config, Audit audit, TimeProvider clock, CancellationToken ct) =>
+            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, PlatformAdmins platform, EmailOutbox outbox, Notifier notify, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
             var email = LoginCodeService.Normalize(req.Email ?? "");
             if (!Validation.IsEmail(email) || !await codes.VerifyAsync(email, req.Code ?? "", ct))
@@ -48,6 +54,7 @@ public static class AuthEndpoints
                 .Where(m => m.UserId == user.Id && m.Status != MemberStatus.Removed).ToListAsync(ct);
 
             Member member;
+            string? welcome = null; // what the app should greet: a new workspace, or having joined one
             if (memberships.Count == 0)
             {
                 // Sign-up: create the person, their workspace, and record consent.
@@ -68,7 +75,9 @@ public static class AuthEndpoints
                 foreach (var h in Seed.NationalHolidays(WorkCalendar.Today(ws, clock).Year)) db.Holidays.Add(h);
                 db.ConsentRecords.Add(new ConsentRecord { UserId = user.Id, Document = "terms-and-privacy", Version = TermsVersion });
                 audit.Log(user.Id, "workspace.created", "Workspace", ws.Id);
-                outbox.Queue(email, $"{ws.Name} is ready on Project Tracker", EmailTemplates.Welcome(user.Name.Split(' ')[0], ws.Name, config["App:PublicUrl"] ?? "http://localhost:5173"));
+                var (subject, html) = EmailTemplates.Welcome(user.Name.Split(' ')[0], ws.Name, notify.App);
+                outbox.Queue(email, subject, html);
+                welcome = "created";
                 await db.SaveChangesAsync(ct);
                 await cipher.EnsureWorkspaceKeyAsync(ws.Id, ct);
             }
@@ -84,6 +93,7 @@ public static class AuthEndpoints
                         tenant.Set(w.WorkspaceId); // rows are saved one workspace at a time
                         w.Status = MemberStatus.Active;
                         audit.Log(user!.Id, "member.joined", "Member", w.Id);
+                        if (w.InvitedAt is not null) await GreetAsync(db, outbox, notify, user, w, ct); // not people brought over from the earlier product
                         await db.SaveChangesAsync(ct);
                     }
                 }
@@ -94,10 +104,11 @@ public static class AuthEndpoints
                          ?? memberships.OrderBy(m => paused.Contains(m.WorkspaceId)).ThenBy(m => !waiting.Contains(m)).ThenBy(m => m.CreatedAt).First();
                 tenant.Set(member.WorkspaceId);
                 audit.Log(user!.Id, "auth.signed_in", "Member", member.Id);
+                if (waiting.Contains(member) && member.InvitedAt is not null) welcome = "joined";
                 await db.SaveChangesAsync(ct);
             }
 
-            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user!, member, ct));
+            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user!, member, ct, welcome: welcome));
         }).RequireRateLimiting("auth");
 
         g.MapPost("/refresh", async (HttpContext http, AppDbContext db, TenantContext tenant, TokenService tokens, AuthOptions opts, CancellationToken ct) =>
@@ -162,11 +173,25 @@ public static class AuthEndpoints
         }).RequireAuthorization("member");
     }
 
+    /// <summary>Tells a new person where they fit in, and whoever invited them that they are here.</summary>
+    private static async Task GreetAsync(AppDbContext db, EmailOutbox outbox, Notifier notify, User user, Member m, CancellationToken ct)
+    {
+        var workspace = await db.Workspaces.Where(w => w.Id == m.WorkspaceId).Select(w => w.Name).FirstAsync(ct);
+        var manager = await db.Members.Where(x => x.Id == m.ReportsToMemberId && x.Status != MemberStatus.Removed).Select(x => x.User!.Name).FirstOrDefaultAsync(ct);
+        var projects = await db.Projects.Where(p => p.ArchivedAt == null && p.Members.Any(x => x.MemberId == m.Id)).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync(ct);
+        var tasks = await db.Tasks.CountAsync(t => t.AssigneeMemberId == m.Id && t.Status != Domain.TaskStatus.Done && t.Project!.ArchivedAt == null, ct);
+        var (subject, html) = EmailTemplates.Joined(user.Name.Split(' ')[0], workspace, manager, projects, tasks, notify.App);
+        outbox.Queue(user.Email, subject, html);
+        if (m.InvitedByMemberId is not { } inviter || inviter == m.Id || !await db.Members.AnyAsync(x => x.Id == inviter && x.Status == MemberStatus.Active, ct)) return;
+        var joined = EmailTemplates.MemberJoined(user.Name, workspace, notify.App);
+        await notify.NotifyAsync(inviter, "joined", $"{user.Name} joined {workspace}", "They accepted your invitation.", "/settings/team", mail: _ => new Mail(EmailTopic.Projects, joined.Subject, joined.Html), ct: ct);
+    }
+
     public static MeResponse ToMe(User u, Member m, Workspace ws, bool platformAdmin) =>
         new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut, platformAdmin);
 
     private static async Task<SessionResponse> IssueSessionAsync(HttpContext http, AppDbContext db, TokenService tokens,
-        AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null)
+        AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null, string? welcome = null)
     {
         var (raw, hash) = TokenService.NewRefreshToken();
         var expires = DateTimeOffset.UtcNow.AddDays(opts.RefreshTokenDays);
@@ -181,7 +206,7 @@ public static class AuthEndpoints
             .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new WorkspaceChoice(w.Id, w.Name, m.Role.ToString()))
             .ToListAsync(ct);
         var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == member.WorkspaceId, ct);
-        return new SessionResponse(tokens.CreateAccessToken(user, member), ToMe(user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email)), workspaces);
+        return new SessionResponse(tokens.CreateAccessToken(user, member), ToMe(user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email)), workspaces, welcome);
     }
 }
 

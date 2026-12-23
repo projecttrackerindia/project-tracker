@@ -57,12 +57,15 @@ if (config["Files:Provider"] == "Gcs") builder.Services.AddSingleton<IBlobStore,
 else builder.Services.AddSingleton<IBlobStore, LocalBlobStore>();
 builder.Services.AddHttpClient("google", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddSingleton<GoogleMeet>();
+builder.Services.AddScoped<MeetHost>();
 
 // ---------- Domain services ----------
 builder.Services.AddScoped<HoursCalculator>();
 builder.Services.AddScoped<ApprovalRouter>();
 builder.Services.AddScoped<WeeklyReportService>();
+builder.Services.AddSingleton<EmailLinks>();
 builder.Services.AddScoped<EmailOutbox>();
+builder.Services.AddScoped<MailGroups>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddScoped<Audit>();
 if (config["Email:Provider"] == "Smtp") builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
@@ -199,6 +202,7 @@ CallEndpoints.Map(app);
 BillingEndpoints.Map(app);
 PlatformEndpoints.Map(app);
 AiEndpoints.Map(app);
+EmailEndpoints.Map(app);
 
 app.Run();
 

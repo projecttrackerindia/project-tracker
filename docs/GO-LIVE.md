@@ -110,7 +110,9 @@ or **SendGrid**. Then:
 
 ## 4b. One-tap Google Meet calls (Owner, optional)
 
-Calls work without this: people open Google Meet and paste the link. To let the app create the link for them:
+On the side-by-side server, follow `deploy/side-by-side/google-meet.md` instead of this section.
+
+Calls work without this: people open Google Meet and paste the link. To let the app create the meeting for them:
 
 1. In the Google Cloud project, open **Google Auth Platform**. Set the app name, logo, support@projecttracker.in, and
    `projecttracker.in` as an authorised domain.
@@ -118,8 +120,9 @@ Calls work without this: people open Google Meet and paste the link. To let the 
    It can create meeting links and nothing else.
 3. Under **Clients**, create a **Web application** client with the redirect address `https://app.projecttracker.in/meet/connected`.
 4. Put the client ID and secret in `terraform.tfvars` (`google_client_id`, `google_client_secret`).
-5. Submit the app for **verification**. Google calls this scope sensitive, so until it is approved people see an
-   "unverified app" warning and only a limited number can connect. Have the privacy policy live first.
+5. Under **Audience**, press **Publish app**. In "Testing", Google ends the connection after 7 days.
+6. In the app, open **Owner admin panel → Controls → Google Meet calls** and press **Connect Google** once, with the account
+   that should host everyone's calls. Nobody else needs to connect anything.
 
 ## 5. Terraform state bucket (Engineer)
 

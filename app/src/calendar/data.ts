@@ -100,7 +100,8 @@ export const byWeight = (a: Ev, b: Ev) => RANK[a.kind] - RANK[b.kind] || Number(
 /* ---------------- Lanes: no two bars of a week share a line on the same day ---------------- */
 export interface Seg { ev: Ev; col: number; span: number; lane: number; from: boolean; to: boolean }
 /** Lays out one week. With `slots`, whatever doesn't fit is counted in `more` for each of its days, leaving the last line for "+2 more". */
-export function layWeek(evs: Ev[], monday: string, slots = Infinity) {
+/** `extra` is what isn't here at all: tasks of a very full day that the server only counted. */
+export function layWeek(evs: Ev[], monday: string, slots = Infinity, extra: Record<string, number> = {}) {
   const sunday = addDays(monday, 6)
   const here = evs.filter(e => e.start <= sunday && e.end >= monday).map(ev => {
     const col = Math.max(0, daysBetween(monday, ev.start)), last = Math.min(6, daysBetween(monday, ev.end))
@@ -114,10 +115,10 @@ export function layWeek(evs: Ev[], monday: string, slots = Infinity) {
     lanes[n].fill(true, s.col, s.col + s.span)
     s.lane = n
   }
-  const more = Array<number>(7).fill(0)
-  if (lanes.length <= slots) return { segs: here as Seg[], more, lanes: lanes.length }
+  const more = Array.from({ length: 7 }, (_, d) => extra[addDays(monday, d)] ?? 0)
+  if (lanes.length <= slots && !more.some(Boolean)) return { segs: here as Seg[], more, lanes: lanes.length }
   // Days that need more lines than there are give up their last line to the counter.
-  const full = Array.from({ length: 7 }, (_, d) => lanes.some((l, n) => n >= slots && l[d]))
+  const full = Array.from({ length: 7 }, (_, d) => more[d] > 0 || lanes.some((l, n) => n >= slots && l[d]))
   const fits = (s: Seg) => s.lane < slots - 1 || (s.lane === slots - 1 && !full.slice(s.col, s.col + s.span).some(Boolean))
   // Hiding a long bar from the last line can fill another of its days, so those get a counter too.
   for (const s of here) if (!fits(s)) for (let d = s.col; d < s.col + s.span; d++) more[d]++

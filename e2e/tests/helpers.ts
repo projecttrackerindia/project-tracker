@@ -4,7 +4,7 @@ import pg from 'pg'
 const DB = process.env.E2E_DATABASE ?? 'Host=localhost;Port=5432;Database=project_tracker_e2e;Username=postgres;Password=postgres'
 const cs = Object.fromEntries(DB.split(';').filter(Boolean).map(kv => kv.split('=').map(x => x.trim())).map(([k, v]) => [k.toLowerCase(), v]))
 const pool = new pg.Pool({ host: cs.host, port: Number(cs.port ?? 5432), database: cs.database, user: cs.username, password: cs.password, max: 2 })
-export const API = 'http://localhost:5081/api'
+export const API = (process.env.API_URL ?? 'http://localhost:5081') + '/api'
 
 let n = 0
 /** A unique email for this run, so tests never collide. */
@@ -28,6 +28,14 @@ export async function codeFor(email: string, after = 0): Promise<string> {
     await new Promise(res => setTimeout(res, 200))
   }
   throw new Error('No sign-in code for ' + email)
+}
+
+/** The "Stop emails about…" page linked at the foot of the newest email a person can turn off. */
+export async function unsubscribeLink(email: string): Promise<string> {
+  const r = await pool.query(`select "HtmlBody" from "OutboxEmails" where "To" = $1 and "UnsubscribeUrl" <> '' order by "CreatedAt" desc limit 1`, [email])
+  const m = /href="[^"]*(\/unsubscribe\?t=[^"]+)"/.exec(r.rows[0]?.HtmlBody ?? '')
+  if (!m) throw new Error('No unsubscribe link for ' + email)
+  return m[1]
 }
 
 export async function signUpUI(page: Page, opts: { name: string; email: string; team: string }) {

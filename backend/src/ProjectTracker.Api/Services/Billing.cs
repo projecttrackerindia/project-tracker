@@ -132,7 +132,7 @@ public sealed class Razorpay(HttpClient http, BillingOptions options, ILogger<Ra
 /// Plans, seats and payment state. Razorpay is the record of truth: every change re-reads the subscription from it, so
 /// notices that arrive twice, late or out of order can't leave a wrong plan behind.
 /// </summary>
-public sealed class BillingService(AppDbContext db, IRazorpay razorpay, BillingOptions options, TimeProvider clock, ILogger<BillingService> log)
+public sealed class BillingService(AppDbContext db, IRazorpay razorpay, BillingOptions options, TimeProvider clock, ILogger<BillingService> log, EmailOutbox outbox, EmailLinks links)
 {
     private static readonly string[] Over = ["cancelled", "completed", "expired"];
 
@@ -266,9 +266,26 @@ public sealed class BillingService(AppDbContext db, IRazorpay razorpay, BillingO
         return due.Count;
     }
 
+    /// <summary>A receipt for each new payment, and a note when a renewal fails or stops. Saved together with the payment, so it goes out once.</summary>
+    private async Task TellOwnersAsync(Subscription s, string was, CancellationToken ct)
+    {
+        var recent = clock.GetUtcNow().AddDays(-3);
+        var paid = db.ChangeTracker.Entries<Payment>().Where(e => e.State == EntityState.Added && e.Entity.SubscriptionId == s.Id && e.Entity.PaidAt > recent).Sum(e => e.Entity.AmountPaise);
+        var failed = s.Status != was && (s.Status is "pending" or "halted");
+        if (paid == 0 && !failed) return;
+        var name = await db.Workspaces.Where(w => w.Id == s.WorkspaceId).Select(w => w.Name).FirstAsync(ct);
+        var owners = await db.Members.IgnoreQueryFilters().Where(m => m.WorkspaceId == s.WorkspaceId && m.Role == MemberRole.Owner && m.Status == MemberStatus.Active).Select(m => m.User!.Email).ToListAsync(ct);
+        foreach (var to in owners)
+        {
+            if (paid > 0) { var (subject, html) = EmailTemplates.Paid(name, PlanCatalog.Name(s.Plan), s.Seats, s.Period, paid, s.PaidThrough, links.App); outbox.Queue(to, subject, html); }
+            if (failed) { var (subject, html) = EmailTemplates.PaymentFailed(name, PlanCatalog.Name(s.Plan), s.Status == "halted", s.PaidThrough, links.App); outbox.Queue(to, subject, html); }
+        }
+    }
+
     private async Task SyncAsync(Subscription s, CancellationToken ct)
     {
         var remote = await razorpay.GetSubscriptionAsync(s.ProviderId, ct);
+        var was = s.Status;
         s.Status = remote.Status;
         s.SyncedAt = clock.GetUtcNow();
         // Only a paid cycle moves the date: while a renewal is being retried Razorpay already shows the next cycle's end.
@@ -280,8 +297,9 @@ public sealed class BillingService(AppDbContext db, IRazorpay razorpay, BillingO
             foreach (var p in (await razorpay.GetPaymentsAsync(s.ProviderId, ct)).Where(p => !known.Contains(p.Id)).DistinctBy(p => p.Id))
                 db.Payments.Add(new Payment { WorkspaceId = s.WorkspaceId, SubscriptionId = s.Id, ProviderPaymentId = p.Id, AmountPaise = p.AmountPaise, PaidAt = p.PaidAt });
         }
+        await TellOwnersAsync(s, was, ct);
         try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateException) { foreach (var e in db.ChangeTracker.Entries<Payment>().Where(e => e.State == EntityState.Added).ToList()) e.State = EntityState.Detached; await db.SaveChangesAsync(ct); } // a notice and a page load stored the same payment together
+        catch (DbUpdateException) { foreach (var e in db.ChangeTracker.Entries<OutboxEmail>().Where(e => e.State == EntityState.Added).ToList()) e.State = EntityState.Detached; foreach (var e in db.ChangeTracker.Entries<Payment>().Where(e => e.State == EntityState.Added).ToList()) e.State = EntityState.Detached; await db.SaveChangesAsync(ct); } // a notice and a page load stored the same payment together
 
         // The new choice is confirmed: the ones it replaces must not renew.
         if (s.Status is "authenticated" or "active")

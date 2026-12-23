@@ -121,6 +121,7 @@ public sealed class FieldCipher(IServiceScopeFactory scopes, IKeyWrapper wrapper
 {
     private const byte Version = 1;
     private static readonly ConcurrentDictionary<Guid, byte[]> KeyCache = new();
+    private static readonly ConcurrentDictionary<Guid, (DataKey Row, long Until)> Rows = new();
 
     private static byte[] Aad(Guid workspaceId, Guid keyId) =>
         [.. workspaceId.ToByteArray(), .. keyId.ToByteArray()];
@@ -154,6 +155,20 @@ public sealed class FieldCipher(IServiceScopeFactory scopes, IKeyWrapper wrapper
         return (row.Id, await KeyAsync(row, ct));
     }
 
+    /// <summary>
+    /// The key's row (still wrapped), remembered for a minute: a page of messages or a list of chats opens hundreds of texts with the same key.
+    /// Which workspace it belongs to is checked every time, and a deleted key stops working within that minute.
+    /// </summary>
+    private async Task<DataKey> RowAsync(Guid keyId, CancellationToken ct)
+    {
+        if (Rows.TryGetValue(keyId, out var had) && had.Until > Environment.TickCount64) return had.Row;
+        using var scope = scopes.CreateScope();
+        var row = await scope.ServiceProvider.GetRequiredService<AppDbContext>().DataKeys.AsNoTracking().FirstOrDefaultAsync(k => k.Id == keyId, ct);
+        if (row is null) { Rows.TryRemove(keyId, out _); throw new CryptographicException("Data key not found."); }
+        Rows[keyId] = (row, Environment.TickCount64 + 60_000);
+        return row;
+    }
+
     private async Task<byte[]> KeyAsync(DataKey row, CancellationToken ct)
     {
         if (KeyCache.TryGetValue(row.Id, out var cached)) return cached;
@@ -179,10 +194,7 @@ public sealed class FieldCipher(IServiceScopeFactory scopes, IKeyWrapper wrapper
     {
         if (cipher.Length < 17 || cipher[0] != Version) throw new CryptographicException("Unknown ciphertext format.");
         var keyId = new Guid(cipher.AsSpan(1, 16));
-        using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var row = await db.DataKeys.AsNoTracking().FirstOrDefaultAsync(k => k.Id == keyId, ct)
-            ?? throw new CryptographicException("Data key not found.");
+        var row = await RowAsync(keyId, ct);
         if (row.WorkspaceId != workspaceId) throw new CryptographicException("Data key belongs to another workspace.");
         var key = await KeyAsync(row, ct);
         return AesGcmBox.Open(key, cipher[17..], Aad(workspaceId, keyId));

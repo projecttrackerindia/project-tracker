@@ -1,0 +1,53 @@
+/* ---------- Today's look: every part of the header takes its colours from --hdr-*, set by daily.tsx before the first paint ---------- */
+.hdr, .auth-side { background: linear-gradient(100deg, var(--hdr-bg1) 20%, var(--hdr-bg2)); color: var(--hdr-ink); }
+/* Festival days keep their own scene and the dark set of colours that goes with it. */
+.hdr.festive { background: var(--header-bg); --hdr-ink: #fff; --hdr-soft: #d0d0d0; --hdr-chip: color-mix(in srgb, var(--header-bg), #000 38%); --hdr-btn: color-mix(in srgb, var(--header-bg), #000 52%); --hdr-solid: #fff; --hdr-solid-ink: #111; }
+:is(.hdr, .auth-side) .brand, :is(.hdr, .auth-side) .brand:hover { color: var(--hdr-ink); }
+:is(.hdr, .auth-side) .brand-mark { background: var(--hdr-solid); color: var(--hdr-solid-ink); }
+.hdr .nav, .hdr .search, .hdr .icon-btn, .hdr .eyebrow { background: var(--hdr-chip); }
+.hdr .nav a { color: var(--hdr-soft); }
+.hdr .nav a:hover { color: var(--hdr-ink); }
+.hdr .nav a.on, .hdr .icon-btn.on { background: var(--hdr-solid); color: var(--hdr-solid-ink); }
+.hdr .search { color: var(--hdr-soft); }
+.hdr .search input { color: var(--hdr-ink); }
+.hdr .search input::placeholder { color: var(--hdr-soft); opacity: 1; }
+.hdr .search.open, .hdr .search-box.open .search { background: var(--hdr-chip); box-shadow: inset 0 0 0 1.5px var(--hdr-soft); }
+.hdr .icon-btn { color: var(--hdr-ink); }
+.hdr .icon-btn .dot { border-color: var(--hdr-chip); }
+.hdr .icon-btn.big, .hdr .hero-actions .icon-btn, .hdr .btn.on-dark-ghost { background: var(--hdr-btn); color: var(--hdr-ink); }
+.hdr .icon-btn:not(.on):not(.off):hover, .hdr .btn.on-dark-ghost:hover, .hdr .eyebrow.back:hover { background: color-mix(in srgb, var(--hdr-btn), var(--hdr-ink) 12%); color: var(--hdr-ink); }
+.hdr .new-btn, .hdr .btn.light { background: var(--hdr-solid); color: var(--hdr-solid-ink); }
+.hdr .new-btn:hover, .hdr .btn.light:hover { background: color-mix(in srgb, var(--hdr-solid), var(--hdr-solid-ink) 9%); color: var(--hdr-solid-ink); }
+.hdr .eyebrow, .hdr .eyebrow.back { color: var(--hdr-ink); }
+.hdr .hero p { color: var(--hdr-soft); }
+.hdr .hero-wait { background: color-mix(in srgb, transparent, var(--hdr-ink) 9%); }
+.hdr :focus-visible { outline-color: var(--hdr-ink); }
+.hdr .search-results :focus-visible { outline-color: #6c4cff; }
+
+.day-art { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; z-index: 0; animation: day-in .5s ease-out; }
+.day-art svg { position: absolute; top: 0; right: 0; width: 60%; height: 100%; -webkit-mask-image: linear-gradient(90deg, transparent 34%, #000 72%); mask-image: linear-gradient(90deg, transparent 34%, #000 72%); }
+@keyframes day-in { from { opacity: 0; } }
+@media (max-width: 1200px) { .day-art svg { width: 54%; opacity: .5; -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 92%); mask-image: linear-gradient(90deg, transparent 30%, #000 92%); } }
+@media (max-width: 760px) { .day-art svg { width: 820px; right: -190px; opacity: .26; -webkit-mask-image: linear-gradient(90deg, transparent 40%, #000 76%); mask-image: linear-gradient(90deg, transparent 40%, #000 76%); } }
+
+/* Where a long line can reach the picture, the quiet text is a little stronger. */
+@media (max-width: 1200px) { .hdr .hero p, .auth-side .auth-pitch p { color: color-mix(in srgb, var(--hdr-soft), var(--hdr-ink) 75%); } }
+
+/* Very slow, and still for anyone who asked for less motion. */
+.day-x { animation: day-x 38s ease-in-out infinite alternate; }
+.day-y { animation: day-y 16s ease-in-out infinite alternate; }
+.day-glow { animation: day-glow 14s ease-in-out infinite alternate; }
+.day-turn { animation: day-turn 60s ease-in-out infinite alternate; }
+@keyframes day-x { to { transform: translateX(-16px); } }
+@keyframes day-y { to { transform: translateY(-7px); } }
+@keyframes day-glow { to { opacity: .82; } }
+@keyframes day-turn { to { transform: rotate(18deg); } }
+
+/* ---------- Sign in ---------- */
+.auth-side { position: relative; overflow: hidden; }
+.auth-side > :not(.day-art) { position: relative; z-index: 1; }
+.auth-side .auth-pitch :is(p, li) { color: var(--hdr-soft); }
+.auth-side .auth-pitch li svg { color: var(--hdr-ink); }
+.auth-side .day-art svg { width: 100%; height: 46%; top: 20%; opacity: .75; -webkit-mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent); mask-image: linear-gradient(transparent, #000 40%, #000 60%, transparent); }
+@media (max-width: 900px) { .auth-side .day-art svg { top: 0; right: 0; height: 100%; opacity: .3; -webkit-mask-image: linear-gradient(90deg, transparent 40%, #000); mask-image: linear-gradient(90deg, transparent 40%, #000); } }
+@media print { .day-art { display: none; } }

@@ -1,27 +1,34 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPointer } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointer } from 'react'
 import { Link } from 'react-router-dom'
 import { patch } from '../api'
 import { Menu } from '../controls'
 import { dueLabel, hrs, STATUS_LABEL, useAction, useAuth, useData, useDirectory } from '../lib'
 import { useCreate } from '../popups'
+import { ShowMore } from '../lists'
 import { Page } from '../Shell'
 import type { Member, Project, Task, TaskStatus } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Pill } from '../ui'
-import { FilterBar, ProjectMissing, ProjectStrip, STATUSES, useTaskFilters, useWorkHeader } from './Tasks'
+import { byOrder, MAX_EACH, putTask, type TaskGroups } from '../tasklist'
+import { FilterBar, ProjectMissing, ProjectStrip, STATUSES, useSizes, useTaskFilters, useWorkHeader } from './Tasks'
 
 /** Where the held card would land: `at` counts the other cards of that column above it. */
 interface Drag { id: string; w: number; h: number; status: TaskStatus; at: number }
-const byOrder = (a: Task, b: Task) => a.sortOrder - b.sortOrder
+/** Cards of a column to begin with. */
+const FIRST = 30
 
 export default function Board() {
   const { query, on, set, params } = useTaskFilters('board')
   const { me } = useAuth()
   const { byId } = useDirectory()
-  const { data: tasks, setData, error, reload } = useData<Task[]>(`/tasks?${query}`)
+  const { path, ask } = useSizes(`board=true&each=${FIRST}${query ? '&' + query : ''}`)
+  const { data, setData, error, reload, loading } = useData<TaskGroups>(`/tasks/groups?${path}`)
+  const tasks = useMemo(() => data?.groups.flatMap(g => g.items) ?? null, [data])
+  const countOf = (s: TaskStatus) => data?.groups.find(g => g.key === s)?.count ?? 0
+  const put = (t: Task, was: Task) => setData(l => l && putTask(l, t, 'status', was, undefined, byOrder))
   const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
   const { run } = useAction()
   const create = useCreate()
-  const { id, project, missing, header } = useWorkHeader('board', projects, tasks)
+  const { id, project, missing, header } = useWorkHeader('board', projects, data)
   const [drag, setDrag] = useState<Drag | null>(null)
   const board = useRef<HTMLDivElement>(null), ghost = useRef<HTMLDivElement>(null)
   const point = useRef({ x: 0, y: 0, dx: 0, dy: 0 })
@@ -38,13 +45,14 @@ export default function Board() {
       // Cards that share one place (after an import, say) are spread out, so the moved card stays where it was dropped.
       const tied = col.slice(i).filter(x => x.sortOrder <= prev), after = col[i + tied.length]?.sortOrder ?? prev + 1
       ;[t, ...tied].forEach((x, n, all) => order.set(x.id, prev + ((after - prev) * (n + 1)) / (all.length + 1)))
-    } else order.set(t.id, prev === undefined && next === undefined ? 1 : prev === undefined ? next! - 1 : next === undefined ? prev + 1 : (prev + next) / 2)
-    setData(l => l?.map(x => ({ ...x, sortOrder: order.get(x.id) ?? x.sortOrder, status: x.id === taskId ? status : x.status })) ?? null)
+    } else order.set(t.id, prev === undefined && next === undefined ? 1 : prev === undefined ? next! - 1 : next !== undefined ? (prev + next) / 2 : prev + (countOf(status) - +(t.status === status) > col.length ? .001 : 1)) // more cards below that aren't shown yet: stay right after the last one here
+    const soon: Task = { ...t, status, sortOrder: order.get(taskId)! }
+    setData(l => l && putTask({ ...l, groups: l.groups.map(g => ({ ...g, items: g.items.map(x => ({ ...x, sortOrder: order.get(x.id) ?? x.sortOrder })) })) }, soon, 'status', t, undefined, byOrder))
     run(async () => {
       try {
         const u = await patch<Task>(`/tasks/${taskId}`, { status, sortOrder: order.get(taskId) })
-        setData(l => l?.map(x => (x.id === taskId ? u : x)) ?? null)
-      } catch (e) { setData(l => l?.map(x => (x.id === taskId ? t : x)) ?? null); throw e }
+        put(u, soon)
+      } catch (e) { put(t, soon); throw e }
       await Promise.all([...order].filter(([k]) => k !== taskId).map(([k, sortOrder]) => patch(`/tasks/${k}`, { sortOrder }).catch(() => {})))
       if (t.status !== status) reloadProjects()
     })
@@ -115,9 +123,10 @@ export default function Board() {
                 if (gap) cards.splice(Math.min(drag!.at, cards.length), 0, gap)
                 return (
                   <section key={s} data-status={s} aria-label={STATUS_LABEL[s]} className={'column' + (gap ? ' over' : '')}>
-                    <div className="column-head"><span className={`st-dot ${s}`} aria-hidden="true" /><h2>{STATUS_LABEL[s]}</h2><span className="group-n">{tasks ? all.length : ''}</span></div>
+                    <div className="column-head"><span className={`st-dot ${s}`} aria-hidden="true" /><h2>{STATUS_LABEL[s]}</h2><span className="group-n">{tasks ? countOf(s).toLocaleString('en-IN') : ''}</span></div>
                     <div className="column-list">
                       {!tasks ? [0, 1].map(i => <div key={i} className="task-card wait" />) : cards}
+                      {tasks && !drag && all.length > 0 && all.length < MAX_EACH && <ShowMore what={`in ${STATUS_LABEL[s]}`} left={countOf(s) - all.length} step={50} busy={loading} onMore={() => ask(s, all.length + 50)} />}
                       {tasks && all.length === 0 && !gap && <p className="column-none">{s === 'Done' ? 'Finished tasks land here' : 'Nothing here'}</p>}
                     </div>
                     <button type="button" className="column-add" aria-label={`Add a task to ${STATUS_LABEL[s]}`} onClick={() => create.task({ projectId: id ?? undefined, status: s, assigneeMemberId: params.get('mine') ? me?.memberId : params.get('assignee') })}><Icon name="plus" size={16} />Add task</button>

@@ -1,51 +1,46 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { AiNote, CopyButton, DraftPreview, Linked, TaskLinks, Thinking, Trouble, useAi, useSuggestion } from '../ai'
+import { AGENTS, agentsFor, AiOff, Gallery, HoursHelper, RiskScout, TaskPick, WeekWriter, type AgentKey } from '../agents'
+import { AiNote, AiTag, CopyButton, DraftPreview, Linked, TaskLinks, Thinking, Trouble, useAi, useSuggestion } from '../ai'
 import { DatePicker, Select } from '../controls'
-import { isAdmin, isLead, todayIso, useAuth, useData } from '../lib'
+import { isLead, todayIso, useAuth, useData } from '../lib'
 import { projectOptions, useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { AiAnswer, DayPlan, Project, TaskDrafts } from '../types'
 import { Empty, Field, Icon, Loading, Section } from '../ui'
 
-const JOBS = [['day', 'Start my day', 'My day', 'sun'], ['ask', 'Ask', 'Ask', 'chat'], ['plan', 'Plan a project', 'Plan', 'folder'], ['notes', 'Notes to tasks', 'Notes', 'list']] as const
-type Job = (typeof JOBS)[number][0]
+const isAgent = (k: string | null): k is AgentKey => AGENTS.some(a => a.key === k)
 
+/** The gallery, or one agent (?do=…). */
 export default function Assistant() {
   const { me } = useAuth()
   const { status, on } = useAi()
   const [params, setParams] = useSearchParams()
-  const job: Job = JOBS.find(j => j[0] === params.get('do'))?.[0] ?? 'day'
-  const project = params.get('project') ?? ''
-  // A tab that was opened stays as it was left: answers aren't saved, so moving away shouldn't lose them.
-  const [opened, setOpened] = useState<Job[]>([job])
-  if (!opened.includes(job)) setOpened([...opened, job])
-  const go = (k: Job) => setParams({ do: k, ...(project ? { project } : {}) }, { replace: true })
-  const key = (e: KeyboardEvent) => {
-    const n = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
-    if (!n) return
-    const to = JOBS[(JOBS.findIndex(j => j[0] === job) + n + JOBS.length) % JOBS.length][0]
-    e.preventDefault(); go(to); document.getElementById(`tab-${to}`)?.focus()
+  const asked = params.get('do'), project = params.get('project') ?? ''
+  const agent = isAgent(asked) ? agentsFor(me).find(a => a.key === asked) : undefined
+  // An agent that was opened stays as it was left: answers aren't saved, so looking around shouldn't lose them.
+  const [opened, setOpened] = useState<AgentKey[]>([])
+  if (agent && !opened.includes(agent.key)) setOpened([...opened, agent.key])
+  const setProject = (id: string) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('project', id); else n.delete('project'); return n }, { replace: true })
+  const ready = on && !status?.paused
+  const body: Record<AgentKey, () => ReactNode> = {
+    day: () => <Day />, ask: () => <Ask />, plan: () => <Drafts notes={false} projectId={project} />, notes: () => <Drafts notes projectId={project} />,
+    risks: () => <RiskScout projectId={project} setProject={setProject} />, hours: () => <HoursHelper />, task: () => <TaskPick />, week: () => <WeekWriter />,
   }
   return (
-    <Page back={{ to: '/', label: 'Home' }} title="Assistant" subtitle="It suggests, you decide. Nothing is saved until you say so.">
-      {!status ? <Loading rows={2} /> : !status.available ? <Empty title="The assistant isn't set up yet">It will show up here once it is ready.</Empty>
-        : !on ? <Empty title="The assistant is off" action={isAdmin(me) ? <Link to="/settings/assistant" className="btn">See what it does and turn it on</Link> : undefined}>
-          {isAdmin(me) ? 'It can plan projects, turn notes into tasks and answer questions about the work.' : 'An owner or admin of your workspace can turn it on in Settings.'}</Empty>
-        : status.paused ? <Empty title="The assistant is resting">It is paused for now. Everything else works as usual.</Empty>
-        : <>
-          <div className="ai-tabs" role="tablist" aria-label="What to do" onKeyDown={key}>{JOBS.map(([k, l, short, icon]) => <button key={k} id={`tab-${k}`} type="button" role="tab" aria-selected={job === k} aria-controls={opened.includes(k) ? `panel-${k}` : undefined} tabIndex={job === k ? 0 : -1} onClick={() => go(k)}>
-            <Icon name={icon} size={18} /><span className="hide-phone">{l}</span><span className="phone-only">{short}</span></button>)}</div>
-          {JOBS.filter(([k]) => opened.includes(k)).map(([k]) => <div key={k} id={`panel-${k}`} className="ai-tab" role="tabpanel" aria-labelledby={`tab-${k}`} hidden={job !== k}>
-            {k === 'day' ? <Day /> : k === 'ask' ? <Ask /> : <Drafts notes={k === 'notes'} projectId={project} />}</div>)}
-          <AiNote />
-        </>}
+    <Page back={agent ? { to: '/assistant', label: 'AI agents' } : { to: '/', label: 'Home' }} title={agent?.name ?? 'AI agents'} subtitle={agent?.what ?? 'They suggest, you decide. Nothing is saved until you say so.'}>
+      {!status ? <Loading rows={2} /> : !status.available ? <Empty title="AI isn't set up yet">The agents will show up here once it is ready.</Empty>
+        : !on ? <AiOff />
+        : status.paused ? <Empty title="AI is resting">It is paused for now. Everything else works as usual.</Empty> : null}
+      {status?.available && !agent && (ready ? <Gallery href={k => `/assistant?do=${k}`} /> : !on && <section aria-label="What the agents do" className="stack"><h2>What the agents do</h2><Gallery href={() => '/assistant'} /></section>)}
+      {ready && opened.map(k => <div key={k} className="ai-tab" hidden={agent?.key !== k}>{body[k]()}</div>)}
+      {ready && <AiNote />}
     </Page>
   )
 }
 
 function Day() {
-  const { data, error, busy, ask } = useSuggestion<DayPlan>()
+  const { data, error, busy, ask, stop } = useSuggestion<DayPlan>()
   const loc = useLocation(), nav = useNavigate()
   const go = () => ask('/day')
   // Came from the "Start my day" button: begin at once, but not again when the page is reloaded.
@@ -65,8 +60,8 @@ function Day() {
   return <>
     {error && <Trouble text={error} retry={go} />}
     <div className="day-cols">
-      <Section title="Do these first" action={data && <button type="button" className="btn small ghost" disabled={busy} onClick={go}>{busy ? 'Looking…' : 'Look again'}</button>}>
-        {!data ? <><Thinking what="Looking at your open tasks." /><div className="ai-wait" aria-hidden="true"><i /><i /></div></>
+      <Section title="Do these first" action={data && <span className="chips ai-head"><AiTag /><button type="button" className="btn small ghost" disabled={busy} onClick={go}>{busy ? 'Looking…' : 'Look again'}</button></span>}>
+        {!data ? <><Thinking what="Looking at your open tasks." stop={stop} /><div className="ai-wait" aria-hidden="true"><i /><i /></div></>
           : <div className={'stack' + (busy ? ' ai-old' : '')}>{data.items.map((x, i) => <Link key={x.task.id} to={`/tasks/${x.task.id}`} className="list-row day-line"><span className="big-num">{i + 1}</span>
             <span style={{ minWidth: 0 }}><b>{x.task.title}</b><div className="small muted">{x.task.key}</div><p>{x.reason}</p></span></Link>)}</div>}
       </Section>
@@ -81,7 +76,7 @@ function Ask() {
   const [turns, setTurns] = useState<{ q: string; a: AiAnswer }[]>([])
   const [q, setQ] = useState('')
   const [asked, setAsked] = useState('')
-  const { error, busy, ask } = useSuggestion<AiAnswer>()
+  const { error, busy, ask, stop } = useSuggestion<AiAnswer>()
   const box = useRef<HTMLDivElement>(null)
   // Only the answers scroll. The question box stays where it is.
   useLayoutEffect(() => { const b = box.current; if (b) b.scrollTop = asked || turns.length ? b.scrollHeight : 0 }, [asked, turns, error])
@@ -99,7 +94,7 @@ function Ask() {
         <div className="chips">{EXAMPLES.map(x => <button key={x} type="button" className="chip" onClick={() => send(x)}>{x}</button>)}</div></div>
         : <div className="ask-log" aria-live="polite">
           {turns.map((t, i) => <div key={i} className="stack"><p className="ask-q">{t.q}</p><div className="ask-a"><p className="msg-body" style={{ margin: 0 }}><Linked text={t.a.answer} tasks={t.a.tasks} /></p><TaskLinks tasks={t.a.tasks} /></div></div>)}
-          {asked && <div className="stack"><p className="ask-q">{asked}</p>{busy ? <Thinking what="Looking through your projects and tasks." /> : error && <Trouble text={error} retry={() => send(asked)} />}</div>}
+          {asked && <div className="stack"><p className="ask-q">{asked}</p>{busy ? <Thinking what="Looking through your projects and tasks." stop={stop} /> : error && <Trouble text={error} retry={() => send(asked)} />}</div>}
         </div>}
     </div>
     <form className="composer" onSubmit={e => { e.preventDefault(); send(q) }}>
@@ -113,7 +108,7 @@ function Ask() {
 
 function Drafts({ notes, projectId }: { notes: boolean; projectId: string }) {
   const { data: projects } = useData<Project[]>('/projects')
-  const { data, setData, error, busy, ask } = useSuggestion<TaskDrafts>()
+  const { data, setData, error, busy, ask, stop } = useSuggestion<TaskDrafts>()
   const [pick, setPick] = useState(projectId)
   const [text, setText] = useState<string | null>(null)
   const [finish, setFinish] = useState<string | null>(null)
@@ -144,7 +139,7 @@ function Drafts({ notes, projectId }: { notes: boolean; projectId: string }) {
     </Section>
     <div ref={below} className="ai-below">
       {error && !busy && <Trouble text={error} retry={project ? go : undefined} />}
-      {busy && <><Thinking what={notes ? 'Reading your notes.' : 'Planning the tasks.'} />{!data && <div className="ai-wait plain" aria-hidden="true"><i /><i /><i /></div>}</>}
+      {busy && <><Thinking what={notes ? 'Reading your notes.' : 'Planning the tasks.'} stop={stop} />{!data && <div className="ai-wait plain" aria-hidden="true"><i /><i /><i /></div>}</>}
       {data && project && !error && <div className={busy ? 'ai-old' : ''}>{data.tasks.length ? <DraftPreview key={round} drafts={data} project={project} onCreated={setMade} />
         : <Empty title="No tasks found">{data.note || 'Nothing in these notes looked like work to do.'}</Empty>}</div>}
     </div>

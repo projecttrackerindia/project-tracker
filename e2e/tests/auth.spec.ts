@@ -1,14 +1,24 @@
 import { expect, test } from '@playwright/test'
-import { Api, codeFor, lastCodeAt, signInUI, signUpUI, uniqueEmail } from './helpers'
+import { Api, codeFor, lastCodeAt, signInUI, signUpUI, uniqueEmail, unsubscribeLink } from './helpers'
 
 test('sign up, invite from the welcome screen, sign out and back in', async ({ page }) => {
   const email = uniqueEmail('founder')
   await signUpUI(page, { name: 'Priya Sharma', email, team: 'Acme Studio' })
   await expect(page.getByRole('heading', { name: /Hi Priya, your workspace is ready/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Congratulations, Acme Studio is up and running' })).toBeVisible()
+  await expect(page.getByText('0 of 4 done')).toBeVisible()
 
   await page.getByLabel('Email addresses').fill(`${uniqueEmail('a')}, ${uniqueEmail('b')}`)
   await page.getByRole('button', { name: 'Send invites' }).click()
   await expect(page.getByText('2 invited so far')).toBeVisible()
+  await expect(page.getByText('1 of 4 done')).toBeVisible()
+
+  // A step ticks itself off as soon as it is done.
+  await page.getByRole('button', { name: 'Create a project' }).click()
+  await page.getByRole('dialog').getByLabel('Project name').fill('Website launch')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create project' }).click()
+  await expect(page.getByText('2 of 4 done')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Create a project' })).toHaveCount(0)
 
   await page.getByRole('link', { name: 'Skip for now' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
@@ -60,7 +70,8 @@ test('an invited person joins from the email link and sets their name', async ({
   await page.getByLabel('6-digit code').fill(await codeFor(email, t))
   await page.getByLabel('Your name').fill('Neha Gupta')
   await page.getByRole('button', { name: 'Sign in' }).click()
-  await expect(page).not.toHaveURL(/\/sign-in/)
+  await expect(page).toHaveURL(/\/welcome$/)
+  await expect(page.getByRole('heading', { name: "You're in, Neha" })).toBeVisible()
   await page.goto('/my-work')
   await expect(page.getByRole('heading', { name: /Neha\./ })).toBeVisible()
 })
@@ -84,4 +95,27 @@ test('session survives a page reload', async ({ page }) => {
   await page.reload()
   await expect(page).toHaveURL(/\/welcome$/)
   await expect(page.getByRole('heading', { name: /Hi Reload/ })).toBeVisible()
+})
+
+test('people choose their emails, also from the link in an email without signing in', async ({ page, browser }) => {
+  const owner = await Api.signUp(uniqueEmail('mail-own'), 'Mail Owner', 'Mail Team')
+  const email = uniqueEmail('mail-dev')
+  const [dev] = await owner.call('POST', '/members/invite', { emails: [email] })
+  await signInUI(page, email)
+  await page.goto('/settings/emails')
+  await page.getByRole('switch', { name: 'Daily list' }).click()
+  await expect(page.getByRole('switch', { name: 'Daily list' })).not.toBeChecked()
+  await page.reload()
+  await expect(page.getByRole('switch', { name: 'Daily list' })).not.toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Projects' })).toBeChecked()
+
+  await owner.call('POST', '/projects', { name: 'Launch', memberIds: [dev.id] })
+  const link = await unsubscribeLink(email)
+  const out = await (await browser.newContext()).newPage()
+  await out.goto(link)
+  await out.getByRole('button', { name: 'Stop these emails' }).click()
+  await expect(out.getByRole('heading', { name: 'These emails are off' })).toBeVisible()
+  await out.context().close()
+  await page.reload()
+  await expect(page.getByRole('switch', { name: 'Projects' })).not.toBeChecked()
 })

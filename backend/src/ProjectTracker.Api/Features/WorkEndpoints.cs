@@ -34,21 +34,26 @@ public static class WorkEndpoints
 {
     private static readonly string[] ProjectColors = ["#CDBEFF", "#FFD54A", "#8DE5BE", "#F7A8D0", "#FF8A65"];
 
-    public static async Task<List<TaskDto>> ToDtosAsync(AppDbContext db, CurrentMember me, IQueryable<TaskItem> q, DateOnly today, CancellationToken ct)
+    /// <summary>Tasks as the app shows them, in the order asked. Brief leaves out the description, for long lists.</summary>
+    public static async Task<List<TaskDto>> ToDtosAsync(AppDbContext db, CurrentMember me, IQueryable<TaskItem> q, DateOnly today, CancellationToken ct, bool brief = false)
     {
         var rows = await q.AsNoTracking().Select(t => new
         {
-            t,
-            ProjectName = t.Project!.Name, ProjectKey = t.Project.Key, ProjectColor = t.Project.Color, t.Project.LeadMemberId,
-            Done = t.Checklist.Count(c => c.Done), Total = t.Checklist.Count,
-            Minutes = db.TimeEntries.Where(e => e.TaskId == t.Id).Sum(e => (int?)e.Minutes) ?? 0,
+            t, ProjectName = t.Project!.Name, ProjectKey = t.Project.Key, ProjectColor = t.Project.Color, t.Project.LeadMemberId,
         }).ToListAsync(ct);
+        // Counted once for all rows, not once a row.
+        var ids = rows.Select(r => r.t.Id).ToList();
+        var minutes = await db.TimeEntries.Where(e => e.TaskId != null && ids.Contains(e.TaskId.Value)).GroupBy(e => e.TaskId!.Value)
+            .Select(x => new { x.Key, Sum = x.Sum(e => e.Minutes) }).ToDictionaryAsync(x => x.Key, x => x.Sum, ct);
+        var steps = await db.ChecklistItems.Where(c => ids.Contains(c.TaskId)).GroupBy(c => c.TaskId)
+            .Select(x => new { x.Key, Done = x.Count(c => c.Done), Total = x.Count() }).ToDictionaryAsync(x => x.Key, ct);
         return rows.Select(r =>
         {
             var late = r.t.Status != TaskStatus.Done && r.t.DueDate is { } d && d < today;
+            var step = steps.GetValueOrDefault(r.t.Id);
             return new TaskDto(r.t.Id, $"{r.ProjectKey}-{r.t.Number}", r.t.ProjectId, r.ProjectName, r.ProjectColor, r.t.Title,
-                r.t.Description, r.t.Status.ToString(), r.t.Priority.ToString(), r.t.AssigneeMemberId, r.t.StartDate, r.t.DueDate,
-                r.t.EstimateHours, Math.Round(r.Minutes / 60m, 2), r.Done, r.Total, late,
+                brief ? "" : r.t.Description, r.t.Status.ToString(), r.t.Priority.ToString(), r.t.AssigneeMemberId, r.t.StartDate, r.t.DueDate,
+                r.t.EstimateHours, Math.Round(minutes.GetValueOrDefault(r.t.Id) / 60m, 2), step?.Done ?? 0, step?.Total ?? 0, late,
                 late ? today.DayNumber - r.t.DueDate!.Value.DayNumber : 0, r.t.SortOrder, r.t.CompletedAt,
                 r.t.CreatedByMemberId, CanEdit(me, r.t, r.LeadMemberId));
         }).ToList();
@@ -56,14 +61,13 @@ public static class WorkEndpoints
 
     public static async Task<List<ProjectDto>> ProjectDtosAsync(AppDbContext db, IQueryable<Project> q, DateOnly today, CancellationToken ct)
     {
-        var rows = await q.AsNoTracking().Select(p => new
-        {
-            p,
-            MemberIds = p.Members.Select(m => m.MemberId).ToArray(),
-            Open = db.Tasks.Count(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done),
-            Done = db.Tasks.Count(t => t.ProjectId == p.Id && t.Status == TaskStatus.Done),
-            Minutes = db.TimeEntries.Where(e => e.ProjectId == p.Id).Sum(e => (int?)e.Minutes) ?? 0,
-        }).ToListAsync(ct);
+        var projects = await q.AsNoTracking().Select(p => new { p, MemberIds = p.Members.Select(m => m.MemberId).ToArray() }).ToListAsync(ct);
+        var ids = projects.Select(r => r.p.Id).ToList();
+        var tasks = await db.Tasks.Where(t => ids.Contains(t.ProjectId)).GroupBy(t => t.ProjectId)
+            .Select(x => new { x.Key, Done = x.Count(t => t.Status == TaskStatus.Done), All = x.Count() }).ToDictionaryAsync(x => x.Key, ct);
+        var minutes = await db.TimeEntries.Where(e => e.ProjectId != null && ids.Contains(e.ProjectId.Value)).GroupBy(e => e.ProjectId!.Value)
+            .Select(x => new { x.Key, Sum = x.Sum(e => e.Minutes) }).ToDictionaryAsync(x => x.Key, x => x.Sum, ct);
+        var rows = projects.Select(r => (r.p, r.MemberIds, Done: tasks.GetValueOrDefault(r.p.Id)?.Done ?? 0, Open: tasks.GetValueOrDefault(r.p.Id) is { } n ? n.All - n.Done : 0, Minutes: minutes.GetValueOrDefault(r.p.Id)));
         return rows.Select(r =>
         {
             var total = r.Open + r.Done;
@@ -78,12 +82,36 @@ public static class WorkEndpoints
         }).ToList();
     }
 
-    private static async Task<DateOnly> TodayAsync(AppDbContext db, CurrentMember me, TimeProvider clock, CancellationToken ct) =>
+    internal static async Task<DateOnly> TodayAsync(AppDbContext db, CurrentMember me, TimeProvider clock, CancellationToken ct) =>
         WorkCalendar.Today(await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct), clock);
 
     internal static bool CanEdit(CurrentMember me, TaskItem t, Project p) => CanEdit(me, t, p.LeadMemberId);
     private static bool CanEdit(CurrentMember me, TaskItem t, Guid? projectLeadId) =>
         me.IsLeadOrAbove || t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id || projectLeadId == me.Id;
+
+    /// <summary>One notice and one email a person, however many tasks. More tasks in the next minutes join the same email.</summary>
+    internal static async Task TellAssigneeAsync(Guid who, IReadOnlyList<TaskItem> tasks, CurrentMember me, AppDbContext db, Notifier notify, CancellationToken ct)
+    {
+        var by = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
+        var t = tasks[0];
+        await notify.NotifyAsync(who, "assigned", tasks.Count == 1 ? $"You have a new task: {t.Title}" : $"You have {tasks.Count} new tasks",
+            $"{t.Project!.Name}{(tasks.Count == 1 && t.DueDate is { } d ? $" · due {d:ddd d MMM}" : "")}",
+            tasks.Count == 1 ? $"/tasks/{t.Id}" : $"/tasks?project={t.ProjectId}&assignee={who}", mail: _ => MailGroups.TaskMail(tasks, [by], notify.App), ct: ct);
+    }
+
+    private static async Task TellProjectAsync(Project p, IEnumerable<Guid> people, CurrentMember me, AppDbContext db, Notifier notify, CancellationToken ct)
+    {
+        var list = people.Where(id => id != me.Id).Distinct().ToList();
+        if (list.Count == 0) return;
+        var by = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
+        var lead = await db.Members.Where(m => m.Id == p.LeadMemberId).Select(m => m.User!.Name).FirstOrDefaultAsync(ct) ?? "";
+        foreach (var id in list)
+        {
+            var leads = id == p.LeadMemberId;
+            var (subject, html) = EmailTemplates.ProjectAdded(p.Name, p.Color, p.Goal, lead, p.StartDate, p.EndDate, by, leads, $"{notify.App}/board?project={p.Id}");
+            await notify.NotifyAsync(id, "project", leads ? $"You're leading {p.Name}" : $"{by} added you to {p.Name}", p.Goal, $"/board?project={p.Id}", mail: _ => new Mail(EmailTopic.Projects, subject, html), ct: ct);
+        }
+    }
 
     /// <summary>Checks a new task and adds it. Every way of creating tasks comes through here. The caller tells people and saves.</summary>
     private static async Task<(TaskItem? task, IResult? bad)> AddTaskAsync(TaskRequest req, CurrentMember me, AppDbContext db, CancellationToken ct)
@@ -125,7 +153,7 @@ public static class WorkEndpoints
             return Results.Ok(await ProjectDtosAsync(db, q.OrderBy(p => p.Name), await TodayAsync(db, me, clock, ct), ct));
         });
 
-        g.MapPost("/projects", async (ProjectRequest req, CurrentMember me, AppDbContext db, Audit audit, TimeProvider clock, CancellationToken ct) =>
+        g.MapPost("/projects", async (ProjectRequest req, CurrentMember me, AppDbContext db, Notifier notify, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
             if (!me.IsLeadOrAbove) return Results.Problem("Only leads and admins can create projects.", statusCode: 403);
             if (Validation.Required(req.Name, "name", "Give the project a name.") is { } bad) return bad;
@@ -155,13 +183,14 @@ public static class WorkEndpoints
             if (req.CreateChat)
                 db.Conversations.Add(new Conversation { Kind = ConversationKind.Project, ProjectId = p.Id, Title = p.Name,
                     Members = valid.Select(id => new ConversationMember { MemberId = id }).ToList() });
+            await TellProjectAsync(p, valid, me, db, notify, ct);
             audit.Log(me.UserId, "project.created", "Project", p.Id);
             await db.SaveChangesAsync(ct);
             return Results.Ok((await ProjectDtosAsync(db, db.Projects.Where(x => x.Id == p.Id), await TodayAsync(db, me, clock, ct), ct))[0]);
         });
 
         // Dates and hours budget are replaced as sent: leaving one out, or null, clears it.
-        g.MapPut("/projects/{id:guid}", async (Guid id, ProjectRequest req, CurrentMember me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        g.MapPut("/projects/{id:guid}", async (Guid id, ProjectRequest req, CurrentMember me, AppDbContext db, Notifier notify, TimeProvider clock, CancellationToken ct) =>
         {
             var p = await db.Projects.Include(x => x.Members).FirstOrDefaultAsync(x => x.Id == id, ct);
             if (p is null) return Results.NotFound();
@@ -170,6 +199,7 @@ public static class WorkEndpoints
             if (Validation.Clean(req.Name, 120) is { Length: > 0 } newName) p.Name = newName;
             p.Goal = Validation.Clean(req.Goal ?? p.Goal, 300);
             p.Color = Validation.Color(req.Color, p.Color);
+            var (hadLead, had) = (p.LeadMemberId, p.Members.Select(m => m.MemberId).ToHashSet());
             p.LeadMemberId = req.LeadMemberId ?? p.LeadMemberId;
             p.StartDate = req.StartDate; p.EndDate = req.EndDate;
             if (p.StartDate is { } ps && p.EndDate is { } pe && pe < ps) return Refs.Invalid("endDate", "The end date is before the start.");
@@ -183,6 +213,8 @@ public static class WorkEndpoints
                 if (chat is not null)
                     foreach (var mid in keep.Where(k => chat.Members.All(m => m.MemberId != k))) chat.Members.Add(new ConversationMember { MemberId = mid });
             }
+            // Only people who are new to it, and a new lead. Changing dates or the goal tells nobody.
+            await TellProjectAsync(p, p.Members.Select(m => m.MemberId).Where(id => !had.Contains(id) || (id == p.LeadMemberId && id != hadLead)), me, db, notify, ct);
             await db.SaveChangesAsync(ct);
             return Results.Ok((await ProjectDtosAsync(db, db.Projects.Where(x => x.Id == p.Id), await TodayAsync(db, me, clock, ct), ct))[0]);
         });
@@ -200,32 +232,22 @@ public static class WorkEndpoints
         });
 
         // ---------- Tasks ----------
-        g.MapGet("/tasks", async (Guid? projectId, Guid? assigneeId, bool? mine, string? status, bool? overdue, bool? dueThisWeek, bool? open,
-            CurrentMember me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        // Without take: up to 1,000 in board order. With take: a page in list order, from skip on.
+        g.MapGet("/tasks", async ([AsParameters] TaskFilter f, int? skip, int? take, CurrentMember me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
         {
             var today = await TodayAsync(db, me, clock, ct);
-            var q = db.Tasks.Where(t => t.Project!.ArchivedAt == null);
-            if (projectId is { } pid) q = q.Where(t => t.ProjectId == pid);
-            if (mine == true) q = q.Where(t => t.AssigneeMemberId == me.Id);
-            else if (assigneeId is { } aid) q = q.Where(t => t.AssigneeMemberId == aid);
-            if (Enum.TryParse<TaskStatus>(status, out var st)) q = q.Where(t => t.Status == st);
-            if (open == true) q = q.Where(t => t.Status != TaskStatus.Done);
-            if (overdue == true) q = q.Where(t => t.Status != TaskStatus.Done && t.DueDate < today);
-            if (dueThisWeek == true)
-            {
-                var end = WorkCalendar.WeekStart(today).AddDays(6);
-                q = q.Where(t => t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= end);
-            }
-            return Results.Ok(await ToDtosAsync(db, me, q.OrderBy(t => t.SortOrder).ThenBy(t => t.DueDate).Take(1000), today, ct));
+            var q = TaskLists.Filter(db, me, f, today);
+            q = take is null ? q.OrderBy(t => t.SortOrder).ThenBy(t => t.DueDate).Take(1000) : TaskLists.InOrder(q).Skip(Math.Max(0, skip ?? 0)).Take(Math.Clamp(take.Value, 1, TaskLists.MaxEach));
+            return Results.Ok(await ToDtosAsync(db, me, q, today, ct, brief: take is not null));
         });
+        TaskLists.Map(g);
 
         g.MapPost("/tasks", async (TaskRequest req, CurrentMember me, AppDbContext db, Notifier notify, TimeProvider clock, CancellationToken ct) =>
         {
             var (t, bad) = await AddTaskAsync(req, me, db, ct);
             if (t is null) return bad!;
             if (t.AssigneeMemberId is { } who && who != me.Id)
-                await notify.NotifyAsync(who, "assigned", $"You have a new task: {t.Title}",
-                    $"{t.Project!.Name}{(t.DueDate is { } dd ? $" · due {dd:ddd d MMM}" : "")}", $"/tasks/{t.Id}", email: true, ct: ct);
+                await TellAssigneeAsync(who, [t], me, db, notify, ct);
             await db.SaveChangesAsync(ct);
             var today = await TodayAsync(db, me, clock, ct);
             return Results.Ok((await ToDtosAsync(db, me, db.Tasks.Where(x => x.Id == t.Id), today, ct))[0]);
@@ -249,8 +271,7 @@ public static class WorkEndpoints
             }
             // One message a person, not one a task.
             foreach (var g in made.Where(t => t.AssigneeMemberId is { } a && a != me.Id).GroupBy(t => t.AssigneeMemberId!.Value))
-                await notify.NotifyAsync(g.Key, "assigned", g.Count() == 1 ? $"You have a new task: {g.First().Title}" : $"You have {g.Count()} new tasks",
-                    g.First().Project!.Name, g.Count() == 1 ? $"/tasks/{g.First().Id}" : $"/tasks?project={req.ProjectId}&assignee={g.Key}", email: true, ct: ct);
+                await TellAssigneeAsync(g.Key, [.. g], me, db, notify, ct);
             await db.SaveChangesAsync(ct);
             var ids = made.Select(t => t.Id).ToList();
             return Results.Ok(await ToDtosAsync(db, me, db.Tasks.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Number), await TodayAsync(db, me, clock, ct), ct));
@@ -299,18 +320,19 @@ public static class WorkEndpoints
                     await notify.NotifyAsync(t.CreatedByMemberId, "done", $"{t.Title} is done", t.Project!.Name, $"/tasks/{t.Id}", ct: ct);
             }
             if (Enum.TryParse<TaskPriority>(req.Priority, out var pr)) t.Priority = pr;
+            var before = t.AssigneeMemberId;
             if (req.ClearAssignee) t.AssigneeMemberId = null;
             else if (req.AssigneeMemberId is { } a && a != t.AssigneeMemberId)
             {
                 if (!await db.Members.AnyAsync(m => m.Id == a && m.Status != MemberStatus.Removed, ct)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["assigneeMemberId"] = ["That person isn't in this workspace."] });
                 t.AssigneeMemberId = a;
-                if (a != me.Id) await notify.NotifyAsync(a, "assigned", $"You have a new task: {t.Title}", t.Project!.Name, $"/tasks/{t.Id}", email: true, ct: ct);
             }
             if (req.ClearStartDate) t.StartDate = null; else if (req.StartDate is not null) t.StartDate = req.StartDate;
             if (req.ClearDueDate) t.DueDate = null; else if (req.DueDate is not null) t.DueDate = req.DueDate;
             if (t.StartDate is { } s && t.DueDate is { } d && d < s) return Results.ValidationProblem(new Dictionary<string, string[]> { ["dueDate"] = ["The due date is before the start."] });
             if (req.EstimateHours is { } e) t.EstimateHours = e > 0 ? Math.Min(e, 1000) : null;
             if (req.SortOrder is { } so) t.SortOrder = so;
+            if (t.AssigneeMemberId is { } now && now != before && now != me.Id) await TellAssigneeAsync(now, [t], me, db, notify, ct);
             await db.SaveChangesAsync(ct);
             var today = await TodayAsync(db, me, clock, ct);
             return Results.Ok((await ToDtosAsync(db, me, db.Tasks.Where(x => x.Id == id), today, ct))[0]);
@@ -381,9 +403,9 @@ public static class WorkEndpoints
             var author = people.First(p => p.Id == me.Id).User!.Name;
             var mentioned = people.Where(p => p.Id != me.Id && PeopleEndpoints.Mentions(body, p.User!.Name)).Select(p => p.Id).ToList();
             foreach (var who in mentioned)
-                await notify.NotifyAsync(who, "mention", $"{author} mentioned you in {t.Title}", "", $"/tasks/{t.Id}", ct: ct);
+                await notify.NotifyAsync(who, "mention", $"{author} mentioned you in {t.Title}", "", $"/tasks/{t.Id}", mail: n => MailGroups.CommentMail(t, [new(t.Id, author, n.Id, true)], notify.App), ct: ct);
             foreach (var who in new[] { t.AssigneeMemberId, t.CreatedByMemberId }.OfType<Guid>().Distinct().Where(x => x != me.Id && !mentioned.Contains(x)))
-                await notify.NotifyAsync(who, "comment", $"New comment on {t.Title}", t.Project!.Name, $"/tasks/{t.Id}", ct: ct);
+                await notify.NotifyAsync(who, "comment", $"New comment on {t.Title}", t.Project!.Name, $"/tasks/{t.Id}", mail: n => MailGroups.CommentMail(t, [new(t.Id, author, n.Id)], notify.App), ct: ct);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new CommentDto(c.Id, c.AuthorMemberId, body, c.CreatedAt));
         }).RequireRateLimiting("chat");

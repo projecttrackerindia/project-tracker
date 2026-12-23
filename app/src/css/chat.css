@@ -3,6 +3,7 @@
 #root:has(.msgr, .msgr-none) .hdr-in { padding-bottom: 20px; gap: 16px; }
 #root:has(.msgr, .msgr-none) .hero h1 { font-size: 30px; }
 #root:has(.msgr, .msgr-none) .hero { align-items: center; }
+#root:has(.msgr, .msgr-none) .eyebrow.none { display: none; }
 #root:has(.msgr, .msgr-none) .hero-actions .btn { height: 44px; }
 #root:has(.msgr.fit) { height: var(--vvh, 100dvh); min-height: 460px; display: flex; flex-direction: column; }
 #root:has(.msgr.fit) > .hdr { flex: none; }
@@ -237,3 +238,18 @@ html.kb #root:has(.msgr.fit) > .main { padding-bottom: 0; } html.kb .tabbar { di
 }
 .ai-below { display: flex; flex-direction: column; gap: 16px; scroll-margin: 16px 0 100px; } .ai-below:empty { display: none; }
 @media (max-width: 385px) { .draft-fields > :nth-child(2), .draft-fields > :nth-child(3) { grid-column: 1 / -1; } }
+
+/* ---------- Calls ---------- */
+.call-card:not(.fresh) { background: var(--sand); } .call-card:not(.fresh) .tile-icon { background: #e6e6e0; }
+.call-card.fresh .tile-icon, .ring-face { animation: call-pulse 1.8s ease-out infinite; }
+@keyframes call-pulse { 0% { box-shadow: 0 0 0 0 rgba(60, 180, 130, .5); } 70%, 100% { box-shadow: 0 0 0 12px rgba(60, 180, 130, 0); } }
+.call-ask { display: flex; flex-direction: column; gap: 16px; min-height: 104px; } .call-ask p { margin: 0; }
+.call-ask form { display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: var(--muted); } .call-ask form > span { display: flex; gap: 8px; } .call-ask .input { flex: 1; min-width: 0; }
+.call-more { align-self: center; padding: 4px; font-size: 14px; color: var(--muted); text-align: center; }
+.rings { position: fixed; right: 24px; bottom: 24px; z-index: 95; display: flex; flex-direction: column; gap: 10px; width: min(360px, calc(100vw - 24px)); pointer-events: none; }
+.ring { pointer-events: auto; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px 12px; align-items: center; padding: 16px; border-radius: 24px; background: #fff; border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(17, 17, 17, .22); }
+.ring-face { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--mint); }
+.ring-text b, .ring-text small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ring-text small { margin-top: 2px; font-size: 13px; color: var(--muted); }
+.ring-do { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .ring-do .btn { height: 44px; justify-content: center; }
+@media (max-width: 760px) { .rings { right: 12px; left: 12px; bottom: auto; top: calc(12px + env(safe-area-inset-top)); width: auto; } }
+@media (prefers-reduced-motion: reduce) { .call-card.fresh .tile-icon, .ring-face { animation: none; } }

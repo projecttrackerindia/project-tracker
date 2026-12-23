@@ -2,9 +2,11 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { post } from '../api'
 import { useAi, WeekPanel } from '../ai'
-import { Menu, Segmented } from '../controls'
+import { matches, Menu, Segmented } from '../controls'
 import { h, SHEET_LABEL, SHEET_TONE, usePhone, useWeekParam, weekLabel } from '../hours'
 import { fmtDate, isAdmin, isLead, shortDay, todayIso, useAction, useAuth, useData, useDirectory, weekNumber, weekStartOf } from '../lib'
+import { useShown } from '../lists'
+import { SearchBox } from '../settings-ui'
 import { Page } from '../Shell'
 import type { PersonWeek, WeeklyReport } from '../types'
 import { Avatar, Bar, Empty, ErrorState, Icon, Pill, Section } from '../ui'
@@ -21,6 +23,7 @@ export default function Report() {
   const setView = (v: string) => setParams(p => { const n = new URLSearchParams(p); if (v === 'email') n.set('view', v); else n.delete('view'); return n }, { replace: true })
   const { run } = useAction()
   const { on: assistant } = useAi()
+  const [writing, setWriting] = useState(false)
   const r = data?.report
   const pct = r?.capacity ? Math.round((r.hours / r.capacity) * 100) : 0, diff = r ? r.done - r.doneLastWeek : 0
 
@@ -28,6 +31,7 @@ export default function Report() {
     <Page eyebrow={`Weekly report · Week ${weekNumber(weekStart)}`} title={r && `${r.done} done, ${r.late} late, ${h(r.hours)} logged`}
       subtitle={weekLabel(weekStart)}
       actions={<><button className="btn light" onClick={() => { setView('report'); setTimeout(() => window.print(), 50) }}>Print or save as PDF</button>
+        {assistant && isLead(me) && <button type="button" className="btn on-dark-ghost" onClick={() => { setView('report'); setWriting(true) }}><Icon name="spark" />AI summary</button>}
         {isAdmin(me) && <Menu label="More" className="icon-btn" button={<Icon name="more" />} items={[
           { label: 'Send me a test email', hint: 'This week, to your inbox', icon: 'send', onClick: () => run(() => post('/reports/weekly/test'), 'Test report sent to your inbox.') },
           { label: 'Report settings', hint: 'Who gets it, and when', icon: 'settings', to: '/settings/report' }]} />}</>}>
@@ -48,7 +52,7 @@ export default function Report() {
               {r.nextWeek.length > 0 && <Section title="Coming up"><div className="tm-list">{r.nextWeek.map((n, i) => <div key={i} className="tm-row two"><span className="tm-name"><b>{n.title}</b><small>{n.person}</small></span><Pill tone="yellow">{shortDay(n.due)} {fmtDate(n.due)}</Pill></div>)}</div></Section>}
             </div>
             <People people={r.people} />
-            {assistant && isLead(me) && <WeekPanel key={weekStart} weekStart={weekStart} />}
+            {assistant && isLead(me) && <WeekPanel key={weekStart} weekStart={weekStart} go={writing} onGone={() => setWriting(false)} />}
           </>}
     </Page>
   )
@@ -62,14 +66,18 @@ function People({ people }: { people: PersonWeek[] }) {
     const x = a[key], y = b[key], d = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
     return (up ? d : -d) || a.name.localeCompare(b.name)
   })
+  const [q, setQ] = useState('')
+  const [some, more] = useShown(matches(rows, q, p => p.name), 50, q + key + up, 'people')
   const name = (p: PersonWeek) => <Link to={`/tasks?assignee=${p.memberId}`} className="tm-open"><Avatar name={p.name} color={byId(p.memberId)?.avatarColor} size={32} /><span>{p.name}</span></Link>
   const hours = (p: PersonWeek) => <span className="tm-goal"><Bar value={p.expected ? (p.hours / p.expected) * 100 : 0} grey label={`Hours of ${p.name}`} /><span className="small">{h(p.hours)} of {h(p.expected)}</span>{p.overtime && <Pill tone="coral">Overtime</Pill>}</span>
   const sheet = (p: PersonWeek) => <Pill tone={SHEET_TONE[p.timesheet]}>{SHEET_LABEL[p.timesheet] ?? p.timesheet}</Pill>
-  return <Section title="People" white>
+  return <Section title="People" white action={people.length > 9 && <SearchBox label="Find a person" placeholder="Find a person" value={q} onChange={setQ} />}>
     {people.length === 0 ? <Empty title="No hours to show">Under your privacy settings you can see only your own hours, or no one has logged time yet.</Empty>
-      : phone ? <div className="tm-list">{rows.map(p => <div key={p.memberId} className="tm-team-card">{name(p)}{hours(p)}<span className="spread"><span className="small muted">{p.done} done, {p.late} late</span>{sheet(p)}</span></div>)}</div>
+      : some.length === 0 ? <p className="muted tm-p">No one matches “{q.trim()}”.</p>
+      : phone ? <div className="tm-list">{some.map(p => <div key={p.memberId} className="tm-team-card">{name(p)}{hours(p)}<span className="spread"><span className="small muted">{p.done} done, {p.late} late</span>{sheet(p)}</span></div>)}</div>
         : <div className="tm-grid-wrap"><table className="tm-grid people"><thead><tr>{COLS.map(([k, label]) => <th key={k} scope="col" className={k} aria-sort={k === key ? (up ? 'ascending' : 'descending') : undefined}>
           <button type="button" onClick={() => setSort(([o, u]) => [k, o === k ? !u : k === 'name' || k === 'timesheet'])}>{label}<span className={'tm-sort' + (k === key ? ' on' : '') + (up ? ' up' : '')}><Icon name="down" size={14} /></span></button></th>)}</tr></thead>
-          <tbody>{rows.map(p => <tr key={p.memberId}><th scope="row">{name(p)}</th><td className="hours">{hours(p)}</td><td className="done">{p.done}</td><td className="late">{p.late ? <Link to={`/tasks?assignee=${p.memberId}&overdue=1`} className="pill coral tm-pill-link">{p.late}</Link> : 0}</td><td className="timesheet">{sheet(p)}</td></tr>)}</tbody></table></div>}
+          <tbody>{some.map(p => <tr key={p.memberId}><th scope="row">{name(p)}</th><td className="hours">{hours(p)}</td><td className="done">{p.done}</td><td className="late">{p.late ? <Link to={`/tasks?assignee=${p.memberId}&overdue=1`} className="pill coral tm-pill-link">{p.late}</Link> : 0}</td><td className="timesheet">{sheet(p)}</td></tr>)}</tbody></table></div>}
+    {more}
   </Section>
 }

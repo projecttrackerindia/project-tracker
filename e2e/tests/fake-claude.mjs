@@ -32,6 +32,18 @@ function answer(body) {
       { title: 'Store orders on the phone', description: 'Orders survive a restart and are sent when the connection is back.', priority: 'High', owner: who('Arjun'), start: plus(day, 8), due: plus(day, 15), hours: 20, after: [0, 1] },
       { title: 'Test on slow and broken connections', description: 'Try each order step with no signal, weak signal and a dropped connection.', priority: 'Normal', owner: who('Meera'), start: plus(day, 15), due: plus(day, 18), hours: 8, after: [2] }] })
   }
+  if (shape.lines) { // the timesheet helper: fills each day from the first tasks it was given
+    const act = read(first, 'activity')
+    return text({ remark: 'One day has little activity, so check it.', lines: read(first, 'days').flatMap((d, i) => act.slice(0, 2).map((t, n) => ({ key: t.key, date: d.date, hours: n ? 1.5 : Math.min(4, d.missingHours), note: i ? '' : t.title }))) })
+  }
+  if (shape.items?.items.properties.fix) { // the risk scout: one of each kind of fix
+    const free = read(first, 'people').toSorted((a, b) => b.freeHoursNext7Days - a.freeHoursNext7Days), day = /Today is (\S+),/.exec(first)[1]
+    return text({ note: 'Most of it waits for one release.', items: read(first, 'tasks').slice(0, 6).map(({ task: t }, i) => {
+      const fix = !t.owner ? 'assign' : i % 3 === 2 ? 'split' : 'date'
+      return { key: t.key, why: fix === 'assign' ? 'Nobody will start it until it has an owner.' : fix === 'split' ? 'Two smaller pieces can be finished and checked sooner.' : 'The old date has passed, so others are planning on something that is not true.', fix,
+        owner: fix === 'assign' ? free[0].ref : '', due: fix === 'date' ? plus(day, 5 + i) : '', parts: fix === 'split' ? [{ title: 'Write the first half', hours: 4 }, { title: 'Finish and test it', hours: 3 }] : [] }
+    }) })
+  }
   if (shape.items) return text({ items: read(first, 'my_open_tasks').slice(0, 5).map(t => ({ key: t.key, reason: t.daysLate ? `It is ${t.daysLate} days late, so finish it or agree a new date.` : 'It is next in line and nothing blocks it.' })), standup: 'Yesterday: worked on the sync queue.\nToday: finish offline cart sync.\nBlocked: Nothing.' })
   if (shape.steps) return text({ steps: ['List the cases where the cart can go out of step', 'Write the sync queue', 'Handle a conflict when two phones edit the same cart', 'Test with the network switched off'] })
   if (shape.description) return text({ description: 'The cart must keep working without internet and catch up later.\n\nDone when:\n- items added offline appear after reconnecting\n- nothing is lost after a restart\n\nTo confirm: which Android versions matter.' })
@@ -49,5 +61,5 @@ http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json')
     if (!a) { res.statusCode = 400; return res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'fake' } })) }
     res.end(JSON.stringify({ id: 'msg_fake', type: 'message', role: 'assistant', model: body.model, usage: { input_tokens: 1800, output_tokens: 600 }, ...a }))
-  }, 500))
-}).listen(5082)
+  }, Number(process.env.FAKE_CLAUDE_DELAY ?? 500)))
+}).listen(Number(process.env.FAKE_CLAUDE_PORT ?? 5082))

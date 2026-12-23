@@ -1,11 +1,14 @@
-import { useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { callFromLink } from '../chat/calls'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, patch, post } from '../api'
 import { useAi } from '../ai'
 import { DatePicker, Dot, Menu, MonthGrid, Popover, Select, useConfirm, type Option } from '../controls'
 import { addDays, changed, dueLabel, fmtDate, hrs, isAdmin, isLead, parseDate, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { EditProjectModal, projectOptions, useCreate, useMemberOptions } from '../popups'
+import { ShowMore } from '../lists'
 import { Page } from '../Shell'
+import { inOrder, MAX_EACH, putTask, type TaskGroup, type TaskGroups } from '../tasklist'
 import type { Me, Project, Task, TaskStatus } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Modal, Pill } from '../ui'
 
@@ -24,22 +27,30 @@ export function useAssignees() {
     ...all.filter(o => o.value === me?.memberId).map(o => ({ ...o, label: `${o.label} (you)` })), ...all.filter(o => o.value !== me?.memberId)], [all, me])
 }
 
-/** Soonest first, undated last; finished work with the newest on top. */
-export const inOrder = (a: Task, b: Task) => a.status === 'Done' && b.status === 'Done'
-  ? (b.completedAt ?? '').localeCompare(a.completedAt ?? '')
-  : (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.sortOrder - b.sortOrder
+export { inOrder }
 
 export function useTaskFilters(view: 'list' | 'board' = 'list') {
   const [params, setParams] = useSearchParams()
   const set = (x: Record<string, string | null>) => { const p = new URLSearchParams(params); for (const [k, v] of Object.entries(x)) if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }) }
   const q = new URLSearchParams()
-  const on = ['mine', 'assignee', 'overdue', 'dueThisWeek', ...(view === 'list' ? ['status'] : [])].filter(k => params.get(k))
+  const on = ['q', 'mine', 'assignee', 'overdue', 'dueThisWeek', ...(view === 'list' ? ['status'] : [])].filter(k => params.get(k))
   if (params.get('project')) q.set('projectId', params.get('project')!)
   if (params.get('mine')) q.set('mine', 'true'); else if (params.get('assignee')) q.set('assigneeId', params.get('assignee')!)
   if (params.get('overdue')) q.set('overdue', 'true')
   if (params.get('dueThisWeek')) q.set('dueThisWeek', 'true')
   if (view === 'list' && params.get('status')) q.set('status', params.get('status')!)
+  if (params.get('q')?.trim()) q.set('q', params.get('q')!.trim())
   return { params, set, on, query: q.toString() }
+}
+
+/** Asks once typing pauses. The words live in the address, like every other filter. */
+function FindTask({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = useState(value), sent = useRef(value), tell = useRef(onChange)
+  useEffect(() => { tell.current = onChange })
+  useEffect(() => { if (value !== sent.current) { sent.current = value; setText(value) } }, [value]) // cleared from outside, or Back
+  useEffect(() => { const t = setTimeout(() => { if (text.trim() !== sent.current) { sent.current = text.trim(); tell.current(sent.current) } }, 250); return () => clearTimeout(t) }, [text])
+  return <label className="find"><Icon name="search" size={16} /><input value={text} onChange={e => setText(e.target.value)} placeholder="Find a task" aria-label="Find a task" />
+    {text && <button type="button" aria-label="Clear search" onClick={() => setText('')}><Icon name="x" size={14} /></button>}</label>
 }
 
 export function FilterBar({ projects, view }: { projects: Project[]; view: 'list' | 'board' }) {
@@ -60,6 +71,7 @@ export function FilterBar({ projects, view }: { projects: Project[]; view: 'list
       </nav>
       {group('hide-phone')}
       <div className="filters" role="group" aria-label="Filters">
+        <FindTask value={params.get('q') ?? ''} onChange={q => set({ q })} />
         <Select small label="Project" placeholder="Project" className={project ? 'on' : ''} value={project ?? ''} onChange={v => set({ project: v })} options={[{ value: '', label: 'All projects' }, ...projectOptions(projects)]} />
         <Select small label="Person" className={params.get('assignee') && !params.get('mine') ? 'on' : ''} value={params.get('mine') ? '' : params.get('assignee') ?? ''} onChange={v => set({ assignee: v, mine: null })} options={people} />
         {view === 'list' && <Select small label="Status" className={params.get('status') ? 'on' : ''} value={params.get('status') ?? ''} onChange={v => set({ status: v })} options={[{ value: '', label: 'Any status' }, ...STATUS_OPTIONS]} />}
@@ -144,7 +156,8 @@ export function ProjectMenu({ project: p, here, className = 'round-btn' }: { pro
       here !== 'board' && { label: 'Board', icon: 'board', to: `/board?project=${p.id}` },
       { label: 'Calendar', icon: 'calendar', to: `/calendar?project=${p.id}` },
       { label: 'Project chat', icon: 'chat', to: `/messages?p=${p.id}` },
-      assistant && isLead(me) && { label: 'Plan with the assistant', icon: 'spark', to: `/assistant?do=plan&project=${p.id}` },
+      assistant && { label: 'Risk scout', hint: 'AI looks for late and stuck work', icon: 'spark', to: `/assistant?do=risks&project=${p.id}` },
+      assistant && isLead(me) && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan&project=${p.id}` },
       isLead(me) && { label: 'Import tasks', icon: 'upload', onClick: () => setOpen('import') },
       mayManage(p, me) && { label: 'Edit project', icon: 'edit', onClick: () => setOpen('edit') },
       mayManage(p, me) && { label: 'Archive', icon: 'archive', onClick: archive },
@@ -189,7 +202,9 @@ function ImportModal({ project, onClose }: { project: Project; onClose: () => vo
 }
 
 /** The header is the same on the list and the board, so switching between them moves nothing. */
-export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null, tasks: Task[] | null) {
+export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null, tasks: TaskGroups | null) {
+  const { me } = useAuth()
+  const { on: ai } = useAi()
   const { params } = useTaskFilters(view)
   const create = useCreate()
   const id = params.get('project')
@@ -199,10 +214,14 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
     ...(id ? { back: { to: '/projects', label: 'Projects' } } : { eyebrow: 'All projects' }),
     title: missing ? 'Project not found' : id ? project?.name : 'Tasks',
     subtitle: id ? <span className="goal">{missing ? '\u00a0' : project ? project.goal || 'No goal written yet' : '\u00a0'}</span>
-      : tasks ? `${tasks.filter(t => t.status !== 'Done').length} open · ${tasks.filter(t => t.isLate).length} late` : '\u00a0',
+      : tasks ? `${tasks.open.toLocaleString('en-IN')} open · ${tasks.late.toLocaleString('en-IN')} late` : '\u00a0',
     actions: missing ? undefined : <>
       <button type="button" className="btn light" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />New task</button>
-      {project && <Link to={`/messages?p=${project.id}&call=1`} className="btn on-dark-ghost">Call team</Link>}
+      {project && <Link to={`/messages?p=${project.id}&call=1`} onClick={callFromLink} className="btn on-dark-ghost">Call team</Link>}
+      {project && ai && <span className="hide-phone"><Menu label="AI for this project" className="btn on-dark-ghost" button={<><Icon name="spark" />AI</>} items={[
+        { label: 'Risk scout', hint: 'Late, stuck and ownerless work', icon: 'alert', to: `/assistant?do=risks&project=${project.id}` },
+        isLead(me) && { label: 'Plan tasks', hint: 'From a goal', icon: 'folder', to: `/assistant?do=plan&project=${project.id}` },
+        { label: 'Tasks from notes', hint: 'Paste meeting notes', icon: 'list', to: `/assistant?do=notes&project=${project.id}` }]} /></span>}
       {project && <ProjectMenu project={project} here={view} className="icon-btn big" />}</>,
   }
   return { id, project, missing, header }
@@ -210,25 +229,15 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
 export const ProjectMissing = () => <Empty title="This project isn't in your list" action={<div className="chips"><Link to="/projects" className="btn">All projects</Link><Link to="/projects?show=archived" className="btn ghost">See archived</Link></div>}>It may have been archived. Its tasks and hours are kept.</Empty>
 
 /* ---------------- The list ---------------- */
-interface Group { key: string; name: string; icon?: ReactNode; items: Task[] }
-function groupTasks(tasks: Task[], by: string, name: (id: string | null) => string): Group[] {
-  const make = (key: string, title: string, items: Task[], icon?: ReactNode): Group => ({ key, name: title, icon, items: [...items].sort(inOrder) })
-  if (by === 'project' || by === 'person') {
-    const map = new Map<string, Task[]>()
-    for (const t of tasks) { const k = (by === 'project' ? t.projectId : t.assigneeMemberId) ?? ''; map.set(k, [...(map.get(k) ?? []), t]) }
-    return [...map].map(([k, items]) => { const l = [...items].sort((a, b) => +(a.status === 'Done') - +(b.status === 'Done') || inOrder(a, b))
-      return { key: k || 'none', name: by === 'project' ? items[0].projectName : k ? name(k) : 'No one yet', items: l, icon: by === 'project' ? <Dot color={items[0].projectColor} /> : undefined } })
-      .sort((a, b) => +(a.key === 'none') - +(b.key === 'none') || a.name.localeCompare(b.name))
-  }
-  if (by === 'due') {
-    const today = todayIso(), week = addDays(today, 7), open = tasks.filter(t => t.status !== 'Done')
-    return [
-      make('late', 'Late', open.filter(t => t.dueDate && t.dueDate < today)), make('today', 'Today', open.filter(t => t.dueDate === today)),
-      make('week', 'Next 7 days', open.filter(t => t.dueDate && t.dueDate > today && t.dueDate <= week)), make('later', 'Later', open.filter(t => t.dueDate && t.dueDate > week)),
-      make('undated', 'No due date', open.filter(t => !t.dueDate)), make('Done', 'Done', tasks.filter(t => t.status === 'Done')),
-    ].filter(g => g.items.length)
-  }
-  return STATUSES.map(s => make(s, STATUS_LABEL[s], tasks.filter(t => t.status === s), <span aria-hidden="true" className={`st-dot ${s}`} />)).filter(g => g.items.length)
+const DUE_NAME: Record<string, string> = { late: 'Late', today: 'Today', week: 'Next 7 days', later: 'Later', undated: 'No due date', Done: 'Done' }
+const nameOf = (g: TaskGroup, by: string) => g.name ?? (by === 'due' ? DUE_NAME : STATUS_LABEL)[g.key] ?? g.key
+const FIRST = 50 // rows of a group to begin with
+/** How many rows each group should have, once asked for more than the first ones. Starts again with other filters. */
+export function useSizes(query: string) {
+  const [at, setAt] = useState<{ query: string; sizes: Record<string, number> }>({ query, sizes: {} })
+  const sizes = at.query === query ? at.sizes : {}
+  const text = Object.entries(sizes).map(([k, n]) => `${k}:${n}`).join()
+  return { path: query + (text ? `&sizes=${encodeURIComponent(text)}` : ''), ask: (key: string, n: number) => setAt({ query, sizes: { ...sizes, [key]: Math.min(n, MAX_EACH) } }), sizes }
 }
 
 export default function Tasks() {
@@ -236,7 +245,9 @@ export default function Tasks() {
   const { me } = useAuth()
   const { on: assistant } = useAi()
   const { byId } = useDirectory()
-  const { data: tasks, setData, error, reload } = useData<Task[]>(`/tasks?${query}`)
+  const by = params.get('by') ?? 'status'
+  const { path, ask } = useSizes(`by=${by}${query ? '&' + query : ''}`)
+  const { data: tasks, setData, error, reload, loading } = useData<TaskGroups>(`/tasks/groups?${path}`)
   const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
   const { run } = useAction()
   const toast = useToast()
@@ -245,14 +256,14 @@ export default function Tasks() {
   const [shut, setShut] = useState<Record<string, boolean>>({})
   const [fresh, setFresh] = useState('')
   const { id, project, missing, header } = useWorkHeader('list', projects, tasks)
-  const by = params.get('by') ?? 'status'
-  const groups = useMemo(() => groupTasks(tasks ?? [], by, k => byId(k)?.name ?? 'Someone who left'), [tasks, by, byId])
+  const groups = tasks?.groups.filter(g => g.count > 0) ?? []
+  const put = (t: Task, was?: Task) => setData(l => l && putTask(l, t, by, was, k => byId(k)?.name ?? 'Someone who left'))
 
   /** Shows the change at once and puts it back if the server says no. */
   const change = (t: Task, body: Record<string, unknown>, look: Partial<Task>, said?: string) => run(async () => {
-    const swap = (x: Task) => setData(l => l?.map(y => (y.id === t.id ? x : y)) ?? null)
-    swap({ ...t, ...look })
-    try { swap(await patch<Task>(`/tasks/${t.id}`, body)) } catch (e) { swap(t); throw e }
+    const soon = { ...t, ...look }
+    put(soon, t)
+    try { put(await patch<Task>(`/tasks/${t.id}`, body), soon) } catch (e) { put(t, soon); throw e }
     if (body.status) reloadProjects()
     if (said) toast(said, false, { label: 'Open', to: `/tasks/${t.id}` })
   })
@@ -264,23 +275,28 @@ export default function Tasks() {
         {id && <ProjectStrip project={project} />}
         <FilterBar projects={projects ?? []} view="list" />
         {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} assignee={params.get('mine') ? me?.memberId : params.get('assignee') ?? undefined}
-          onAdded={t => { setData(l => [...(l ?? []), t]); setFresh(t.id); reloadProjects() }} />}
-        {!tasks ? (error ? <ErrorState error={error} retry={reload} /> : <ListWait />) : tasks.length === 0 ? (
+          onAdded={t => { put(t); setFresh(t.id); reloadProjects() }} />}
+        {!tasks ? (error ? <ErrorState error={error} retry={reload} /> : <ListWait />) : groups.length === 0 ? (
           projects?.length === 0 ? <Empty title="Start with a project" action={isLead(me) && <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button>}>
             {isLead(me) ? 'Tasks live inside projects. Create the first one, then add its tasks.' : 'There are no projects yet. Ask a lead or admin to create one.'}</Empty>
             : on.length ? <Empty title="No tasks match" action={<button type="button" className="btn" onClick={() => set(Object.fromEntries(on.map(k => [k, null])))}>Clear filters</button>}>Nothing here with these filters on.</Empty>
               : <Empty title="No tasks yet" action={<div className="chips"><button type="button" className="btn" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />Add a task</button>
-                {assistant && project && <Link to={`/assistant?do=plan&project=${project.id}`} className="btn ghost">Plan it with the assistant</Link>}</div>}>
+                {assistant && project && <Link to={`/assistant?do=plan&project=${project.id}`} className="btn ghost">Plan with AI</Link>}</div>}>
                 Tasks are the pieces of work in a project. Give each one an owner and a due date.</Empty>
         ) : groups.map(g => {
-          const closed = shut[g.key] ?? (g.key === 'Done' && g.items.length > 5 && groups.length > 1)
+          // Finished work, and what comes after the first screens of a long list, waits folded until it is opened.
+          const closed = shut[g.key] ?? g.items.length === 0, name = nameOf(g, by)
+          const flip = () => { setShut(s => ({ ...s, [g.key]: !closed })); if (closed && g.items.length < Math.min(g.count, FIRST)) ask(g.key, FIRST) }
           return (
-            <section key={g.key} className={'group' + (closed ? ' closed' : '')} aria-label={g.name}>
-              <h2><button type="button" className="group-head" aria-expanded={!closed} onClick={() => setShut(s => ({ ...s, [g.key]: !closed }))}>
-                {g.icon}<span className="group-name">{g.name}</span><span className="group-n">{g.items.length}</span><Icon name="down" size={17} /></button></h2>
-              {!closed && <ul className="tl">{g.items.map(t => <Row key={t.id} t={t} fresh={t.id === fresh} can={t.canEdit} people={people} showProject={!id} who={byId(t.assigneeMemberId)?.name}
+            <section key={g.key} className={'group' + (closed ? ' closed' : '')} aria-label={name}>
+              <h2><button type="button" className="group-head" aria-expanded={!closed} onClick={flip}>
+                {by === 'project' ? <Dot color={g.color ?? '#ddd'} /> : by === 'status' && <span aria-hidden="true" className={`st-dot ${g.key}`} />}<span className="group-name">{name}</span><span className="group-n">{g.count.toLocaleString('en-IN')}</span><Icon name="down" size={17} /></button></h2>
+              {!closed && g.items.length === 0 && <div className="tl" aria-busy="true">{Array.from({ length: Math.min(g.count, 6) }, (_, i) => <div key={i} className="tl-row"><i className="wait" style={{ width: 22, height: 22 }} /><i className="wait" style={{ width: `${34 + ((i * 17) % 30)}%` }} /></div>)}</div>}
+              {!closed && g.items.length > 0 && <ul className="tl">{g.items.map(t => <Row key={t.id} t={t} fresh={t.id === fresh} can={t.canEdit} people={people} showProject={!id} who={byId(t.assigneeMemberId)?.name}
                 onStatus={s => setStatus(t, s)} onWho={v => change(t, v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })}
                 onDue={d => change(t, d ? { dueDate: d } : { clearDueDate: true }, { dueDate: d || null, isLate: !!d && d < todayIso() })} />)}</ul>}
+              {!closed && g.items.length > 0 && (g.items.length < MAX_EACH ? <ShowMore what={`in ${name}`} left={g.count - g.items.length} step={100} busy={loading} onMore={() => ask(g.key, g.items.length + 100)} />
+                : g.count > g.items.length && <p className="small muted show-more">{(g.count - g.items.length).toLocaleString('en-IN')} more. Search or filter to narrow them down.</p>)}
             </section>
           )
         })}

@@ -3,11 +3,14 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Features;
@@ -132,18 +135,51 @@ public sealed class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactor
         Assert.EndsWith("sent a sticker", (await Ok(b.GetAsync("/api/conversations")))[0].GetProperty("preview").GetString());
     }
 
-    /// <summary>Stands in for Google and records what was asked.</summary>
-    private sealed class FakeGoogle : HttpMessageHandler
+    /// <summary>A tiny local server that stands in for Google and records what was asked.</summary>
+    private sealed class FakeGoogle : IAsyncDisposable
     {
-        public List<string> Calls { get; } = [];
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        private readonly WebApplication _app;
+        public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = [];
+        /// <summary>Refresh tokens that Google no longer accepts.</summary>
+        public HashSet<string> Ended { get; } = [];
+        public int MeetStatus { get; set; } = 200;
+        public string Link { get; set; } = "https://meet.google.com/abc-mnop-xyz";
+        public string Url => _app.Urls.First();
+
+        public FakeGoogle()
         {
-            var body = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
-            Calls.Add($"{req.RequestUri} {body}");
-            object reply = req.RequestUri!.Host == "meet.googleapis.com" ? new { meetingUri = "https://meet.google.com/abc-mnop-xyz" }
-                : body.Contains("authorization_code") ? new { refresh_token = "refresh-secret", access_token = "x" } : new { access_token = "access-1" };
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(reply) };
+            var b = WebApplication.CreateBuilder(); b.WebHost.UseUrls("http://127.0.0.1:0"); b.Logging.ClearProviders();
+            _app = b.Build();
+            _app.MapPost("/token", async (HttpRequest r) =>
+            {
+                var f = await r.ReadFormAsync(); Calls.Enqueue("token " + f["grant_type"] + " " + f["refresh_token"]);
+                if (f["grant_type"] == "authorization_code") return Results.Ok(new { refresh_token = "refresh-" + f["code"], access_token = "x" });
+                return Ended.Contains(f["refresh_token"]!) ? Results.Json(new { error = "invalid_grant" }, statusCode: 400) : Results.Ok(new { access_token = "access-for-" + f["refresh_token"] });
+            });
+            _app.MapPost("/revoke", async (HttpRequest r) => { Calls.Enqueue("revoke " + (await r.ReadFormAsync())["token"]); return Results.Ok(new { }); });
+            _app.MapPost("/v2/spaces", async (HttpRequest r) =>
+            {
+                Calls.Enqueue("space " + r.Headers.Authorization + " " + await new StreamReader(r.Body).ReadToEndAsync());
+                return MeetStatus == 200 ? Results.Ok(new { meetingUri = Link, config = new { accessType = "OPEN" } }) : Results.StatusCode(MeetStatus);
+            });
+            _app.StartAsync().GetAwaiter().GetResult();
         }
+        public ValueTask DisposeAsync() => _app.DisposeAsync();
+    }
+
+    private WebApplicationFactory<Program> WithGoogle(FakeGoogle google, params (string Key, string Value)[] more) => factory.WithWebHostBuilder(w =>
+    {
+        w.UseSetting("Google:ClientId", "client"); w.UseSetting("Google:ClientSecret", "secret"); w.UseSetting("RateLimits:HeavyPerMinute", "1000");
+        w.UseSetting("Google:TokenBase", google.Url); w.UseSetting("Google:MeetBase", google.Url); w.UseSetting("Platform:Admins", "a@files.test");
+        foreach (var (k, v) in more) w.UseSetting(k, v);
+    });
+    private static async Task<string> State(HttpClient c, string path) =>
+        Uri.UnescapeDataString((await Ok(c.PostAsync(path, null))).GetProperty("url").GetString()!.Split("state=")[1]);
+    /// <summary>Calls just begun are joined, not started twice. This makes the next press a new call.</summary>
+    private static async Task Later(WebApplicationFactory<Program> app)
+    {
+        using var scope = app.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AppDbContext>().Messages.IgnoreQueryFilters().ExecuteUpdateAsync(s => s.SetProperty(m => m.CreatedAt, m => m.CreatedAt.AddMinutes(-10)));
     }
 
     [Fact]
@@ -163,12 +199,8 @@ public sealed class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactor
     [Fact]
     public async Task Google_connection_is_bound_to_the_person_who_started_it()
     {
-        var google = new FakeGoogle();
-        using var app = factory.WithWebHostBuilder(w =>
-        {
-            w.UseSetting("Google:ClientId", "client"); w.UseSetting("Google:ClientSecret", "secret");
-            w.ConfigureTestServices(s => s.AddHttpClient("google").ConfigurePrimaryHttpMessageHandler(() => google));
-        });
+        await using var google = new FakeGoogle();
+        using var app = WithGoogle(google);
         var (a, b, _, conv) = await Trio(app);
         var url = (await Ok(a.PostAsync("/api/meet/start", null))).GetProperty("url").GetString()!;
         Assert.Contains(Uri.EscapeDataString(GoogleMeet.Scope), url);
@@ -182,10 +214,90 @@ public sealed class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactor
         using (var scope = app.Services.CreateScope())
         {
             var row = await scope.ServiceProvider.GetRequiredService<AppDbContext>().MeetConnections.IgnoreQueryFilters().SingleAsync();
-            Assert.DoesNotContain("refresh-secret", Encoding.UTF8.GetString(row.RefreshTokenCipher));
+            Assert.DoesNotContain("refresh-c", Encoding.UTF8.GetString(row.RefreshTokenCipher));
         }
         (await a.DeleteAsync("/api/meet")).EnsureSuccessStatusCode();
         Assert.Contains(google.Calls, c => c.Contains("revoke"));
         Assert.Equal(HttpStatusCode.Conflict, (await a.PostAsJsonAsync($"/api/conversations/{conv}/call", new { })).StatusCode);
+    }
+
+    [Fact]
+    public async Task One_host_account_gives_everyone_one_press_calls()
+    {
+        await using var google = new FakeGoogle();
+        using var app = WithGoogle(google);
+        var (a, b, _, conv) = await Trio(app);
+        // Only the people who run the product see or touch it, and one of them can't finish what another person started.
+        foreach (var res in new[] { await b.GetAsync("/api/platform/meet"), await b.PostAsync("/api/platform/meet/start", null), await b.PostAsync("/api/platform/meet/test", null), await b.DeleteAsync("/api/platform/meet") })
+            Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
+        var state = await State(a, "/api/platform/meet/start");
+        Assert.Equal(HttpStatusCode.NotFound, (await b.PostAsJsonAsync("/api/platform/meet/connect", new { code = "host", state })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync("/api/platform/meet/connect", new { code = "host", state = await State(a, "/api/meet/start") })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await a.PostAsJsonAsync("/api/meet/connect", new { code = "host", state })).StatusCode);
+        Assert.False((await Ok(b.GetAsync("/api/meet"))).GetProperty("ready").GetBoolean());
+        (await a.PostAsJsonAsync("/api/platform/meet/connect", new { code = "host", state })).EnsureSuccessStatusCode();
+
+        // Encrypted at rest, and never handed to a browser.
+        using (var scope = app.Services.CreateScope())
+            Assert.DoesNotContain("refresh-host", (await scope.ServiceProvider.GetRequiredService<AppDbContext>().PlatformSettings.SingleAsync(s => s.Key == "meet.host")).Value);
+        foreach (var path in new[] { "/api/platform/meet", "/api/platform/settings", "/api/platform/overview", "/api/platform/audit" })
+        {
+            var text = await a.GetStringAsync(path);
+            Assert.DoesNotContain("refresh-", text); Assert.DoesNotContain("cipher", text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var ready = await Ok(b.GetAsync("/api/meet"));
+        Assert.True(ready.GetProperty("ready").GetBoolean()); Assert.False(ready.GetProperty("connected").GetBoolean());
+        var call = await Ok(b.PostAsJsonAsync($"/api/conversations/{conv}/call", new { }));
+        Assert.Equal("https://meet.google.com/abc-mnop-xyz", call.GetProperty("callUrl").GetString());
+        Assert.Contains(google.Calls, c => c.StartsWith("space Bearer access-for-refresh-host") && c.Contains("\"accessType\":\"OPEN\""));
+        Assert.Contains("started a call", (await Ok(a.GetAsync("/api/notifications"))).GetProperty("items")[0].GetProperty("title").GetString());
+        // Two people press Call at once: they meet in one call.
+        Assert.Equal(call.GetProperty("id").GetGuid(), (await Ok(a.PostAsJsonAsync($"/api/conversations/{conv}/call", new { }))).GetProperty("id").GetGuid());
+
+        // Someone's own account comes first; when it stops working the host takes over.
+        (await b.PostAsJsonAsync("/api/meet/connect", new { code = "bala", state = await State(b, "/api/meet/start") })).EnsureSuccessStatusCode();
+        await Later(app);
+        await Ok(b.PostAsJsonAsync($"/api/conversations/{conv}/call", new { }));
+        Assert.Contains("refresh-bala", google.Calls.Last());
+        google.Ended.Add("refresh-bala"); await Later(app);
+        await Ok(b.PostAsJsonAsync($"/api/conversations/{conv}/call", new { }));
+        Assert.Contains("refresh-host", google.Calls.Last());
+        // The admin's own connection may be the same Google account, so removing it must not cut off the host.
+        (await a.PostAsJsonAsync("/api/meet/connect", new { code = "asha", state = await State(a, "/api/meet/start") })).EnsureSuccessStatusCode();
+        (await a.DeleteAsync("/api/meet")).EnsureSuccessStatusCode();
+        Assert.DoesNotContain(google.Calls, c => c.StartsWith("revoke"));
+        (await a.DeleteAsync("/api/platform/meet")).EnsureSuccessStatusCode();
+        Assert.Contains("revoke refresh-host", google.Calls);
+        Assert.Equal("none", (await Ok(a.GetAsync("/api/platform/meet"))).GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public async Task Trouble_with_the_host_is_told_apart_and_shown_to_the_admin()
+    {
+        await using var google = new FakeGoogle();
+        using var app = WithGoogle(google, ("Google:HostRefreshToken", "from-server"));
+        var (a, b, _, conv) = await Trio(app);
+        Assert.Equal("server", (await Ok(a.GetAsync("/api/platform/meet"))).GetProperty("source").GetString());
+        await Ok(b.PostAsJsonAsync($"/api/conversations/{conv}/call", new { }));
+        Assert.Contains("from-server", google.Calls.Last());
+
+        (await a.PostAsJsonAsync("/api/platform/meet/connect", new { code = "host", state = await State(a, "/api/platform/meet/start") })).EnsureSuccessStatusCode();
+        await Later(app);
+        // Busy passes by itself, so nothing is marked as broken.
+        google.MeetStatus = 429;
+        var busy = await b.PostAsJsonAsync($"/api/conversations/{conv}/call", new { });
+        Assert.Equal(HttpStatusCode.Conflict, busy.StatusCode); Assert.Contains("busy", await busy.Content.ReadAsStringAsync());
+        Assert.True((await Ok(b.GetAsync("/api/meet"))).GetProperty("ready").GetBoolean());
+        // A link that isn't a Meet link is never passed on.
+        google.MeetStatus = 200; google.Link = "https://evil.test/abc-mnop-xyz";
+        Assert.Equal(HttpStatusCode.Conflict, (await b.PostAsJsonAsync($"/api/conversations/{conv}/call", new { })).StatusCode);
+        google.Link = "https://meet.google.com/abc-mnop-xyz"; google.Ended.Add("refresh-host");
+        Assert.Equal("Reconnect", (await Ok(a.PostAsync("/api/platform/meet/test", null))).GetProperty("problem").GetString());
+        Assert.Equal("Reconnect", (await Ok(a.GetAsync("/api/platform/meet"))).GetProperty("problem").GetString());
+        Assert.False((await Ok(b.GetAsync("/api/meet"))).GetProperty("ready").GetBoolean());
+        google.Ended.Clear();
+        Assert.Equal("", (await Ok(a.PostAsync("/api/platform/meet/test", null))).GetProperty("problem").GetString());
+        Assert.True((await Ok(b.GetAsync("/api/meet"))).GetProperty("ready").GetBoolean());
     }
 }

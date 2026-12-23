@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { DailyArt } from '../daily'
 import { ApiError, post } from '../api'
 import { afterSignIn, useAuth } from '../lib'
 import type { Session } from '../types'
@@ -61,7 +62,9 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
         name: mode === 'signup' || invited ? name || undefined : undefined, workspaceName: mode === 'signup' ? team : undefined,
       })
       const next = params.get('next')
-      afterSignIn.path = mode === 'signup' ? '/welcome' : next && next.startsWith('/') && !/^\/[/\\]/.test(next) ? next : '/'
+      const deep = next && next.startsWith('/') && !/^\/[/\\]/.test(next) ? next : null
+      // A new workspace or a team just joined gets its welcome. Someone who already had an account and used the sign-up page doesn't.
+      afterSignIn.path = s.welcome === 'created' ? '/welcome' : deep ?? (s.welcome === 'joined' ? '/welcome' : '/')
       signedIn(s)
     } catch (err) {
       if (err instanceof ApiError && err.code === 'NO_ACCOUNT') {
@@ -74,7 +77,7 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
   const other = mode === 'signin' ? { text: 'New to Project Tracker?', to: '/sign-up', label: 'Create account' } : { text: 'Already have an account?', to: '/sign-in', label: 'Sign in' }
   return (
     <div className="auth">
-      <section className="auth-side">
+      <section className="auth-side"><DailyArt />
         <Link to="/sign-in" className="brand" aria-label="Project Tracker"><Logo size={38} /><span className="brand-name">Project Tracker</span></Link>
         <div className="auth-demo" aria-hidden="true">
           <div className="lavender"><small>This week</small><b>32.5h</b><span className="auth-bars">{[62, 88, 74, 95, 48].map((h, i) => <i key={i} style={{ height: `${h}%` }} />)}</span></div>
@@ -91,7 +94,7 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
           {step === 'details' ? (
             <form onSubmit={sendCode}>
               <div><h2>{mode === 'signin' ? (invited ? 'Join your team' : 'Welcome back') : 'Start free'}</h2>
-                <p className="muted">We'll email you a 6-digit code to {mode === 'signin' ? 'sign in' : 'get started'}.</p></div>
+                <p className="muted">We'll email you a 6-digit code to {mode === 'signin' ? (invited ? 'join' : 'sign in') : 'create your account'}.</p></div>
               {error && <p className="auth-error" role="alert"><Icon name="alert" size={17} />{error}</p>}
               {mode === 'signup' && <Field label="Your name">{id => <input id={id} className="input" value={name} onChange={e => setName(e.target.value)} autoComplete="name" required autoFocus />}</Field>}
               <Field label="Work email">{id => <input id={id} className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required autoFocus={mode === 'signin'} placeholder="you@company.in" />}</Field>
@@ -104,7 +107,7 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
             <form onSubmit={verify}>
               <div><button type="button" className="auth-back" onClick={() => { setStep('details'); setError('') }}><Icon name="back" size={15} />Use a different email</button>
                 <h2>Check your email</h2>
-                <p className="muted">We sent a code to <strong>{email}</strong>. It works for 10 minutes.</p></div>
+                <p className="muted">We sent a code to <strong>{email}</strong>{mode === 'signup' ? ' to create your account' : invited ? ' to join your team' : ''}. It works for 10 minutes.</p></div>
               <div className="code-field"><Field label="6-digit code">{id => <CodeInput id={id} value={code} onChange={v => { setCode(v); if (error) setError('') }} bad={!!error} />}</Field>
                 {/* Always the same height, so an error or note never pushes the button down. */}
                 <div className="code-note">{error ? <span className="err" role="alert">{error}</span> : <span className="muted" role={sentAgain ? 'status' : undefined}>{sentAgain ? 'A new code is on its way. Use the newest one.' : "Can't find it? Look in spam too."}</span>}</div></div>

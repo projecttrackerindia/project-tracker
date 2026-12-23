@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { del, get, getBytes, post } from '../api'
-import { useAction } from '../lib'
+import { Link } from 'react-router-dom'
+import { getBytes, post } from '../api'
+import { useAction, useAuth } from '../lib'
+import { answered, loadMeet, type MeetState } from './calls'
 import type { Attachment, Message } from '../types'
 import { Field, Icon, Loading, Modal } from '../ui'
 import { allStickers, festivalStickers, Sticker, stickerLabel, todaysStickers } from './Stickers'
@@ -146,31 +148,35 @@ export const Expiry = ({ days, onChange }: { days: number; onChange: (d: number)
 /* ---------------- Calls ---------------- */
 export const VideoIcon = ({ s = 18 }: { s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="3" /><path d="m15 11 6-4v10l-6-4z" /></svg>
 
+/** Fresh calls look alive. An older one can still be opened, as Meet links keep working. */
 export function CallCard({ m, mine, name }: { m: Message; mine: boolean; name: string }) {
-  return <div className="call-card"><span className="tile-icon mint"><VideoIcon /></span><span><b>{mine ? 'You' : name} started a call</b><span className="small muted">Google Meet · {m.callUrl!.replace('https://', '')}</span></span>
-    <a className="btn small" href={m.callUrl!} target="_blank" rel="noopener noreferrer">Join</a></div>
+  const fresh = Date.now() - new Date(m.createdAt).getTime() < 3_600_000
+  return <div className={'call-card' + (fresh ? ' fresh' : '')}><span className="tile-icon mint"><VideoIcon /></span><span><b>{fresh ? 'Call started' : 'Call'}</b><span className="small muted">{mine ? 'You' : name} · Google Meet</span></span>
+    <a className={'btn small' + (fresh ? '' : ' ghost')} href={m.callUrl!} target="_blank" rel="noopener noreferrer" onClick={() => answered(m.id)}>Join</a></div>
 }
 
-export function CallDialog({ title, conversationId, onStarted, onClose }: { title: string; conversationId: string; onStarted: (m: Message) => void; onClose: () => void }) {
-  const [state, setState] = useState<{ configured: boolean; connected: boolean } | null>(null)
+/** Only seen when one press can't do it: Google isn't connected, or someone came here by an address. */
+export function CallDialog({ title, conversationId, manual, note, onStart, onSent, onClose }: { title: string; conversationId: string; /** One press was tried and didn't work. */ manual?: boolean; note?: string; onStart: () => void; onSent: (m: Message) => void; onClose: () => void }) {
+  const { me } = useAuth()
+  const [state, setState] = useState<MeetState | null>(null)
   const [link, setLink] = useState('')
-  const [started, setStarted] = useState<Message | null>(null)
   const { run, busy } = useAction()
-  useEffect(() => { get<{ configured: boolean; connected: boolean }>('/meet').then(setState).catch(() => setState({ configured: false, connected: false })) }, [])
-  const start = (url?: string) => run(async () => { const m = await post<Message>(`/conversations/${conversationId}/call`, { url }); setStarted(m); onStarted(m) })
+  useEffect(() => { loadMeet().then(setState).catch(() => setState({ configured: false, connected: false, ready: false })) }, [])
+  const send = () => run(async () => { onSent(await post<Message>(`/conversations/${conversationId}/call`, { url: link.trim() })) }, 'Sent. Everyone can join now.')
   const connect = () => run(async () => { const { url } = await post<{ url: string }>('/meet/start'); try { sessionStorage.setItem('pt:after-meet', `/messages?c=${conversationId}&call=1`) } catch { /* returns to Messages instead */ } location.assign(url) })
-  if (started) return <Modal title="Your call is ready" onClose={onClose}><p className="muted" style={{ margin: 0 }}>Everyone in {title} can see it and has been told.</p><a className="btn" href={started.callUrl!} target="_blank" rel="noopener noreferrer" onClick={onClose}><VideoIcon />Join now</a></Modal>
   return (
-    <Modal title={`Call ${title}`} onClose={onClose}>
-      {!state ? <Loading rows={1} /> : <>
-        {state.connected && <><button className="btn" disabled={busy} onClick={() => start()}><VideoIcon />{busy ? 'Starting…' : 'Start Google Meet'}</button>
-          <button className="btn small ghost" onClick={() => run(async () => { await del('/meet'); setState({ ...state, connected: false }) }, 'Google disconnected.')}>Disconnect my Google account</button></>}
-        {state.configured && !state.connected && <div className="card sand stack"><b>One-tap calls</b><span className="small muted">Connect Google once and the app makes the Meet link for you. It can only create meeting links: not read your mail, calendar or contacts.</span><button className="btn small" disabled={busy} onClick={connect}>Connect Google</button></div>}
-        {!state.connected && <ol className="call-steps">
-          <li><span>Open a new meeting in Google Meet.</span><a className="btn small ghost" href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer"><VideoIcon s={16} />New meeting</a></li>
-          <li><span>Copy its link and paste it here. We'll tell everyone.</span>
-            <form style={{ display: 'flex', gap: 8 }} onSubmit={e => { e.preventDefault(); if (link.trim()) start(link.trim()) }}><input className="input" value={link} onChange={e => setLink(e.target.value)} placeholder="meet.google.com/abc-defg-hij" aria-label="Google Meet link" /><button className="btn" disabled={busy || !link.trim()}>Share</button></form></li></ol>}
-      </>}
+    <Modal title={`Call ${title}`} size="small" onClose={onClose}>
+      <div className="call-ask">{!state ? <Loading rows={1} /> : state.ready && !manual ? <>
+        <p className="muted">Everyone in the chat gets a Join button.</p>
+        <button className="btn" onClick={onStart}><VideoIcon />Start call</button></> : <>
+        {note && <p>{note}</p>}
+        <a className="btn" href="https://meet.new" target="_blank" rel="noopener noreferrer"><VideoIcon />Start in Google Meet</a>
+        <form onSubmit={e => { e.preventDefault(); if (link.trim()) send() }}>
+          <label htmlFor="meet-link">Then paste its link here to share it with everyone.</label>
+          <span><input id="meet-link" className="input" value={link} onChange={e => setLink(e.target.value)} placeholder="meet.google.com/abc-defg-hij" aria-label="Google Meet link" autoComplete="off" /><button className="btn" disabled={busy || !link.trim()}>Send</button></span></form>
+        {me?.isPlatformAdmin && !state.ready ? <Link className="call-more" to="/admin/controls">Set up one-press calls for everyone</Link>
+          : state.configured && !state.ready && <button type="button" className="link-btn call-more" disabled={busy} onClick={connect}>Connect my Google account for one-press calls</button>}
+      </>}</div>
     </Modal>
   )
 }

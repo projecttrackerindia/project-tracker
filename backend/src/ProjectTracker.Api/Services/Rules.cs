@@ -62,25 +62,27 @@ public sealed class HoursCalculator(AppDbContext db)
             .GroupBy(e => new { e.MemberId, e.Date })
             .Select(g => new { g.Key.MemberId, g.Key.Date, Minutes = g.Sum(x => x.Minutes) })
             .ToListAsync(ct);
+        var byMember = entries.ToLookup(e => e.MemberId);
         var holidays = await db.Holidays.AsNoTracking()
             .Where(h => h.IsDayOff && h.Date >= weekStart && h.Date <= weekEnd).ToListAsync(ct);
         var leave = await db.LeaveRequests.AsNoTracking()
             .Where(l => ids.Contains(l.MemberId) && l.Status == LeaveStatus.Approved
                         && l.StartDate <= weekEnd && l.EndDate >= weekStart).ToListAsync(ct);
+        var leaveOf = leave.ToLookup(l => l.MemberId);
 
         var workDays = WorkCalendar.Days(weekStart, weekEnd).Where(d => WorkCalendar.IsWorkDay(ws, d)).ToList();
         var result = new Dictionary<Guid, WeekHours>();
         foreach (var m in members)
         {
             var perDay = new decimal[7];
-            foreach (var e in entries.Where(e => e.MemberId == m.Id))
+            foreach (var e in byMember[m.Id])
                 perDay[e.Date.DayNumber - weekStart.DayNumber] = Math.Round(e.Minutes / 60m, 2);
 
             decimal away = 0;
             foreach (var day in workDays)
             {
                 if (holidays.Any(h => h.Date == day && (h.OfficeId == null || h.OfficeId == m.OfficeId))) { away += 1; continue; }
-                var l = leave.FirstOrDefault(l => l.MemberId == m.Id && l.StartDate <= day && l.EndDate >= day);
+                var l = leaveOf[m.Id].FirstOrDefault(l => l.StartDate <= day && l.EndDate >= day);
                 if (l is not null) away += AwayFraction(l.Type);
             }
 
@@ -165,13 +167,13 @@ public static class OrgChart
     /// <summary>Everyone below a manager, directly or indirectly.</summary>
     public static HashSet<Guid> Below(IEnumerable<Member> members, Guid managerId)
     {
-        var list = members.ToList();
+        var under = members.Where(m => m.ReportsToMemberId != null).ToLookup(m => m.ReportsToMemberId!.Value);
         var result = new HashSet<Guid>();
         var queue = new Queue<Guid>([managerId]);
         while (queue.Count > 0)
         {
             var id = queue.Dequeue();
-            foreach (var m in list.Where(m => m.ReportsToMemberId == id && result.Add(m.Id))) queue.Enqueue(m.Id);
+            foreach (var m in under[id].Where(m => result.Add(m.Id))) queue.Enqueue(m.Id);
         }
         return result;
     }
@@ -189,6 +191,15 @@ public static class HoursPrivacy
         || viewer.Role >= MemberRole.Admin
         || ws.HoursVisibility == HoursVisibility.Everyone
         || ws.HoursVisibility == HoursVisibility.ManagersSeeTeam && OrgChart.Below(all, viewer.Id).Contains(target.Id);
+
+    /// <summary>The same rule for many people at once: everyone in the list this viewer may see.</summary>
+    public static HashSet<Guid> Visible(Workspace ws, Member viewer, IReadOnlyCollection<Member> all)
+    {
+        if (viewer.Role >= MemberRole.Admin || ws.HoursVisibility == HoursVisibility.Everyone) return all.Select(m => m.Id).ToHashSet();
+        var ids = ws.HoursVisibility == HoursVisibility.ManagersSeeTeam ? OrgChart.Below(all, viewer.Id) : [];
+        ids.Add(viewer.Id);
+        return ids;
+    }
 }
 
 public sealed record Festival(string Key, string Name, string[] StateCodes, string Background, string Pattern,

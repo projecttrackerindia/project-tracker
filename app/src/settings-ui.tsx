@@ -98,7 +98,7 @@ export function below(members: Member[], id: string) {
   while (todo.length) { const at = todo.pop()!; for (const m of members) if (m.reportsToMemberId === at && !out.has(m.id) && m.id !== id) { out.add(m.id); todo.push(m.id) } }
   return out
 }
-const face = (m: Member) => ({ value: m.id, label: m.name, icon: <Avatar name={m.name} color={m.avatarColor} size={24} /> })
+const face = (m: Member) => ({ value: m.id, label: m.name, kind: 'person' as const, icon: <Avatar name={m.name} color={m.avatarColor} size={24} /> })
 /** Who can be this person's manager. People below them are shown but can't be chosen: that would make a loop. */
 export function managerOptions(members: Member[], m: Member): Option[] {
   const under = below(members, m.id)

@@ -1,10 +1,11 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { get } from './api'
 import { useAi } from './ai'
 import { Menu, Popover } from './controls'
-import { firstName, isLead, useAuth, useData, useFestival } from './lib'
+import { DailyArt, useLookName } from './daily'
+import { firstName, isAdmin, isLead, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
 import { useCreate } from './popups'
 import { Avatar, Icon, Loading, Logo } from './ui'
 
@@ -19,6 +20,26 @@ const TABS: { to: string; label: string; icon: string; end?: boolean; also?: str
   { to: '/messages', label: 'Messages', icon: 'chat' },
   { to: '/report', label: 'Report', icon: 'chart' },
 ]
+/** What each place shows first. Fetched when the pointer or a finger reaches its link. */
+const needs = (to: string, lead: boolean): string[] => {
+  const week = weekStartOf(todayIso())
+  switch (to) {
+    case '/': return ['/dashboard', '/tasks?overdue=true&take=6', '/tasks?dueThisWeek=true&take=6']
+    case '/my-work': return ['/my-work', '/tasks?mine=true&open=true', '/timer', '/workspace']
+    case '/projects': return ['/projects']
+    case '/tasks': return ['/tasks/groups?by=status', '/projects']
+    case '/calendar': return ['/projects', '/offices']
+    case '/time': return [`/time/week?weekStart=${week}`, '/timer', '/tasks?mine=true&open=true', '/tasks?open=true&take=100', '/workspace', ...(lead ? ['/timesheets/review', `/time/team?weekStart=${week}`] : [])]
+    case '/messages': return ['/conversations']
+    case '/report': return [`/reports/weekly?weekStart=${week}`]
+    case '/notifications': return ['/notifications']
+    case '/org': return ['/teams']
+    case '/settings': return ['/workspace', '/teams', '/offices']
+    default: return []
+  }
+}
+const useAhead = () => { const lead = isLead(useAuth().me); return (to: string) => { const go = () => prefetch(needs(to, lead)); return { onPointerEnter: go, onFocus: go } } }
+
 /** Inside one project (its list or board) the menu shows Projects, where its back link leads. */
 const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
 const lit = (path: string, t: (typeof TABS)[number]) => (t.end ? path === t.to : path === t.to || path.startsWith(t.to + '/')) || !!t.also?.some(x => path.startsWith(x))
@@ -27,6 +48,7 @@ interface SearchResults {
   tasks: { id: string; key: string; title: string; status: string; color: string }[]
   projects: { id: string; name: string; key: string; color: string }[]
   people: { id: string; name: string; title: string; avatarColor: string }[]
+  totals?: { tasks: number; projects: number; people: number }
 }
 
 function Search() {
@@ -53,11 +75,15 @@ function Search() {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', key) }
   }, [])
 
-  const links = res ? [
-    ...res.tasks.map(t => ({ to: `/tasks/${t.id}`, node: <><span style={{ width: 10, height: 10, borderRadius: 3, background: t.color }} /><span className="small muted">{t.key}</span>{t.title}</> })),
-    ...res.projects.map(p => ({ to: `/tasks?project=${p.id}`, node: <><span style={{ width: 10, height: 10, borderRadius: 3, background: p.color }} />{p.name}</> })),
-    ...res.people.map(p => ({ to: `/tasks?assignee=${p.id}`, node: <><Avatar name={p.name} color={p.avatarColor} size={24} />{p.name}<span className="small muted">{p.title}</span></> })),
-  ] : []
+  // Each kind ends with a way to the full list when there is more than fits here.
+  const all = (kind: string, to: string, n: number, shown: number) => (n > shown ? [{ to, node: <span className="see-all">See all {n.toLocaleString('en-IN')} {kind}<Icon name="right" size={14} /></span> }] : [])
+  const find = encodeURIComponent(q.trim())
+  const parts = res ? [
+    { name: 'Tasks', links: [...res.tasks.map(t => ({ to: `/tasks/${t.id}`, node: <><span className="dot-sq" style={{ background: t.color }} /><span className="small muted">{t.key}</span><span className="hit">{t.title}</span>{t.status === 'Done' && <span className="small muted">Done</span>}</> })), ...all('tasks', `/tasks?q=${find}`, res.totals?.tasks ?? 0, res.tasks.length)] },
+    { name: 'Projects', links: [...res.projects.map(p => ({ to: `/tasks?project=${p.id}`, node: <><span className="dot-sq" style={{ background: p.color }} /><span className="hit">{p.name}</span><span className="small muted">{p.key}</span></> })), ...all('projects', `/projects?q=${find}`, res.totals?.projects ?? 0, res.projects.length)] },
+    { name: 'People', links: [...res.people.map(p => ({ to: `/tasks?assignee=${p.id}`, node: <><Avatar name={p.name} color={p.avatarColor} size={24} /><span className="hit">{p.name}</span><span className="small muted">{p.title}</span></> })), ...all('people', `/org?q=${find}`, res.totals?.people ?? 0, res.people.length)] },
+  ].filter(p => p.links.length) : []
+  const links = parts.flatMap(p => p.links)
   const go = (to: string) => { setOpen(false); setQ(''); nav(to) }
 
   return (
@@ -76,14 +102,8 @@ function Search() {
       {open && res && (
         <div className="search-results" role="listbox">
           {links.length === 0 && <p className="muted small" style={{ margin: 12 }}>Nothing matches “{q}”.</p>}
-          {res.tasks.length > 0 && <h4>Tasks</h4>}
-          {links.map((l, i) => (
-            <div key={l.to + i}>
-              {i === res.tasks.length && res.projects.length > 0 && <h4>Projects</h4>}
-              {i === res.tasks.length + res.projects.length && res.people.length > 0 && <h4>People</h4>}
-              <a href={l.to} className={i === active ? 'active' : ''} onClick={e => { e.preventDefault(); go(l.to) }} role="option" aria-selected={i === active}>{l.node}</a>
-            </div>
-          ))}
+          {parts.map(p => { const at = links.indexOf(p.links[0]); return <div key={p.name} role="group" aria-label={p.name}><h4>{p.name}</h4>
+            {p.links.map((l, i) => <a key={l.to} href={l.to} className={at + i === active ? 'active' : ''} onClick={e => { e.preventDefault(); go(l.to) }} role="option" aria-selected={at + i === active}>{l.node}</a>)}</div> })}
         </div>
       )}
     </div>
@@ -97,7 +117,7 @@ function useUnread() {
     let live = true
     const load = () => Promise.all([
       get<{ unread: number }>('/notifications?kind=__count').then(r => r.unread).catch(() => 0),
-      get<{ unread: number }[]>('/conversations').then(c => c.reduce((a, x) => a + x.unread, 0)).catch(() => 0),
+      get<{ unread: number }>('/conversations/unread').then(r => r.unread).catch(() => 0),
     ]).then(([notes, chats]) => { if (live) setN({ notes, chats }) })
     load()
     const t = setInterval(load, 60000)
@@ -121,9 +141,9 @@ function Announcement() {
 /** Places that aren't in the main menu, in one order everywhere (your menu, and "More" on phones). */
 function usePlaces() {
   const { me } = useAuth()
-  const { on } = useAi()
+  const { status: ai } = useAi()
   return [
-    ...(on ? [{ to: '/assistant', label: 'Assistant', icon: 'spark' }] : []),
+    ...(ai?.available ? [{ to: '/assistant', label: 'AI agents', icon: 'spark' }] : []),
     { to: '/leave', label: 'Leave & time off', icon: 'leave' }, { to: '/holidays', label: 'Holidays & festivals', icon: 'sun' },
     { to: '/org', label: 'Org chart', icon: 'org' }, { to: '/notifications', label: 'Notifications', icon: 'bell' },
     { to: '/settings', label: 'Settings', icon: 'settings' }, { to: '/help', label: 'Help & support', icon: 'help' },
@@ -133,11 +153,12 @@ function usePlaces() {
 
 function Person({ onPick, places }: { onPick: () => void; places: { to: string; label: string; icon: string }[] }) {
   const { me, workspaces, signOut, switchTo } = useAuth()
+  const ahead = useAhead()
   return <>
     <Link to="/settings/profile" role="menuitem" className="me-card" onClick={onPick}><Avatar name={me?.name} color={me?.avatarColor} size={40} />
       <span className="option-text"><b>{me?.name}</b><small>{me?.email}</small></span></Link>
     <div className="menu-line" />
-    {places.map(p => <Link key={p.to} to={p.to} role="menuitem" onClick={onPick}><Icon name={p.icon} size={17} />{p.label}</Link>)}
+    {places.map(p => <Link key={p.to} to={p.to} role="menuitem" {...ahead(p.to)} onClick={onPick}><Icon name={p.icon} size={17} />{p.label}</Link>)}
     {workspaces.length > 1 && <><div className="menu-line" /><h4>Workspaces</h4>
       {workspaces.map(w => <button key={w.id} type="button" role="menuitem" onClick={() => { onPick(); if (w.id !== me?.workspaceId) switchTo(w.id) }}><span className="option-text">{w.name}</span>{w.id === me?.workspaceId && <Icon name="check" size={16} />}</button>)}</>}
     <div className="menu-line" />
@@ -161,6 +182,7 @@ function MeMenu() {
 function useNewItems() {
   const { me } = useAuth()
   const create = useCreate()
+  const { on: ai } = useAi()
   const loc = useLocation()
   const project = new URLSearchParams(loc.search).get('project') ?? undefined
   return [
@@ -168,6 +190,8 @@ function useNewItems() {
     isLead(me) && { label: 'Project', icon: 'folder', onClick: create.project },
     { label: 'Log time', icon: 'clock', onClick: () => create.time() },
     { label: 'Time off', icon: 'leave', onClick: () => create.leave() },
+    ai && isLead(me) && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan${project ? `&project=${project}` : ''}` },
+    ai && { label: 'Tasks from notes', icon: 'spark', to: `/assistant?do=notes${project ? `&project=${project}` : ''}` },
   ]
 }
 
@@ -175,10 +199,11 @@ function TabBar({ chats }: { chats: number }) {
   const loc = useLocation(), pathname = loc.pathname, at = place(loc)
   const items = useNewItems()
   const places = usePlaces()
+  const ahead = useAhead()
   const [more, setMore] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   const tab = (to: string) => { const t = TABS.find(x => x.to === to)!; return (
-    <Link key={to} to={to} className={lit(at, t) ? 'on' : ''} aria-current={lit(at, t) ? 'page' : undefined}><Icon name={t.icon} size={20} />{t.label}
+    <Link key={to} to={to} {...ahead(to)} onClick={() => { if (pathname === to) window.scrollTo(0, 0) }} className={lit(at, t) ? 'on' : ''} aria-current={lit(at, t) ? 'page' : undefined}><Icon name={t.icon} size={20} />{t.label}
       {to === '/messages' && chats > 0 && <span className="count" aria-label={`${chats} unread`}>{chats > 99 ? '99+' : chats}</span>}</Link>) }
   const rest = TABS.filter(t => !['/', '/tasks', '/messages'].includes(t.to))
   return (
@@ -188,14 +213,51 @@ function TabBar({ chats }: { chats: number }) {
       {tab('/messages')}
       <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={more} className={rest.some(t => lit(at, t)) || places.some(p => pathname.startsWith(p.to)) ? 'on' : ''} onClick={() => setMore(o => !o)}><Icon name="menu" size={20} />More</button>
       {more && <Popover anchor={btn} onClose={() => setMore(false)} width={300} align="end"><div role="menu" aria-label="More" className="menu">
-        <div className="more-grid">{rest.map(t => <Link key={t.to} to={t.to} role="menuitem" className={lit(at, t) ? 'on' : ''} onClick={() => setMore(false)}><Icon name={t.icon} size={20} />{t.label}</Link>)}</div>
+        <div className="more-grid">{rest.map(t => <Link key={t.to} to={t.to} {...ahead(t.to)} role="menuitem" className={lit(at, t) ? 'on' : ''} onClick={() => setMore(false)}><Icon name={t.icon} size={20} />{t.label}</Link>)}</div>
         <Person places={places} onPick={() => setMore(false)} /></div></Popover>}
     </nav>
   )
 }
 
+// Brings the live connection with it, so it loads after the page itself.
+const CallRing = lazy(() => import('./chat/CallRing'))
 // Loaded only on festival days, so it costs nothing the rest of the year.
 const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
+
+/* ---------------- Scrolling ---------------- */
+/** Views of the same thing: moving between them keeps your place. */
+const sameThing = (a: string, b: string) => [/^\/settings\/./, /^\/admin(\/|$)/, /^\/(tasks|board)$/].some(x => x.test(a) && x.test(b))
+/** A new page starts at the top, Back returns to where you were, and a tab, filter or section never moves the page. */
+function useSteadyScroll() {
+  const loc = useLocation(), how = useNavigationType()
+  const project = new URLSearchParams(loc.search).get('project')
+  const at = useRef({ key: loc.key, path: loc.pathname, project, y: 0 })
+  const seen = useRef(new Map<string, number>())
+  useEffect(() => {
+    history.scrollRestoration = 'manual'
+    // The page never gets shorter than what is on screen. Otherwise a shorter list or a refresh would pull everything down.
+    const on = () => {
+      const y = Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight))
+      at.current.y = y; document.body.style.minHeight = y ? `${y + innerHeight}px` : ''
+    }
+    addEventListener('scroll', on, { passive: true })
+    return () => { removeEventListener('scroll', on); document.body.style.minHeight = '' }
+  }, [])
+  useLayoutEffect(() => {
+    const from = at.current
+    if (from.key === loc.key) return
+    seen.current.set(from.key, from.y).set(from.path, from.y)
+    let y = 0
+    if (how === 'POP') y = seen.current.get(loc.key) ?? 0
+    else if (from.project === project && (from.path === loc.pathname || sameThing(from.path, loc.pathname))) {
+      const side = from.path !== loc.pathname && document.querySelector('.set-page') // a new section starts at its top, beside the menu that stays put
+      y = side ? Math.min(from.y, Math.max(0, side.getBoundingClientRect().top + scrollY - 20)) : from.y
+    } else if ((loc.state as { back?: boolean } | null)?.back) y = seen.current.get(loc.pathname) ?? 0
+    at.current = { key: loc.key, path: loc.pathname, project, y }
+    document.body.style.minHeight = y ? `${y + innerHeight}px` : ''
+    if (scrollY !== y) window.scrollTo(0, y)
+  }, [loc, how, project])
+}
 
 /* ---------------- The frame around every page ---------------- */
 interface Frame { slot: HTMLElement | null; setChatting: (v: boolean) => void }
@@ -207,13 +269,15 @@ export function Layout() {
   const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
   const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
   const unread = useUnread()
-  const { on: assistant } = useAi()
+  const { status: ai, on: aiOn } = useAi()
+  const { me } = useAuth()
   const loc = useLocation(), pathname = loc.pathname, at = place(loc)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [chatting, setChat] = useState(false)
   const setChatting = useCallback((v: boolean) => setChat(v), [])
   const frame = useMemo<Frame>(() => ({ slot, setChatting }), [slot, setChatting])
-  useLayoutEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  useSteadyScroll()
+  const ahead = useAhead()
   return (
     <FrameCtx.Provider value={frame}>
       <a href="#main" className="skip">Skip to content</a>
@@ -223,16 +287,17 @@ export function Layout() {
           <div className="garland" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <span key={i} style={{ background: festival.garland[i % festival.garland.length] }} />)}</div>
           <Suspense fallback={null}><FestivalScene festivalKey={festival.key} paused={still} /></Suspense>
         </>}
+        {!festival && <DailyArt />}
         <div className="hdr-in">
           <div className="hdr-row">
             <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-            <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
+            <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} {...ahead(t.to)} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
               {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
             <div className="hdr-right">
               <Search />
               <Menu button={<><Icon name="plus" size={16} /><span>New</span></>} label="Create" className="new-btn" items={useNewItems()} />
-              {assistant && <Link to="/assistant" className={'icon-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="Assistant" title="Assistant"><Icon name="spark" /></Link>}
-              <Link to="/notifications" className={'icon-btn' + (pathname === '/notifications' ? ' on' : '')} title="Notifications" aria-label={unread.notes ? `Notifications, ${unread.notes} new` : 'Notifications'}><Icon name="bell" />{unread.notes > 0 && <span className="dot" />}</Link>
+              {ai?.available && (aiOn || isAdmin(me)) && <Link to="/assistant" className={'icon-btn ai-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="AI agents" title="AI agents"><Icon name="spark" /><span>AI</span></Link>}
+              <Link to="/notifications" {...ahead('/notifications')} className={'icon-btn' + (pathname === '/notifications' ? ' on' : '')} title="Notifications" aria-label={unread.notes ? `Notifications, ${unread.notes} new` : 'Notifications'}><Icon name="bell" />{unread.notes > 0 && <span className="dot" />}</Link>
               <MeMenu />
             </div>
           </div>
@@ -245,6 +310,7 @@ export function Layout() {
       {pathname === '/' && <Announcement />}
       <Suspense fallback={<main id="main" className="main"><Loading rows={2} /></main>}><Outlet /></Suspense>
       <TabBar chats={unread.chats} />
+      <Suspense fallback={null}><CallRing /></Suspense>
     </FrameCtx.Provider>
   )
 }
@@ -254,20 +320,21 @@ export function Page({ eyebrow, back, title, subtitle, actions, children, chatti
   eyebrow?: ReactNode; back?: { to: string; label: string }; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; /** Older pages pass it; every page has the same header now. */ compact?: boolean; chatting?: boolean
 }) {
   const frame = useContext(FrameCtx)
+  const lookName = useLookName(), festival = useFestival()
   useEffect(() => { if (typeof title === 'string') document.title = `${title} · Project Tracker` }, [title])
   const setChatting = frame?.setChatting
   useLayoutEffect(() => { setChatting?.(!!chatting); return () => setChatting?.(false) }, [chatting, setChatting])
   const hero = (
     <div className="hero">
       <div className="hero-text">
-        {back ? <Link to={back.to} className="eyebrow back"><Icon name="back" size={14} />{back.label}</Link> : eyebrow && <span className="eyebrow"><span className="dot" />{eyebrow}</span>}
+        {back ? <Link to={back.to} state={{ back: true }} className="eyebrow back"><Icon name="back" size={14} />{back.label}</Link> : <span className={'eyebrow' + (eyebrow ? '' : ' none')} title={festival ? undefined : lookName}><span className="dot" />{eyebrow ?? '\u00a0'}</span>}
         {title ? <h1>{title}</h1> : <span className="hero-wait" aria-hidden="true" />}
-        {subtitle && <p>{subtitle}</p>}
+        {subtitle ? <p>{subtitle}</p> : !title && <p aria-hidden="true">{"\u00a0"}</p>}
       </div>
       {actions && <div className="hero-actions">{actions}</div>}
     </div>
   )
   // Outside the frame (a public page opened by someone signed in, a paused workspace) the page brings its own plain header.
-  if (!frame) return <><header className="hdr"><div className="hdr-in"><div className="hdr-row"><Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link></div>{hero}</div></header><main id="main" className="main">{children}</main></>
+  if (!frame) return <><header className="hdr"><DailyArt /><div className="hdr-in"><div className="hdr-row"><Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link></div>{hero}</div></header><main id="main" className="main">{children}</main></>
   return <>{frame.slot && createPortal(hero, frame.slot)}<main id="main" className="main">{children}</main></>
 }

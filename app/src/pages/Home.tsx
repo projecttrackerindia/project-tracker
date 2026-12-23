@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { post } from '../api'
+import { AiForYou } from '../agents'
 import { useAi } from '../ai'
 import { h, useRemind } from '../hours'
 import { dueLabel, firstName, fmtDay, fmtRange, isAdmin, isLead, shortDay, useAction, useAuth, useData, useDirectory, weekNumber } from '../lib'
@@ -15,8 +16,8 @@ export default function Home() {
   const { me } = useAuth()
   const { byId } = useDirectory()
   const { data: d, error, reload } = useData<Dashboard>('/dashboard')
-  const { data: late } = useData<Task[]>('/tasks?overdue=true')
-  const { data: soon } = useData<Task[]>('/tasks?dueThisWeek=true')
+  const { data: late } = useData<Task[]>('/tasks?overdue=true&take=6')
+  const { data: soon } = useData<Task[]>('/tasks?dueThisWeek=true&take=6')
   const { run, busy } = useAction()
   const nav = useNavigate()
   const { remind, busy: reminding } = useRemind()
@@ -34,7 +35,7 @@ export default function Home() {
   if (!d) return <Page title={error ? 'Home' : undefined} actions={actions}>{error ? <ErrorState error={error} retry={reload} /> : <HomeWait />}</Page>
 
   const pct = d.capacity ? Math.round((d.hours / d.capacity) * 100) : 0
-  const noProjects = d.projects.length === 0, team = d.team.length > 1
+  const noProjects = d.projects.length === 0, people = d.teamCount ?? d.team.length, team = people > 1, all = d.projectCount ?? d.projects.length
   const ROWS = team ? Math.min(6, Math.max(4, d.team.length)) : 6 // both lists the same length, so neither panel is half empty
   const urgent = [...(late ?? d.overdue), ...(soon ?? [])].sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
   const total = d.overdueCount + d.dueThisWeek
@@ -63,6 +64,8 @@ export default function Home() {
           <button type="button" className="btn small" disabled={reminding} onClick={() => remind(d.weekStart, n.remind!)}>Send reminder</button><Link to={n.link} className="btn ghost small">{n.action}</Link></span></div>
           : <Link key={i} to={n.link} className={`tm-need ${n.tone}`}><b>{n.text}</b><span className="btn small">{n.action}</span></Link>)}</section>}
 
+      <AiForYou />
+
       {!noProjects && <div className={team ? 'tm-cols' : 'tm-cols one'}>
         <Section title="Late and due this week" action={total > 0 && <Link to={d.overdueCount ? '/tasks?overdue=1' : '/tasks?dueThisWeek=1'} className="btn ghost small">See all</Link>}>
           {total === 0 ? <div className="tm-calm"><span className="tile-icon mint"><Icon name="check" /></span><b>Nothing is late or due this week</b><span className="muted">Good time to plan what comes next.</span>
@@ -83,7 +86,7 @@ export default function Home() {
                 <span className="tm-name"><b>{t.name}</b><small>{t.timerRunning && <span className="timer-live" title="Timer running"><span className="pulse" /></span>}<span>{t.working ?? 'Nothing in progress'}</span></small></span>
                 <span className="tm-person-h"><b>{h(t.hours)}</b><small>{t.overtime ? <span className="pill coral">Overtime</span> : `of ${h(t.expected)}`}</small></span>
               </Link>) })}
-            {d.team.length > ROWS && <span className="small muted tm-more">{d.team.length - ROWS} more</span>}
+            {people > ROWS && <span className="small muted tm-more">{people - ROWS} more</span>}
           </div>
         </Section>}
       </div>}
@@ -96,7 +99,7 @@ export default function Home() {
             <span className="tm-prog"><Bar value={p.progress} grey label={`${p.name} progress`} /><span className="small num">{p.progress}%</span></span>
             <span className="tm-end"><Pill tone={tone}>{label}</Pill></span>
           </Link>) })}
-          {projects.length > 8 && <span className="small muted tm-more">{projects.length - 8} more</span>}</div>
+          {all > 8 && <span className="small muted tm-more">{all - 8} more</span>}</div>
       </Section>}
     </Page>
   )

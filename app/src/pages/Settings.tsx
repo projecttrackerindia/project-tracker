@@ -1,20 +1,25 @@
 /* oxlint-disable react/jsx-key -- Table gives every cell its own key */
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, NavLink, useParams } from 'react-router-dom'
 import { del, download, get, post, put } from '../api'
+import { AiNotice } from '../agents'
 import { useAi } from '../ai'
 import { Checkbox, Menu, NumberField, Segmented, Select, TimePicker, useConfirm, type Option } from '../controls'
+import { HeaderLookSelect } from '../daily'
 import { Page } from '../Shell'
-import { ago, changed, firstName, fmtDate, isAdmin, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { ago, changed, firstName, fmtDate, isAdmin, prefetch, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { useShown } from '../lists'
 import { managerOptions, peopleOptions, PersonCell, SaveBar, SearchBox, SetRow, Table, useDraft, useParam, usePhone } from '../settings-ui'
 import type { Me, Member, Office, Role, Team, WorkspaceSettings } from '../types'
 import Billing from './Billing'
+import { EmailSettings } from './Emails'
 import { Avatar, Bar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
 interface Item { key: string; label: string; icon: string; about: string; admin?: boolean; to?: string }
 const GROUPS: [string, Item[]][] = [
   ['You', [
     { key: 'profile', label: 'Your profile', icon: 'user', about: 'Your name, mobile number and reminders.' },
+    { key: 'emails', label: 'Notifications & email', icon: 'bell', about: 'Which emails you get. The app always shows everything.' },
     { key: 'privacy', label: 'Privacy & your data', icon: 'lock', about: 'What we keep, and how to download or delete it.' },
   ]],
   ['Workspace', [
@@ -22,7 +27,7 @@ const GROUPS: [string, Item[]][] = [
     { key: 'team', label: 'Team & hours', icon: 'org', about: "Everyone in the workspace, their role and weekly hours." },
     { key: 'offices', label: 'Teams & offices', icon: 'home', about: "Groups of people, and the offices that decide local holidays.", admin: true },
     { key: 'report', label: 'Weekly report & reminders', icon: 'chart', about: 'When the report and timesheet reminders go out.', admin: true },
-    { key: 'assistant', label: 'Assistant', icon: 'spark', about: 'Turn it on or off, and see what it is sent.', admin: true },
+    { key: 'assistant', label: 'AI agents', icon: 'spark', about: 'Turn it on or off, and see what it is sent.', admin: true },
     { key: 'billing', label: 'Plan & billing', icon: 'folder', about: 'Your plan, seats and payments.', admin: true },
   ]],
   ['People', [
@@ -44,10 +49,12 @@ export default function Settings() {
   const small = usePhone()
   const admin = isAdmin(me)
   const groups = GROUPS.map(([name, items]) => [name, items.filter(i => (admin || !i.admin) && (i.key !== 'assistant' || ai?.available))] as const)
+  // Everything the sections show, fetched once on the way in, so moving between them is instant.
+  useEffect(() => { prefetch(['/workspace', '/teams', '/offices', '/me/emails', ...(admin ? ['/billing'] : [])]) }, [admin])
   const section = param ?? ''
   const item = GROUPS.flatMap(g => g[1]).find(i => i.key === section && !i.to)
   const body: Record<string, ReactNode> = {
-    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, privacy: <PrivacySection />,
+    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, emails: <EmailSettings />, privacy: <PrivacySection />,
   }
   const menu = groups.map(([name, items]) => <div key={name} className="set-group"><h2>{name}</h2>
     {items.map(i => <NavLink key={i.key} to={i.to ?? `/settings/${i.key}`} className={!small && i.key === section ? 'on' : ''} aria-current={!small && i.key === section ? 'page' : undefined}>
@@ -147,7 +154,7 @@ function ReportSection() {
     <Section title="Timesheet reminders" white><div className="set-rows">
       <SetRow label="Timesheets due on">{id => <Select id={id} value={f.timesheetDueDay} onChange={v => set({ timesheetDueDay: v })} options={dayOptions} />}</SetRow>
       <SetRow label="Due by" hint="A reminder goes out 2 hours before.">{id => <TimePicker id={id} value={f.timesheetDueTime} onChange={v => set({ timesheetDueTime: v })} />}</SetRow>
-    </div><p className="small muted s-flat">Reminders arrive in the app, and on WhatsApp for people who turn it on in their profile.</p></Section>
+    </div><p className="small muted s-flat">Reminders arrive in the app and by email, and on WhatsApp for people who turn it on in their profile.</p></Section>
     {bar}
   </>
 }
@@ -162,13 +169,7 @@ function AssistantSection() {
   if (!s) return <Loading rows={2} />
   if (!s.available) return <Empty title="The assistant isn't set up yet">It will show up here once it is ready.</Empty>
   const set = (enabled: boolean) => run(async () => { await put('/ai/enabled', { enabled, understood: enabled }); setAsking(false); setRead(false); reload() }, enabled ? 'The assistant is on.' : 'The assistant is off. Nothing more is sent.')
-  const notice = <ul className="plain">
-    <li><b>What is sent:</b> what a person types to the assistant, and the projects, tasks, comments, names, job titles, dates away and that person's own time notes needed to answer. Hours only if that person may already see them.</li>
-    <li><b>What is never sent:</b> chat messages, files, leave reasons, and the email addresses and phone numbers in people's profiles.</li>
-    <li><b>To whom:</b> Anthropic, the company that makes Claude. It does not train its models on this. It normally deletes it within 30 days, and keeps it longer only if it suspects misuse or the law requires it.</li>
-    <li><b>Where:</b> outside India. Your data is still stored in India, but these requests leave the country.</li>
-    <li><b>What we keep:</b> how many requests each person made and what they cost. Never the questions or the answers.</li>
-  </ul>
+  const notice = <AiNotice />
   return <>
     <Section title="Use the assistant" white>
       <div className="set-rows"><SwitchRow title="Let people use the assistant" desc="It plans projects, turns notes into tasks, helps start the day and answers questions about the work." checked={s.enabled} onChange={v => (v ? setAsking(true) : set(false))} /></div>
@@ -203,6 +204,7 @@ function TeamSection() {
   const waiting = members.filter(m => m.status === 'Invited').length
   const s = q.trim().toLowerCase()
   const shown = members.filter(m => (show !== 'invited' || m.status === 'Invited') && (!s || `${m.name} ${m.email} ${m.title} ${m.role} ${teamName(m) ?? ''}`.toLowerCase().includes(s)))
+  const [some, more] = useShown(shown, 50, `${show} ${q}`, 'people')
   if (!members.length) return <Loading rows={2} />
   const setRole = (m: Member, role: string) => run(async () => { await put(`/members/${m.id}`, { role }); reload() }, `${firstName(m.name)} is now ${role === 'Admin' ? 'an admin' : `a ${role.toLowerCase()}`}.`)
   const copy = (m: Member) => navigator.clipboard.writeText(`${location.origin}/sign-in?email=${encodeURIComponent(m.email)}`).then(() => toast('Link copied. Only they can use it: the code goes to their email.'), () => toast("Your browser didn't allow copying.", true))
@@ -217,7 +219,7 @@ function TeamSection() {
         {(waiting > 0 || show) && <Segmented label="Show" value={show === 'invited' ? 'invited' : 'all'} onChange={v => setShow(v === 'all' ? '' : v)} options={[{ value: 'all', label: 'Everyone' }, { value: 'invited', label: `Invited (${waiting})` }]} />}</div>
       {shown.length === 0 ? <Empty title={show === 'invited' && !s ? 'No one is waiting to join' : 'Nobody matches'} action={<button className="btn ghost small" onClick={() => { if (q) setQ(''); else setShow('') }}>{q ? 'Clear search' : 'Show everyone'}</button>} /> :
         <Table label="People" cols={[{ label: 'Person', width: '32%' }, { label: 'Role', width: '17%' }, { label: 'Reports to', width: '18%' }, { label: 'Team', width: '13%' }, { label: 'Hours a week', width: '11%', num: true }, { label: '', width: '110px' }]}
-          rows={shown.map(m => ({ key: m.id, cells: [
+          rows={some.map(m => ({ key: m.id, cells: [
             <PersonCell name={m.name} color={m.avatarColor} sub={m.title ? `${m.title} · ${m.email}` : m.email} tag={m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}><Link to={`/tasks?assignee=${m.id}`} title={`${m.name}'s tasks`} className="s-cut">{m.name}</Link></PersonCell>,
             admin && m.role !== 'Owner' ? <Select small label={`Role of ${m.name}`} value={m.role} disabled={busy || m.id === me?.memberId} onChange={r => setRole(m, r)} options={ROLES} className="fit" /> : m.role,
             byId(m.reportsToMemberId) ? <Link className="s-quiet s-cut" to={`/org?person=${m.reportsToMemberId}`}>{byId(m.reportsToMemberId)!.name}</Link> : <span className="muted">No one</span>,
@@ -227,6 +229,7 @@ function TeamSection() {
                 { label: 'See tasks', icon: 'list', to: `/tasks?assignee=${m.id}` }, { label: 'See in org chart', icon: 'org', to: `/org?person=${m.id}` },
                 admin && m.status === 'Invited' && { label: 'Copy invite link', icon: 'send', onClick: () => copy(m) },
                 admin && canRemove(m) && { label: 'Remove', icon: 'trash', danger: true, onClick: () => remove(m) }]} /></>] }))} />}
+      {more}
     </Section>
     {inviteOpen && <InviteModal teams={teams ?? []} offices={offices ?? []} onClose={() => setInviteOpen(false)} onDone={reload} />}
     {edit && <EditMemberModal member={edit} teams={teams ?? []} offices={offices ?? []} onClose={() => setEdit(null)} onDone={reload} onRemove={canRemove(edit) ? () => remove(edit) : undefined} />}
@@ -400,7 +403,8 @@ function ProfileForm({ m, me }: { m: Member; me: Me }) {
     </Section>
     <Section title="Reminders and looks" white><div className="set-rows">
       <SwitchRow title="WhatsApp reminders" desc="Timesheet reminders on WhatsApp. Turn this off here any time." checked={v.whatsAppOptIn} onChange={x => set({ whatsAppOptIn: x })} />
-      {ws?.allowThemeOptOut !== false && <SwitchRow title="Turn off festival themes for me" desc="Your header stays plain on festival days." checked={v.themeOptOut} onChange={x => set({ themeOptOut: x })} />}
+      <SetRow label="Header look" hint="A new picture and colours each day, or one calm colour. Saved on this device.">{id => <HeaderLookSelect id={id} />}</SetRow>
+      {ws?.allowThemeOptOut !== false && <SwitchRow title="Turn off festival themes for me" desc="Your usual header look stays on festival days." checked={v.themeOptOut} onChange={x => set({ themeOptOut: x })} />}
     </div></Section>
     <SaveBar dirty={dirty} busy={busy} onSave={save} onReset={reset} blocked={!v.name.trim() || lonely} />
   </>

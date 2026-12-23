@@ -32,9 +32,9 @@
 
 .work-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
 .views { display: inline-flex; padding: 4px; gap: 2px; border-radius: 999px; background: var(--sand); }
-.views a { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 500; color: #4d4d4d; text-decoration: none; }
+.views a { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 550; color: #4d4d4d; text-decoration: none; }
 .views a:hover { color: var(--ink); }
-.views [aria-current] { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 5px rgba(0,0,0,.14); }
+.views [aria-current] { background: #fff; color: var(--ink); box-shadow: 0 1px 5px rgba(0,0,0,.14); }
 .group-by { width: 156px; }
 .sort-by { width: 176px; }
 .filters { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -42,7 +42,7 @@
 .filters .select-btn.on { border-color: var(--ink); font-weight: 600; }
 .filters .chip { height: 40px; padding: 0 16px; }
 .filters .chip:not(.on):hover { border-color: #b9b9b2; }
-.clear-btn { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font-size: 14px; font-weight: 600; cursor: pointer; }
+.clear-btn { order: 1; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font-size: 14px; font-weight: 600; cursor: pointer; }
 .clear-btn:hover { background: var(--sand); }
 
 /* ---------- Task list ---------- */
@@ -303,3 +303,7 @@ span.card-menu { visibility: hidden; }
   .hdr:has(~ main .task-page) .hero-actions { gap: 8px; } .hdr:has(~ main .task-page) .hero-actions .btn { min-width: 0; padding: 0 14px; }
   .foot-note { align-items: flex-start; }
 }
+
+/* Long lists: finding a task in the filter row, and what is left at the end of a column */
+.filters .find { width: 210px; height: 40px; padding: 0 6px 0 14px; font-size: 14px; }
+.column-list .show-more { flex-direction: column; gap: 4px; }

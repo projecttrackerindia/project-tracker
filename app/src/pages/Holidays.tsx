@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { del, post, put } from '../api'
 import { MONTHS, useOfficeName } from '../calendar/data'
-import { DatePicker, Select, useConfirm } from '../controls'
+import { DatePicker, matches, Select, useConfirm } from '../controls'
 import { FestivalThumb } from '../FestivalArt'
 import { changed, fmtDate, fmtDay, isAdmin, parseDate, shortDay, todayIso, useAction, useAuth, useData } from '../lib'
+import { SearchBox } from '../settings-ui'
 import { Page } from '../Shell'
 import type { Festival, Holiday, Office, WorkspaceSettings } from '../types'
 import { Empty, ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
@@ -25,6 +26,7 @@ export default function Holidays() {
   const confirm = useConfirm(), office = useOfficeName()
   // Until another year arrives the last one is still here; its months must not show under the new heading.
   const list = data && (data.length === 0 || data[0].date.startsWith(String(year))) ? data : null
+  const [q, setQ] = useState('')
   const next = thisYear?.find(h => h.date >= today)
   const remove = async (h: Holiday) => {
     if (await confirm({ title: `Remove ${h.name}?`, body: `${fmtDay(h.date)} becomes a normal day for ${h.officeId ? office(h.officeId) : 'everyone'}.`, confirm: 'Remove', danger: true }))
@@ -39,8 +41,9 @@ export default function Holidays() {
         {list && <span className="small muted">{list.filter(h => h.isDayOff).length} days off</span>}
         <button type="button" className="round-btn" aria-label={`Show ${year - 1}`} onClick={() => setYear(year - 1)}><Icon name="left" /></button>
         <button type="button" className="round-btn" aria-label={`Show ${year + 1}`} onClick={() => setYear(year + 1)}><Icon name="right" /></button></span>}>
+        {(list?.length ?? 0) > 20 && <SearchBox label="Find a holiday" placeholder="Find a holiday or office" value={q} onChange={setQ} />}
         {error && !list ? <ErrorState error={error} retry={reload} /> : list?.length === 0 && !loading ? <Empty title={`No holidays in ${year} yet`} action={admin && <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" />Add holiday</button>}>{admin ? 'Add your holiday list so nobody looks behind on a day off.' : 'An admin adds the holiday list for the year.'}</Empty>
-          : <div className="hol-year" aria-busy={!list || undefined}>{MONTHS.map((name, m) => { const here = list?.filter(h => parseDate(h.date).getMonth() === m) ?? []; return (
+          : <div className="hol-year" aria-busy={!list || undefined}>{MONTHS.map((name, m) => { const here = (list && matches(list, q, h => `${h.name} ${h.officeId ? office(h.officeId) : ''}`))?.filter(h => parseDate(h.date).getMonth() === m).sort((a, b) => (a.date < b.date ? -1 : 1)) ?? []; if (q.trim() && !here.length) return null; return (
             <section key={name} className={'hol-month' + (here.length ? '' : ' none')} aria-label={`${name} ${year}`}>
               <h3>{name}</h3>
               {here.map(h => { const wd = parseDate(h.date).getDay(); return (

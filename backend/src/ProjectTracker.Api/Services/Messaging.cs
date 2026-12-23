@@ -7,7 +7,11 @@ using MailKit.Security;
 using Microsoft.EntityFrameworkCore;
 using MimeKit;
 using MimeKit.Utils;
-using System.Text.RegularExpressions;
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using ProjectTracker.Api.Security;
 using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Domain;
 
@@ -15,13 +19,14 @@ namespace ProjectTracker.Api.Services;
 
 public interface IEmailSender
 {
-    Task SendAsync(string to, string subject, string html, CancellationToken ct);
+    /// <param name="unsubscribe">Address that turns this kind of email off, or empty for the ones that are always sent.</param>
+    Task SendAsync(string to, string subject, string html, string unsubscribe, CancellationToken ct);
 }
 
 /// <summary>Development: emails are kept in the outbox table and shown in the log, never sent.</summary>
 public sealed class LogEmailSender(ILogger<LogEmailSender> log) : IEmailSender
 {
-    public Task SendAsync(string to, string subject, string html, CancellationToken ct)
+    public Task SendAsync(string to, string subject, string html, string unsubscribe, CancellationToken ct)
     {
         // Local development only (production refuses to start without SMTP): show the sign-in code, since no email is sent.
         var code = System.Text.RegularExpressions.Regex.Match(html, @"letter-spacing:8px"">(\d{6})<");
@@ -43,7 +48,7 @@ public sealed class SmtpOptions
 /// <summary>Any SMTP provider (Google Workspace, Amazon SES, SendGrid, Zoho). Requires STARTTLS.</summary>
 public sealed class SmtpEmailSender(SmtpOptions options) : IEmailSender
 {
-    public async Task SendAsync(string to, string subject, string html, CancellationToken ct)
+    public async Task SendAsync(string to, string subject, string html, string unsubscribe, CancellationToken ct)
     {
         var msg = new MimeMessage();
         var from = MailboxAddress.Parse(options.From);
@@ -54,6 +59,11 @@ public sealed class SmtpEmailSender(SmtpOptions options) : IEmailSender
         msg.Subject = subject;
         msg.MessageId = MimeUtils.GenerateMessageId(from.Domain); // ours, not the container's made-up name
         msg.Headers.Add("Auto-Submitted", "auto-generated"); msg.Headers.Add("X-Auto-Response-Suppress", "All"); // no out-of-office replies
+        if (unsubscribe.Length > 0)
+        {
+            // Mail apps show their own "Unsubscribe" button for these two (RFC 8058).
+            msg.Headers.Add("List-Unsubscribe", $"<{unsubscribe}>"); msg.Headers.Add("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        }
         msg.Body = new BodyBuilder { HtmlBody = html, TextBody = EmailTemplates.PlainText(html) }.ToMessageBody();
         using var client = new SmtpClient();
         await client.ConnectAsync(options.Host, options.Port, SecureSocketOptions.StartTls, ct);
@@ -63,11 +73,110 @@ public sealed class SmtpEmailSender(SmtpOptions options) : IEmailSender
     }
 }
 
-/// <summary>Emails go through an outbox, so a slow mail server never slows a request and failures are retried.</summary>
-public sealed class EmailOutbox(AppDbContext db)
+/// <summary>An email that goes with an in-app notification.</summary>
+/// <param name="Group">Emails with the same group that are still waiting are sent as one. Data says what each is about (see MailGroups).</param>
+/// <param name="Wait">How long to hold it back, so more of the same can join it.</param>
+public sealed record Mail(EmailTopic Topic, string Subject, string Html, string Group = "", string Data = "", TimeSpan Wait = default);
+
+/// <summary>Signed links that turn one kind of email off for one person without signing in. They can do nothing else.</summary>
+public sealed class EmailLinks(AuthOptions auth, IConfiguration config)
 {
+    private readonly byte[] _key = HMACSHA256.HashData(Encoding.UTF8.GetBytes(auth.CodePepper), "email-choices"u8);
+    public string App { get; } = (config["App:PublicUrl"] ?? "http://localhost:5173").TrimEnd('/');
+
+    public string Token(Guid memberId, EmailTopic topic)
+    {
+        byte[] body = [.. memberId.ToByteArray(), (byte)topic];
+        return Base64Url.EncodeToString([.. body, .. HMACSHA256.HashData(_key, body).AsSpan(0, 16)]);
+    }
+
+    public (Guid Member, EmailTopic Topic)? Read(string? token)
+    {
+        if (token is not { Length: 44 } || !Base64Url.IsValid(token)) return null;
+        var raw = Base64Url.DecodeFromChars(token);
+        if (raw.Length != 33 || !CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(_key, raw.AsSpan(0, 17)).AsSpan(0, 16), raw.AsSpan(17))) return null;
+        return (new Guid(raw.AsSpan(0, 16)), (EmailTopic)raw[16]);
+    }
+
+    /// <summary>For the mail app's own button: takes the one-click POST, and sends a person who opens it to the page below.</summary>
+    public string OneClick(Guid memberId, EmailTopic topic) => $"{App}/api/email/unsubscribe?t={Token(memberId, topic)}";
+    public string Page(Guid memberId, EmailTopic topic) => $"{App}/unsubscribe?t={Token(memberId, topic)}";
+}
+
+/// <summary>Emails go through an outbox, so a slow mail server never slows a request and failures are retried.</summary>
+public sealed class EmailOutbox(AppDbContext db, EmailLinks links)
+{
+    /// <summary>Codes, invitations, billing and privacy: always sent.</summary>
     public void Queue(string to, string subject, string html) =>
         db.OutboxEmails.Add(new OutboxEmail { To = to, Subject = subject, HtmlBody = html });
+
+    /// <summary>Everything a person can turn off. Does nothing if they did, or if they haven't joined or have left.</summary>
+    public bool Queue(Member to, Mail mail)
+    {
+        if (to.Status != MemberStatus.Active || to.User is null || to.EmailOff.HasFlag(mail.Topic)) return false;
+        db.OutboxEmails.Add(new OutboxEmail
+        {
+            To = to.User.Email, Subject = mail.Subject, UnsubscribeUrl = links.OneClick(to.Id, mail.Topic),
+            HtmlBody = EmailTemplates.WithChoices(mail.Html, mail.Topic, links.Page(to.Id, mail.Topic), links.App),
+            GroupKey = mail.Group.Length == 0 ? "" : $"{mail.Group}:{to.Id}", Data = mail.Data,
+            SendAfter = mail.Wait == default ? null : DateTimeOffset.UtcNow + mail.Wait,
+        });
+        return true;
+    }
+}
+
+/// <summary>What a waiting email is about. Only ids and names: titles are read again when it is sent.</summary>
+public sealed record MailItem(Guid TaskId, string By, Guid? NotificationId = null, bool Mention = false);
+
+/// <summary>Turns the waiting emails of one group into the one that is sent, from how things are at that moment.</summary>
+public sealed class MailGroups(AppDbContext db, EmailLinks links)
+{
+    public const string Tasks = "tasks", Comments = "comments";
+
+    /// <returns>Null when there is nothing left to say: given to someone else, finished, or already read in the app.</returns>
+    public async Task<(string Subject, string Html)?> ComposeAsync(string groupKey, IEnumerable<OutboxEmail> rows, CancellationToken ct)
+    {
+        var parts = groupKey.Split(':');
+        var memberId = Guid.Parse(parts[^1]);
+        var topic = parts[0] == Tasks ? EmailTopic.Tasks : EmailTopic.Comments;
+        var m = await db.Members.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.Id == memberId, ct);
+        if (m is not { Status: MemberStatus.Active } || m.EmailOff.HasFlag(topic)) return null;
+        var items = rows.SelectMany(r => JsonSerializer.Deserialize<MailItem[]>(r.Data) ?? []).ToList();
+        var ids = items.Select(i => i.TaskId).Distinct().ToList();
+        var tasks = await db.Tasks.IgnoreQueryFilters().AsNoTracking().Include(t => t.Project)
+            .Where(t => ids.Contains(t.Id) && t.WorkspaceId == m.WorkspaceId && t.Project!.ArchivedAt == null).ToListAsync(ct);
+        Mail? mail;
+        if (topic == EmailTopic.Tasks)
+        {
+            tasks = [.. tasks.Where(t => t.AssigneeMemberId == memberId && t.Status != Domain.TaskStatus.Done).OrderBy(t => ids.IndexOf(t.Id))];
+            var by = items.Where(i => tasks.Any(t => t.Id == i.TaskId)).Select(i => i.By).Distinct().ToList();
+            mail = tasks.Count == 0 ? null : TaskMail(tasks, by, links.App);
+        }
+        else
+        {
+            var notes = items.Select(i => i.NotificationId).ToList();
+            var unread = await db.Notifications.IgnoreQueryFilters().Where(n => notes.Contains(n.Id) && n.ReadAt == null).Select(n => n.Id).ToListAsync(ct);
+            items = [.. items.Where(i => i.NotificationId is { } n && unread.Contains(n))];
+            mail = items.Count == 0 || tasks.Count == 0 ? null : CommentMail(tasks[0], items, links.App);
+        }
+        return mail is null ? null : (mail.Subject, EmailTemplates.WithChoices(mail.Html, topic, links.Page(memberId, topic), links.App));
+    }
+
+    public static TaskLine Line(TaskItem t, string app) => new(t.Title, t.Project!.Name, t.Project.Color, t.DueDate, t.Priority, $"{app}/tasks/{t.Id}");
+
+    /// <summary>One email for the tasks someone was given in the same few minutes.</summary>
+    public static Mail TaskMail(IReadOnlyList<TaskItem> tasks, IReadOnlyList<string> by, string app)
+    {
+        var (subject, html) = EmailTemplates.TasksGiven([.. tasks.Select(t => Line(t, app))], by, app);
+        return new(EmailTopic.Tasks, subject, html, Tasks, JsonSerializer.Serialize(tasks.Select(t => new MailItem(t.Id, by.FirstOrDefault() ?? ""))), TimeSpan.FromMinutes(3));
+    }
+
+    /// <summary>One email a task, however many comments came in the same few minutes. Never the words themselves.</summary>
+    public static Mail CommentMail(TaskItem task, IReadOnlyList<MailItem> items, string app)
+    {
+        var (subject, html) = EmailTemplates.Comments(Line(task, app), [.. items.Select(i => i.By).Distinct()], items.Count, items.Any(i => i.Mention));
+        return new(EmailTopic.Comments, subject, html, $"{Comments}:{task.Id}", JsonSerializer.Serialize(items), TimeSpan.FromMinutes(5));
+    }
 }
 
 public sealed class OutboxWorker(IServiceScopeFactory scopes, IEmailSender sender, ILogger<OutboxWorker> log) : BackgroundService
@@ -76,26 +185,50 @@ public sealed class OutboxWorker(IServiceScopeFactory scopes, IEmailSender sende
     {
         while (!stop.IsCancellationRequested)
         {
-            try
-            {
-                using var scope = scopes.CreateScope();
-                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-                var batch = await db.OutboxEmails.Where(e => e.SentAt == null && e.Attempts < 8)
-                    .OrderBy(e => e.CreatedAt).Take(20).ToListAsync(stop);
-                foreach (var e in batch)
-                {
-                    try { await sender.SendAsync(e.To, e.Subject, e.HtmlBody, stop); e.SentAt = DateTimeOffset.UtcNow; e.HtmlBody = ""; } // body erased once delivered: it can hold sign-in codes and reports
-                    catch (Exception ex)
-                    {
-                        e.Attempts++; e.LastError = Validation.Clean(ex.Message, 300);
-                        if (e.Attempts >= 8) e.HtmlBody = ""; // given up: don't keep a body that may hold a code
-                        log.LogWarning(ex, "Email {Id} failed (attempt {Attempt})", e.Id, e.Attempts); // no address in logs
-                    }
-                }
-                await db.SaveChangesAsync(stop);
-            }
+            try { await RunOnceAsync(stop); }
             catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Outbox round failed"); }
             await Task.Delay(TimeSpan.FromSeconds(5), stop).ContinueWith(_ => { });
+        }
+    }
+
+    public async Task RunOnceAsync(CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var groups = scope.ServiceProvider.GetRequiredService<MailGroups>();
+        var now = DateTimeOffset.UtcNow;
+        var batch = await db.OutboxEmails.Where(e => e.SentAt == null && e.Attempts < 8 && (e.SendAfter == null || e.SendAfter <= now))
+            .OrderBy(e => e.CreatedAt).Take(20).ToListAsync(ct);
+        var handled = new HashSet<Guid>();
+        foreach (var e in batch)
+        {
+            if (handled.Contains(e.Id)) continue;
+            // Everything waiting in the same group goes now, as one email.
+            var rows = e.GroupKey.Length == 0 ? [e]
+                : await db.OutboxEmails.Where(x => x.GroupKey == e.GroupKey && x.SentAt == null && x.Attempts < 8).OrderBy(x => x.CreatedAt).ToListAsync(ct);
+            handled.UnionWith(rows.Select(r => r.Id));
+            try
+            {
+                var (subject, html) = (e.Subject, e.HtmlBody);
+                if (e.GroupKey.Length > 0)
+                {
+                    if (await groups.ComposeAsync(e.GroupKey, rows, ct) is not { } mail) { db.OutboxEmails.RemoveRange(rows); await db.SaveChangesAsync(ct); continue; }
+                    (subject, html) = mail;
+                }
+                await sender.SendAsync(e.To, subject, html, e.UnsubscribeUrl, ct);
+                foreach (var r in rows) { r.SentAt = DateTimeOffset.UtcNow; r.HtmlBody = ""; r.Data = ""; } // body erased once delivered: it can hold sign-in codes and reports
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                foreach (var r in rows)
+                {
+                    r.Attempts++; r.LastError = Validation.Clean(ex.Message, 300);
+                    r.SendAfter = DateTimeOffset.UtcNow.AddSeconds(5 * Math.Pow(3, r.Attempts - 1)); // 5 seconds, then longer each time: about 90 minutes in all
+                    if (r.Attempts >= 8) r.HtmlBody = ""; // given up: don't keep a body that may hold a code
+                }
+                log.LogWarning(ex, "Email {Id} failed (attempt {Attempt})", e.Id, e.Attempts); // no address in logs
+            }
+            await db.SaveChangesAsync(ct); // one at a time, so a crash can't send the whole batch again
         }
     }
 }
@@ -159,128 +292,34 @@ public sealed class Audit(AppDbContext db, TenantContext tenant)
         });
 }
 
-/// <summary>In-app notifications, plus an email for the important ones. Caller saves changes.</summary>
-public sealed class Notifier(AppDbContext db, EmailOutbox outbox, IConfiguration config)
+/// <summary>In-app notifications, plus an email for the ones worth it. Respects each person's email choices. Caller saves changes.</summary>
+public sealed class Notifier(AppDbContext db, EmailOutbox outbox, EmailLinks links)
 {
-    private string AppUrl => config["App:PublicUrl"] ?? "http://localhost:5173";
+    public string App => links.App;
 
+    /// <param name="email">Send the plain email for this kind.</param>
+    /// <param name="mail">Or build a richer one; it gets the new notification.</param>
     public async Task NotifyAsync(Guid recipientMemberId, string kind, string title, string body, string link,
-        bool email = false, CancellationToken ct = default)
+        bool email = false, Func<Notification, Mail>? mail = null, CancellationToken ct = default)
     {
-        db.Notifications.Add(new Notification
-        {
-            RecipientMemberId = recipientMemberId, Kind = kind, Title = title, Body = body, Link = link,
-        });
-        if (!email) return;
+        var n = new Notification { RecipientMemberId = recipientMemberId, Kind = kind, Title = title, Body = body, Link = link };
+        db.Notifications.Add(n);
+        if (!email && mail is null) return;
         // Someone who hasn't joined yet (or has left) gets the notice in the app only.
-        var to = await db.Members.AsNoTracking().Where(m => m.Id == recipientMemberId && m.Status == MemberStatus.Active)
-            .Select(m => m.User!.Email).FirstOrDefaultAsync(ct);
+        var to = await db.Members.AsNoTracking().Include(m => m.User).FirstOrDefaultAsync(m => m.Id == recipientMemberId && m.Status == MemberStatus.Active, ct);
         if (to is null) return;
-        outbox.Queue(to, title, EmailTemplates.Notification(kind, title, body, AppUrl + link));
+        if (mail is not null) outbox.Queue(to, mail(n));
+        else if (Topic(kind) is { } topic) outbox.Queue(to, new Mail(topic, title, EmailTemplates.Notification(kind, title, body, links.App + link)));
+        else outbox.Queue(to.User!.Email, title, EmailTemplates.Notification(kind, title, body, links.App + link));
     }
-}
 
-/// <summary>
-/// Every email the app sends. Outlook on Windows draws email with Word: it ignores padding, width and rounded corners on
-/// divs and anything flexible. So the layout is only tables, with colours and spacing on the cells; rounded corners are a
-/// bonus elsewhere. Links and colours never carry meaning alone, and nothing is loaded from the internet.
-/// </summary>
-public static class EmailTemplates
-{
-    private const string Font = "font-family:'Segoe UI',Arial,Helvetica,sans-serif;";
-    private const string Support = "support@projecttracker.in";
-    public static string E(string? s) => WebUtility.HtmlEncode(s ?? "");
-
-    /// <summary>One row of the white card.</summary>
-    public static string Row(string inner, string padding = "0 32px 20px 32px", string style = "") =>
-        $"""<tr><td style="{Font}padding:{padding};font-size:15px;line-height:23px;color:#333333;{style}">{inner}</td></tr>""";
-
-    public static string Paragraph(string text) => Row(E(text));
-
-    /// <summary>A solid table button: the whole area is coloured in Outlook too.</summary>
-    public static string Button(string text, string url) => Row(
-        $"""<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#111111" align="center" style="background-color:#111111;border-radius:24px;padding:13px 26px;{Font}font-size:15px;line-height:20px;font-weight:bold"><a href="{E(url)}" style="color:#FFFFFF;text-decoration:none;{Font}font-size:15px;font-weight:bold"><span style="color:#FFFFFF">{E(text)}</span></a></td></tr></table>""", "4px 32px 28px 32px");
-
-    /// <summary>A tinted box with label and value lines.</summary>
-    public static string Facts(params (string label, string value)[] facts)
+    /// <summary>Which switch a kind of email belongs to. Null: always sent.</summary>
+    private static EmailTopic? Topic(string kind) => kind switch
     {
-        var rows = string.Concat(facts.Where(f => !string.IsNullOrWhiteSpace(f.value)).Select(f =>
-            $"""<tr><td width="120" valign="top" style="{Font}padding:7px 0 7px 18px;font-size:13px;line-height:20px;color:#5C5C5C">{E(f.label)}</td><td valign="top" style="{Font}padding:7px 18px 7px 8px;font-size:15px;line-height:20px;color:#111111;font-weight:bold">{E(f.value)}</td></tr>"""));
-        return rows.Length == 0 ? "" : Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F4F4F1" style="background-color:#F4F4F1;border-radius:14px"><tr><td colspan="2" height="8" style="font-size:0;line-height:8px">&nbsp;</td></tr>{rows}<tr><td colspan="2" height="8" style="font-size:0;line-height:8px">&nbsp;</td></tr></table>""");
-    }
-
-    /// <param name="label">What kind of email this is, on a coloured tag.</param>
-    /// <param name="preview">The line inboxes show after the subject.</param>
-    /// <param name="why">Why this person got it.</param>
-    public static string Shell(string label, string color, string title, string preview, string body, string why) => $"""
-        <!DOCTYPE html>
-        <html lang="en" xmlns="http://www.w3.org/1999/xhtml"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>{E(title)}</title>
-        <style>table,td{"{border-collapse:separate}"} @media (max-width:620px){"{.pt-card{width:100% !important}.pt-num{font-size:20px !important}}"}</style></head>
-        <body bgcolor="#ECECE8" style="margin:0;padding:0;background-color:#ECECE8">
-        <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#ECECE8">{E(preview)}</div>
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ECECE8" style="background-color:#ECECE8"><tr><td align="center" style="padding:28px 12px">
-        <table role="presentation" class="pt-card" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="width:600px;max-width:600px;background-color:#FFFFFF;border-radius:20px">
-        <tr><td bgcolor="#111111" style="background-color:#111111;border-radius:20px 20px 0 0;padding:20px 32px">
-        <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-        <td width="32" height="32" align="center" valign="middle" bgcolor="#8A5CF0" style="width:32px;height:32px;background-color:#8A5CF0;border-radius:8px;font-family:'Segoe UI Symbol',Arial,sans-serif;font-size:17px;line-height:32px;font-weight:bold;color:#FFFFFF">&#10003;</td>
-        <td valign="middle" style="{Font}padding-left:12px;font-size:17px;line-height:32px;font-weight:bold;color:#FFFFFF">Project Tracker</td>
-        </tr></table></td></tr>
-        <tr><td style="padding:30px 32px 0 32px"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="{color}" style="background-color:{color};border-radius:12px;padding:4px 12px;{Font}font-size:12px;line-height:18px;font-weight:bold;color:#111111">{E(label)}</td></tr></table></td></tr>
-        <tr><td style="{Font}padding:14px 32px 14px 32px;font-size:26px;line-height:33px;font-weight:bold;color:#111111">{E(title)}</td></tr>
-        {body}
-        <tr><td style="padding:0 32px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" bgcolor="#E4E4E0" style="background-color:#E4E4E0;font-size:0;line-height:1px">&nbsp;</td></tr></table></td></tr>
-        <tr><td style="{Font}padding:16px 32px 24px 32px;font-size:12px;line-height:18px;color:#5C5C5C">{E(why)} Need help? Write to <a href="mailto:{Support}" style="color:#111111">{Support}</a>.</td></tr>
-        </table></td></tr></table></body></html>
-        """;
-
-    public static string LoginCode(string code) => Shell("Sign in", "#CDBEFF", "Your sign-in code", "Use it within 10 minutes to sign in to Project Tracker.",
-        Paragraph("Type this code on the sign-in page:") +
-        Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F4F4F1" style="background-color:#F4F4F1;border-radius:14px"><tr><td align="center" style="padding:20px 12px;font-family:Consolas,'Courier New',monospace;font-size:38px;line-height:46px;font-weight:bold;color:#111111;letter-spacing:8px">{E(code)}</td></tr></table>""") +
-        Paragraph("It works for 10 minutes and only once. We will never ask you for it by phone, chat or email."),
-        "You got this because someone asked to sign in with this address. If it wasn't you, ignore this email: nobody can get in without the code.");
-
-    public static string Welcome(string name, string workspace, string appUrl) => Shell("Welcome", "#8DE5BE", $"{workspace} is ready", "Three steps to get your team going.",
-        Paragraph($"Hello {name}, your workspace is set up and you are its owner. Most teams start like this:") +
-        Facts(("Step 1", "Create your first project"), ("Step 2", "Invite your team"), ("Step 3", "Choose when the weekly report goes out")) +
-        Button("Open your workspace", appUrl + "/welcome"),
-        "You got this because you created a workspace on Project Tracker.");
-
-    public static string Invitation(string inviter, string workspace, string role, string email, string url) => Shell("Invitation", "#CDBEFF", $"Join {workspace}", $"{inviter} invited you to work together on Project Tracker.",
-        Paragraph($"{inviter} invited you to {workspace} on Project Tracker, where the team keeps its projects, tasks, hours and messages.") +
-        Facts(("Workspace", workspace), ("Your role", role), ("Sign in with", email)) +
-        Button("Accept and sign in", url) +
-        Row("There is no password to set. We email you a code when you sign in.", style: "font-size:13px;line-height:20px;color:#5C5C5C;"),
-        $"You got this because {inviter} entered your email address. If you don't know them, you can ignore it.");
-
-    /// <summary>Emails that go with an in-app notification.</summary>
-    public static string Notification(string kind, string title, string body, string url)
-    {
-        var (label, color, factLabel, button) = kind switch
-        {
-            "assigned" => ("New task", "#CDBEFF", "Project", "Open the task"),
-            "approve-leave" => ("Leave request", "#FFD54A", "Dates", "Review the request"),
-            "leave-approved" => ("Leave approved", "#8DE5BE", "Note", "Open leave"),
-            "leave-declined" => ("Leave declined", "#FF8A65", "Note", "Open leave"),
-            "approve-timesheet" => ("Timesheet to approve", "#FFD54A", "Period", "Review the timesheet"),
-            "timesheet-approved" => ("Timesheet approved", "#8DE5BE", "Note", "Open your timesheet"),
-            "timesheet-returned" => ("Timesheet sent back", "#FF8A65", "Note", "Fix and send again"),
-            "timesheet-reminder" => ("Reminder", "#FFD54A", "What to do", "Check my week"),
-            "privacy" => ("Privacy request", "#FF8A65", "What to do", "Open settings"),
-            _ => ("Update", "#CDBEFF", "Details", "Open Project Tracker"),
-        };
-        return Shell(label, color, title, body.Length > 0 ? body : "Open Project Tracker to see it.", Facts((factLabel, body)) + Button(button, url),
-            "You got this because you are part of this workspace on Project Tracker.");
-    }
-
-    /// <summary>The same content without layout, for text-only readers. Mail filters also trust an email more when it has one.</summary>
-    public static string PlainText(string html)
-    {
-        var t = Regex.Replace(html, "(?s)<head.*?</head>|<div style=\"display:none.*?</div>", "");
-        t = Regex.Replace(t, "(?s)<a href=\"(?:mailto:)?([^\"]+)\"[^>]*>(.*?)</a>", m => { var text = Regex.Replace(m.Groups[2].Value, "<[^>]+>", ""); return text == m.Groups[1].Value ? text : $"{text}: {m.Groups[1].Value}"; });
-        t = Regex.Replace(t, "\\s*\\n\\s*", " ");
-        t = Regex.Replace(t, "</t[dh]>\\s*<t([dh])", "  <t$1");
-        t = Regex.Replace(t, "</tr>|<br ?/?>", "\n");
-        t = WebUtility.HtmlDecode(Regex.Replace(t, "<[^>]+>", "")).Replace('\u00A0', ' ');
-        return Regex.Replace(string.Join("\n", t.Split('\n').Select(l => Regex.Replace(l, " {3,}", "  ").Trim())), "\n{3,}", "\n\n").Trim() + "\n";
-    }
+        "privacy" => null,
+        "assigned" => EmailTopic.Tasks,
+        "mention" or "comment" or "message" => EmailTopic.Comments,
+        "project" or "joined" => EmailTopic.Projects,
+        _ => EmailTopic.Time,
+    };
 }

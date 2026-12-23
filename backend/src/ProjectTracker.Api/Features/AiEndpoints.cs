@@ -8,6 +8,8 @@ namespace ProjectTracker.Api.Features;
 
 public record AiSwitch(bool Enabled, bool Understood = false);
 public record DraftRequest(Guid? ProjectId, string? Text, DateOnly? FinishDate);
+public record RiskRequest(Guid? ProjectId);
+public record HoursRequest(DateOnly? WeekStart);
 public record QuestionRequest(string? Question, List<PastQuestion>? Before);
 
 /// <summary>
@@ -21,6 +23,10 @@ public static class AiEndpoints
         var g = app.MapGroup("/api/ai").RequireAuthorization("member");
 
         g.MapGet("/status", async (CurrentMember me, AiMeter meter, CancellationToken ct) => Results.Ok(await meter.StatusAsync(me.WorkspaceId, ct)));
+
+        // What would help this person now, by simple rules. It asks nothing of the model and doesn't count as a request.
+        g.MapGet("/suggestions", async (CurrentMember me, AiMeter meter, AiAssistant ai, CancellationToken ct) =>
+            await meter.StatusAsync(me.WorkspaceId, ct) is { Available: true, Enabled: true, Paused: false } ? Results.Ok(await ai.HintsAsync(ct)) : Results.Ok(Array.Empty<AiHint>()));
 
         // Off until an owner or admin has read what is sent and agreed to it.
         g.MapPut("/enabled", async (AiSwitch req, CurrentMember me, AppDbContext db, AiMeter meter, AiOptions options, Audit audit, CancellationToken ct) =>
@@ -47,6 +53,13 @@ public static class AiEndpoints
         ask.MapPost("/plan", (DraftRequest req, AiAssistant ai, CancellationToken ct) => DraftAsync(req, false, 3000, ai, ct));
         ask.MapPost("/notes", (DraftRequest req, AiAssistant ai, CancellationToken ct) => DraftAsync(req, true, 20_000, ai, ct));
         ask.MapPost("/day", async (AiAssistant ai, CancellationToken ct) => Results.Ok(await ai.DayAsync(ct)));
+
+        ask.MapPost("/risks", async (RiskRequest req, AiAssistant ai, CancellationToken ct) => await ai.RisksAsync(req.ProjectId, ct) is { } r ? Results.Ok(r) : Results.NotFound());
+        ask.MapPost("/hours", async (HoursRequest req, AiAssistant ai, AiFacts facts, CancellationToken ct) =>
+        {
+            var today = await facts.TodayAsync(ct);
+            return Results.Ok(await ai.HoursAsync(WorkCalendar.WeekStart(req.WeekStart is { } w && w <= today && w >= today.AddYears(-1) ? w : today), ct));
+        });
 
         ask.MapPost("/ask", async (QuestionRequest req, AiAssistant ai, CancellationToken ct) =>
         {

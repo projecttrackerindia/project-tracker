@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKey, type ReactNode, type RefObject } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as RKey, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { addDays, fmtDate, iso, parseDate, todayIso } from './lib'
@@ -7,11 +7,11 @@ import { Icon, Modal } from './ui'
 /* ---------------- Popover: the base of every dropdown, date picker and menu ---------------- */
 const PHONE = 760
 /** Floats next to its anchor and stays on screen; on phones it slides up from the bottom. Closes on Esc, outside click, or choosing. */
-export function Popover({ anchor, onClose, children, width, align = 'start', label, className = '' }: {
-  anchor: RefObject<HTMLElement | null>; onClose: () => void; children: ReactNode; width?: number | 'anchor'; align?: 'start' | 'end'; label?: string; className?: string
+export function Popover({ anchor, onClose, children, width, min = 200, align = 'start', label, className = '' }: {
+  anchor: RefObject<HTMLElement | null>; onClose: () => void; children: ReactNode; width?: number | 'anchor'; /** The least width when it follows its anchor. */ min?: number; align?: 'start' | 'end'; label?: string; className?: string
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<CSSProperties>({ visibility: 'hidden' })
+  const [pos, setPos] = useState<CSSProperties>({ opacity: 0 }) // not visibility: what is inside takes the focus before the place is known
   const sheet = window.innerWidth <= PHONE
   const close = useRef(onClose)
   useLayoutEffect(() => { close.current = onClose })
@@ -20,7 +20,7 @@ export function Popover({ anchor, onClose, children, width, align = 'start', lab
     const place = () => {
       const a = anchor.current?.getBoundingClientRect(), b = box.current
       if (!a || !b) return
-      const w = width === 'anchor' ? Math.max(a.width, 200) : width ?? b.offsetWidth
+      const w = width === 'anchor' ? Math.min(Math.max(a.width, min), window.innerWidth - 16) : width ?? b.offsetWidth
       const h = b.scrollHeight, below = window.innerHeight - a.bottom - 14, above = a.top - 14
       const up = below < Math.min(h, 380) && above > below
       const left = Math.max(8, Math.min(align === 'end' ? a.right - w : a.left, window.innerWidth - w - 8))
@@ -31,7 +31,7 @@ export function Popover({ anchor, onClose, children, width, align = 'start', lab
     if (box.current) watch.observe(box.current)
     window.addEventListener('scroll', place, true); window.addEventListener('resize', place)
     return () => { watch.disconnect(); window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place) }
-  }, [anchor, align, width, sheet])
+  }, [anchor, align, width, min, sheet])
   useEffect(() => {
     const down = (e: MouseEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !anchor.current?.contains(t)) close.current() }
     // Caught before the dialog underneath sees it, so Esc closes one thing at a time.
@@ -47,16 +47,18 @@ export function Popover({ anchor, onClose, children, width, align = 'start', lab
 }
 
 /* ---------------- Dropdown ---------------- */
-export interface Option { value: string; label: string; hint?: string; icon?: ReactNode; disabled?: boolean }
+export interface Option { value: string; label: string; hint?: string; /** A short code at the end of the line, like a project's key. */ tag?: string; icon?: ReactNode; disabled?: boolean
+  /** Long lists of people and projects are searchable sooner, and show the ones picked lately on top. */ kind?: 'person' | 'project' }
 /** Replaces the browser's own dropdown. Type to search; arrows, Enter and Esc work. Use inside <Field> by passing its id, or give a label. */
-export function Select({ id, label, value, onChange, options, placeholder = 'Choose', small, disabled, search, style, className = '', align }: {
+export function Select({ id, label, value, onChange, options, placeholder = 'Choose', small, disabled, search, find, style, className = '', align }: {
   id?: string; label?: string; value: string; onChange: (v: string) => void; options: Option[]; placeholder?: string; small?: boolean; disabled?: boolean
-  /** Shows a search box. On by itself for more than 8 options. */ search?: boolean; style?: CSSProperties; className?: string; align?: 'start' | 'end'
+  /** Shows a search box. On by itself from 6 people or projects, and from 9 of anything else. */ search?: boolean; /** Asks the server for more matches than the options given. */ find?: (q: string) => Promise<Option[]>; style?: CSSProperties; className?: string; align?: 'start' | 'end'
 }) {
   const btn = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const listId = useId()
   const at = options.find(o => o.value === value)
+  const searches = search ?? (!!find || options.length >= (kindOf(options) ? 6 : 9))
   const shut = () => { setOpen(false); btn.current?.focus() }
   return <>
     <button ref={btn} id={id} type="button" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined} disabled={disabled}
@@ -64,39 +66,73 @@ export function Select({ id, label, value, onChange, options, placeholder = 'Cho
       onKeyDown={e => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setOpen(true) } }}>
       {at?.icon}<span className={'select-text' + (at ? '' : ' empty')}>{at?.label ?? placeholder}</span><Icon name="down" size={16} />
     </button>
-    {open && <Popover anchor={btn} onClose={() => setOpen(false)} width="anchor" align={align}>
-      <Options id={listId} options={options} value={value} search={search ?? options.length > 8} label={label ?? placeholder} onPick={v => { shut(); if (v !== value) onChange(v) }} onTab={() => setOpen(false)} />
+    {open && <Popover anchor={btn} onClose={() => setOpen(false)} width="anchor" min={searches ? 290 : 200} align={align}>
+      <Options id={listId} options={options} value={value} search={searches} find={find} label={label ?? placeholder} onPick={v => { shut(); remember(kindOf(options), v); if (v !== value) onChange(v) }} onTab={() => setOpen(false)} />
     </Popover>}
   </>
 }
 
-function Options({ id, options, value, search, label, onPick, onTab }: { id: string; options: Option[]; value: string; search: boolean; label: string; onPick: (v: string) => void; onTab: () => void }) {
+const kindOf = (options: Option[]) => options.find(o => o.value)?.kind
+const recent = (kind: string): string[] => { try { return JSON.parse(localStorage.getItem('pt:recent:' + kind) ?? '[]') } catch { return [] } }
+const remember = (kind: string | undefined, v: string) => { if (kind && v) try { localStorage.setItem('pt:recent:' + kind, JSON.stringify([v, ...recent(kind).filter(x => x !== v)].slice(0, 4))) } catch { /* private window */ } }
+/** Every word has to be there. Names that start with the text come first, then those with a word that does. */
+export function matches<T>(list: T[], q: string, text: (x: T) => string): T[] {
+  const s = q.trim().toLowerCase()
+  if (!s) return list
+  const words = s.split(/\s+/)
+  return list.map(x => ({ x, t: text(x).toLowerCase() })).filter(({ t }) => words.every(w => t.includes(w)))
+    .map(({ x, t }) => ({ x, n: t.startsWith(s) ? 0 : t.includes(' ' + s) ? 1 : 2 })).sort((a, b) => a.n - b.n).map(({ x }) => x)
+}
+const STEP = 60 // rows drawn at a time; scrolling draws more
+
+function Options({ id, options, value, search, find, label, onPick, onTab }: { id: string; options: Option[]; value: string; search: boolean; find?: (q: string) => Promise<Option[]>; label: string; onPick: (v: string) => void; onTab: () => void }) {
   const [q, setQ] = useState('')
-  const shown = useMemo(() => { const s = q.trim().toLowerCase(); return s ? options.filter(o => `${o.label} ${o.hint ?? ''}`.toLowerCase().includes(s)) : options }, [q, options])
-  const [on, setOn] = useState(() => Math.max(0, options.findIndex(o => o.value === value)))
+  const [more, setMore] = useState<{ q: string; list: Option[] }>({ q: '', list: [] })
+  const [late] = useState(() => (options.length > 8 ? recent(kindOf(options) ?? '-') : []))
+  const { all, top } = useMemo(() => {
+    if (q.trim()) { const had = matches(options, q, o => `${o.label} ${o.hint ?? ''} ${o.tag ?? ''}`), ids = new Set(had.map(o => o.value)); return { all: more.q === q.trim() ? [...had, ...more.list.filter(o => !ids.has(o.value))] : had, top: 0 } }
+    // "Everyone" and the like stay first, then the ones picked lately.
+    const first = options.filter(o => !o.value), used = late.map(v => options.find(o => o.value === v)).filter(o => !!o)
+    return used.length ? { all: [...first, ...used, ...options.filter(o => o.value && !late.includes(o.value))], top: first.length + used.length } : { all: options, top: 0 }
+  }, [q, options, late, more])
+  const [on, setOn] = useState(() => Math.max(0, all.findIndex(o => o.value === value)))
+  const [size, setSize] = useState(() => Math.max(STEP, on + 20))
+  const [used, setUsed] = useState(false) // nothing is highlighted until the mouse or a key moves over the list
+  const shown = all.slice(0, Math.max(size, on + 10))
+  useEffect(() => {
+    const s = q.trim(); if (!find || s.length < 2) return
+    let live = true
+    const t = setTimeout(() => find(s).then(list => { if (live) setMore({ q: s, list }) }).catch(() => {}), 200)
+    return () => { live = false; clearTimeout(t) }
+  }, [q, find])
   const list = useRef<HTMLDivElement>(null)
   const typed = useRef({ s: '', t: 0 })
-  useEffect(() => { if (!search) list.current?.focus({ preventScroll: true }) }, [search])
-  useEffect(() => { list.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }) }, [on, shown])
+  const box = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (!search) list.current?.focus({ preventScroll: true }); else if (window.innerWidth > PHONE) box.current?.focus({ preventScroll: true }) }, [search])
+  useEffect(() => { list.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }) }, [on, q])
   const key = (e: RKey) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOn(i => Math.min(i + 1, shown.length - 1)) }
+    if (e.key !== 'Tab') setUsed(true)
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOn(i => Math.min(i + 1, all.length - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setOn(i => Math.max(i - 1, 0)) }
     else if (e.key === 'Home' && !search) { e.preventDefault(); setOn(0) }
-    else if (e.key === 'End' && !search) { e.preventDefault(); setOn(shown.length - 1) }
+    else if (e.key === 'End' && !search) { e.preventDefault(); setOn(all.length - 1) }
     else if (e.key === 'Enter' || (e.key === ' ' && !search)) { e.preventDefault(); const o = shown[on]; if (o && !o.disabled) onPick(o.value) }
     else if (e.key === 'Tab') onTab()
     else if (!search && e.key.length === 1) {
       const now = Date.now(); typed.current = { s: now - typed.current.t < 700 ? typed.current.s + e.key.toLowerCase() : e.key.toLowerCase(), t: now }
-      const i = shown.findIndex(o => o.label.toLowerCase().startsWith(typed.current.s)); if (i >= 0) setOn(i)
+      const i = all.findIndex(o => o.label.toLowerCase().startsWith(typed.current.s)); if (i >= 0) setOn(i)
     }
   }
   return <>
-    {search && <label className="pop-search"><Icon name="search" size={16} /><input autoFocus={window.innerWidth > PHONE} value={q} placeholder="Search" aria-label={`Search ${label}`} aria-controls={id} aria-activedescendant={shown[on] ? `${id}-${on}` : undefined}
+    {search && <label className="pop-search"><Icon name="search" size={16} /><input ref={box} value={q} placeholder="Search" aria-label={`Search ${label}`} aria-controls={id} aria-activedescendant={shown[on] ? `${id}-${on}` : undefined}
       onChange={e => { setQ(e.target.value); setOn(0) }} onKeyDown={key} /></label>}
-    <div ref={list} id={id} role="listbox" aria-label={label} tabIndex={search ? -1 : 0} aria-activedescendant={shown[on] ? `${id}-${on}` : undefined} className="options" onKeyDown={search ? undefined : key}>
-      {shown.map((o, i) => <div key={o.value} id={`${id}-${i}`} role="option" aria-selected={o.value === value} aria-disabled={o.disabled} data-on={i === on || undefined}
-        className="option" onMouseMove={() => setOn(i)} onClick={() => { if (!o.disabled) onPick(o.value) }}>
-        {o.icon}<span className="option-text">{o.label}{o.hint && <small>{o.hint}</small>}</span>{o.value === value && <Icon name="check" size={16} />}</div>)}
+    <div ref={list} id={id} role="listbox" aria-label={label} tabIndex={search ? -1 : 0} aria-activedescendant={shown[on] ? `${id}-${on}` : undefined} className={'options' + (used ? '' : ' quiet')} onKeyDown={search ? undefined : key}
+      onScroll={e => { const b = e.currentTarget; if (shown.length < all.length && b.scrollHeight - b.scrollTop - b.clientHeight < 300) setSize(n => n + STEP) }}>
+      {shown.map((o, i) => <Fragment key={o.value}>
+        {top > 0 && i === all.findIndex(x => x.value) && <div className="option-part" role="presentation">Recent</div>}{top > 0 && i === top && <div className="option-part" role="presentation">All</div>}
+        <div id={`${id}-${i}`} role="option" aria-selected={o.value === value} aria-disabled={o.disabled} data-on={i === on || undefined}
+          className="option" onMouseMove={() => { setUsed(true); setOn(i) }} onClick={() => { if (!o.disabled) onPick(o.value) }}>
+          {o.icon}<span className="option-text">{o.label}{o.hint && <small>{o.hint}</small>}</span>{o.tag && <span className="option-tag">{o.tag}</span>}<span className="option-tick">{o.value === value && <Icon name="check" size={16} />}</span></div></Fragment>)}
       {shown.length === 0 && <p className="small muted" style={{ margin: 10 }}>Nothing matches “{q}”.</p>}
     </div>
   </>

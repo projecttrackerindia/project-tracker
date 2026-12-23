@@ -18,6 +18,9 @@ public enum LeaveStatus { Pending = 0, Approved = 1, Declined = 2, Cancelled = 3
 public enum ConversationKind { Project = 0, Direct = 1 }
 public enum ReportAudience { Everyone = 0, LeadsOnly = 1 }
 
+/// <summary>Kinds of email a person can turn off. Codes, invitations, billing and privacy emails are always sent.</summary>
+[Flags] public enum EmailTopic { None = 0, Tasks = 1, Comments = 2, Projects = 4, Digest = 8, Weekly = 16, Time = 32 }
+
 public class User
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -43,6 +46,7 @@ public class Workspace
     public TimeOnly WeeklyReportTime { get; set; } = new(18, 0);
     public ReportAudience WeeklyReportAudience { get; set; } = ReportAudience.Everyone;
     public DateOnly? LastWeeklyReportWeek { get; set; }
+    public DateOnly? LastDigestDate { get; set; }
     public bool FestivalThemesEnabled { get; set; } = true;
     public bool AllowThemeOptOut { get; set; } = true;
     /// <summary>Comma-separated festival keys the workspace switched off.</summary>
@@ -99,6 +103,11 @@ public class Member : ITenantOwned
     /// <summary>E.164 phone number, used only for WhatsApp reminders the person opted into.</summary>
     public string? Phone { get; set; }
     public bool WhatsAppOptIn { get; set; }
+    /// <summary>Kinds of email this person switched off. Zero: everything is on.</summary>
+    public EmailTopic EmailOff { get; set; }
+    public DateTimeOffset? InvitedAt { get; set; }
+    public Guid? InvitedByMemberId { get; set; }
+    public DateTimeOffset? InviteRemindedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -387,6 +396,12 @@ public class OutboxEmail
     public required string To { get; set; }
     public required string Subject { get; set; }
     public required string HtmlBody { get; set; }
+    /// <summary>Waiting emails with the same key are sent as one. Empty: sent as it is.</summary>
+    public string GroupKey { get; set; } = "";
+    public string Data { get; set; } = "";
+    public string UnsubscribeUrl { get; set; } = "";
+    /// <summary>Not before this time. Empty: at once.</summary>
+    public DateTimeOffset? SendAfter { get; set; }
     public int Attempts { get; set; }
     public DateTimeOffset? SentAt { get; set; }
     public string LastError { get; set; } = "";

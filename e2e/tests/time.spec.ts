@@ -139,6 +139,8 @@ test('notifications: filter, mark one read, and the filter is in the address', a
   await page.getByRole('radio', { name: 'Tasks' }).click()
   await expect(page).toHaveURL(/show=tasks/)
   await page.getByRole('button', { name: /Mark as read: You have a new task/ }).click()
+  await expect(page.getByRole('heading', { name: '1 new' })).toBeVisible() // being added to the project
+  await page.getByRole('button', { name: /Mark as read: .* added you to/ }).click()
   await expect(page.getByRole('heading', { name: 'All caught up' })).toBeVisible()
   await page.getByRole('radio', { name: 'Unread' }).click()
   await expect(page.getByText("You've read everything.")).toBeVisible()

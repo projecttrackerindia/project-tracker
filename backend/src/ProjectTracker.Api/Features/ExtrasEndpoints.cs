@@ -18,21 +18,37 @@ public static class ExtrasEndpoints
     {
         var g = app.MapGroup("/api").RequireAuthorization("member");
 
+        // Every word has to match. What starts with the words comes first, open work before finished work. The totals are for "See all".
         g.MapGet("/search", async (string q, AppDbContext db, CancellationToken ct) =>
         {
-            q = (q ?? "").Trim();
-            if (q.Length < 2) return Results.Ok(new { tasks = Array.Empty<object>(), projects = Array.Empty<object>(), people = Array.Empty<object>() });
-            var like = "%" + q.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
-            var tasks = await db.Tasks.AsNoTracking().Where(t => t.Project!.ArchivedAt == null
-                    && (EF.Functions.ILike(t.Title, like) || EF.Functions.ILike(t.Project!.Key + "-" + t.Number.ToString(), like)))
-                .OrderBy(t => t.Status == TaskStatus.Done).ThenByDescending(t => t.UpdatedAt).Take(8)
+            q = string.Join(' ', TaskLists.Words(q));
+            if (q.Length < 2) return Results.Ok(new { tasks = Array.Empty<object>(), projects = Array.Empty<object>(), people = Array.Empty<object>(), totals = new { tasks = 0, projects = 0, people = 0 } });
+            var starts = TaskLists.Like(q)[1..]; var word = "% " + starts;
+            var tasks = TaskLists.Search(db.Tasks.AsNoTracking().Where(t => t.Project!.ArchivedAt == null), q);
+            var projects = db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null);
+            var people = db.Members.AsNoTracking().Where(m => m.Status != MemberStatus.Removed);
+            foreach (var w in TaskLists.Words(q))
+            {
+                var like = TaskLists.Like(w);
+                projects = projects.Where(p => EF.Functions.ILike(p.Name, like) || EF.Functions.ILike(p.Key, like));
+                people = people.Where(m => EF.Functions.ILike(m.User!.Name, like) || EF.Functions.ILike(m.User.Email, like) || EF.Functions.ILike(m.Title, like));
+            }
+            var foundTasks = await tasks.OrderByDescending(t => t.Project!.Key + "-" + t.Number.ToString() == q.ToUpper()).ThenBy(t => t.Status == TaskStatus.Done)
+                .ThenByDescending(t => EF.Functions.ILike(t.Title, starts)).ThenByDescending(t => EF.Functions.ILike(t.Title, word)).ThenByDescending(t => t.UpdatedAt).Take(8)
                 .Select(t => new { t.Id, key = t.Project!.Key + "-" + t.Number, t.Title, status = t.Status.ToString(), color = t.Project.Color }).ToListAsync(ct);
-            var projects = await db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null && (EF.Functions.ILike(p.Name, like) || EF.Functions.ILike(p.Key, like)))
-                .OrderBy(p => p.Name).Take(5).Select(p => new { p.Id, p.Name, p.Key, p.Color }).ToListAsync(ct);
-            var people = await db.Members.AsNoTracking().Where(m => m.Status != MemberStatus.Removed
-                    && (EF.Functions.ILike(m.User!.Name, like) || EF.Functions.ILike(m.User.Email, like) || EF.Functions.ILike(m.Title, like)))
-                .OrderBy(m => m.User!.Name).Take(5).Select(m => new { m.Id, m.User!.Name, m.Title, m.AvatarColor }).ToListAsync(ct);
-            return Results.Ok(new { tasks, projects, people });
+            var foundProjects = await projects.OrderByDescending(p => p.Key == q.ToUpper()).ThenByDescending(p => EF.Functions.ILike(p.Name, starts)).ThenBy(p => p.Name).Take(5)
+                .Select(p => new { p.Id, p.Name, p.Key, p.Color }).ToListAsync(ct);
+            var foundPeople = await people.OrderByDescending(m => EF.Functions.ILike(m.User!.Name, starts)).ThenByDescending(m => EF.Functions.ILike(m.User!.Name, word)).ThenBy(m => m.User!.Name).Take(5)
+                .Select(m => new { m.Id, m.User!.Name, m.Title, m.AvatarColor }).ToListAsync(ct);
+            return Results.Ok(new
+            {
+                tasks = foundTasks, projects = foundProjects, people = foundPeople,
+                totals = new
+                {
+                    tasks = foundTasks.Count < 8 ? foundTasks.Count : await tasks.CountAsync(ct), projects = foundProjects.Count < 5 ? foundProjects.Count : await projects.CountAsync(ct),
+                    people = foundPeople.Count < 5 ? foundPeople.Count : await people.CountAsync(ct),
+                },
+            });
         });
 
         // A ready-made project so a new workspace never starts on a blank screen. Clearly named so it's easy to delete.
@@ -81,7 +97,8 @@ public static class ExtrasEndpoints
             if (to < from || to.DayNumber - from.DayNumber > 366) return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Pick a range of up to one year."] });
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
             var members = await db.Members.AsNoTracking().Include(m => m.User).ToListAsync(ct);
-            var visible = members.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, members)).ToDictionary(m => m.Id);
+            var may = HoursPrivacy.Visible(ws, me.Member!, members);
+            var visible = members.Where(m => may.Contains(m.Id)).ToDictionary(m => m.Id);
             var ids = visible.Keys.ToList();
             var rows = await db.TimeEntries.AsNoTracking().Where(e => e.Date >= from && e.Date <= to && ids.Contains(e.MemberId))
                 .OrderBy(e => e.Date).Select(e => new
@@ -104,7 +121,7 @@ public static class ExtrasEndpoints
 
         // Bring tasks in from a spreadsheet (saved from Excel or Google Sheets as CSV).
         // Columns: Title, Assignee email, Due date (YYYY-MM-DD or DD/MM/YYYY), Estimate hours, Priority.
-        g.MapPost("/projects/{id:guid}/import", async (Guid id, ImportRequest req, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        g.MapPost("/projects/{id:guid}/import", async (Guid id, ImportRequest req, CurrentMember me, AppDbContext db, Notifier notify, Audit audit, CancellationToken ct) =>
         {
             if (!me.IsLeadOrAbove) return Results.Forbid();
             if ((req.Csv ?? "").Length > 1_000_000) return Results.Problem("The file is too big. Import up to 2,000 rows at a time.", statusCode: 413);
@@ -116,6 +133,7 @@ public static class ExtrasEndpoints
             if (lines.Count > 0 && lines[0].FirstOrDefault()?.Trim().Equals("title", StringComparison.OrdinalIgnoreCase) == true) lines.RemoveAt(0);
             var errors = new List<string>();
             var added = 0;
+            var given = new List<TaskItem>();
             foreach (var (cells, row) in lines.Select((c, i) => (c, i + 2)).Take(2000))
             {
                 var title = Validation.Clean(cells.ElementAtOrDefault(0), 200);
@@ -135,13 +153,16 @@ public static class ExtrasEndpoints
                 }
                 decimal? est = decimal.TryParse(cells.ElementAtOrDefault(3), NumberStyles.Number, CultureInfo.InvariantCulture, out var h) && h is > 0 and <= 1000 ? h : null;
                 var pri = Enum.TryParse<TaskPriority>(cells.ElementAtOrDefault(4)?.Trim(), true, out var pr) ? pr : TaskPriority.Normal;
-                db.Tasks.Add(new TaskItem
+                var item = new TaskItem
                 {
-                    ProjectId = project.Id, Number = project.NextTaskNumber++, Title = title, AssigneeMemberId = assignee,
+                    ProjectId = project.Id, Project = project, Number = project.NextTaskNumber++, Title = title, AssigneeMemberId = assignee,
                     CreatedByMemberId = me.Id, DueDate = due, EstimateHours = est, Priority = pri, SortOrder = project.NextTaskNumber,
-                });
+                };
+                db.Tasks.Add(item);
+                if (assignee is { } a && a != me.Id) given.Add(item);
                 added++;
             }
+            foreach (var mine in given.GroupBy(t => t.AssigneeMemberId!.Value)) await WorkEndpoints.TellAssigneeAsync(mine.Key, [.. mine], me, db, notify, ct);
             audit.Log(me.UserId, "tasks.imported", "Project", project.Id, added.ToString());
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { added, errors });

@@ -109,15 +109,16 @@ public static class WorkspaceEndpoints
                 var existing = await db.Members.FirstOrDefaultAsync(m => m.UserId == user.Id, ct);
                 var member = existing ?? new Member { UserId = user.Id };
                 member.Role = role; member.Status = MemberStatus.Invited;
+                member.InvitedAt = DateTimeOffset.UtcNow; member.InvitedByMemberId = me.Id; member.InviteRemindedAt = null;
                 member.ReportsToMemberId = req.ReportsToMemberId; member.TeamId = req.TeamId; member.OfficeId = req.OfficeId;
                 member.WeeklyHours = Math.Clamp(req.WeeklyHours ?? 40, 0, 80);
                 member.AvatarColor = AvatarColors[i++ % AvatarColors.Length];
                 if (existing is null) db.Members.Add(member);
                 member.User = user;
                 created.Add(member);
-                outbox.Queue(email, $"{inviter.Name} invited you to {ws.Name} on Project Tracker",
-                    EmailTemplates.Invitation(inviter.Name, ws.Name, role.ToString(), email,
-                        (config["App:PublicUrl"] ?? "http://localhost:5173") + "/sign-in?email=" + Uri.EscapeDataString(email)));
+                var (subject, html) = EmailTemplates.Invitation(inviter.Name, ws.Name, role.ToString(), email,
+                    (config["App:PublicUrl"] ?? "http://localhost:5173") + "/sign-in?email=" + Uri.EscapeDataString(email));
+                outbox.Queue(email, subject, html);
                 audit.Log(me.UserId, "member.invited", "Member", member.Id, role.ToString());
             }
             await db.SaveChangesAsync(ct);
