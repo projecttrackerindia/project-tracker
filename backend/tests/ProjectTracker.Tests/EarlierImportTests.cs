@@ -26,7 +26,7 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         create table "ProjectMembers" ("TenantId" uuid, "ProjectId" uuid, "UserId" uuid, "CreatedAt" timestamptz default now());
         create table "WorkflowStatuses" ("Id" uuid, "TenantId" uuid, "Name" text, "Category" text, "Order" int);
         create table "ProjectStages" ("Id" uuid, "TenantId" uuid, "ProjectId" uuid, "Name" text, "Order" int, "Status" text, "PlannedStart" date, "PlannedEnd" date, "OwnerId" uuid, "AssigneeId" uuid, "UpdatedAt" timestamptz);
-        create table "WorkItems" ("Id" uuid, "TenantId" uuid, "ItemType" text default 'Task', "ProjectId" uuid, "RelatedProjectId" uuid, "ScopeProjectId" uuid generated always as (coalesce("ProjectId", "RelatedProjectId")) stored, "Number" int, "Title" text, "Description" text, "Details" text, "StatusId" uuid, "Status" text, "Priority" text default 'Medium', "StageId" uuid, "ParentTaskId" uuid, "AssigneeId" uuid, "ReporterId" uuid, "StartDate" date, "DueDate" date, "DueTime" time, "EstimatedHours" numeric, "LatestNote" text, "ResolutionNote" text, "CompletedAt" timestamptz, "ResolvedAt" timestamptz, "UpdatedAt" timestamptz, "IsDeleted" bool default false, "CreatedAt" timestamptz default now());
+        create table "WorkItems" ("Id" uuid, "TenantId" uuid, "ItemType" text default 'Task', "Kind" text, "ProjectId" uuid, "RelatedProjectId" uuid, "ScopeProjectId" uuid generated always as (coalesce("ProjectId", "RelatedProjectId")) stored, "Number" int, "Title" text, "Description" text, "Details" text, "StatusId" uuid, "Status" text, "Priority" text default 'Medium', "StageId" uuid, "ParentTaskId" uuid, "AssigneeId" uuid, "ReporterId" uuid, "StartDate" date, "DueDate" date, "DueTime" time, "EstimatedHours" numeric, "LatestNote" text, "ResolutionNote" text, "CompletedAt" timestamptz, "ResolvedAt" timestamptz, "UpdatedAt" timestamptz, "IsDeleted" bool default false, "CreatedAt" timestamptz default now());
         create table "WorkItemComments" ("TenantId" uuid, "WorkItemId" uuid, "AuthorId" uuid, "Body" text, "IsDeleted" bool default false, "CreatedAt" timestamptz default now());
         create table "ChecklistItems" ("TenantId" uuid, "TaskId" uuid, "Title" text, "IsDone" bool, "Position" float8);
         create table "TaskDependencies" ("TenantId" uuid, "TaskId" uuid, "DependsOnTaskId" uuid, "CreatedAt" timestamptz default now());
@@ -52,6 +52,11 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         insert into "ProjectStages" values (id(10), id(2), id(22), 'Design', 0, 'Completed', '2026-10-01', '2026-10-03', id(12), null, now());
         insert into "WorkItems" ("Id", "TenantId", "ProjectId", "Number", "Title", "Description", "StatusId", "AssigneeId", "ReporterId", "StartDate", "DueDate") values (id(31), id(2), id(22), 7, 'Write', 'Use List<string>', id(8), id(12), id(15), '2026-11-05', '2026-11-01'), (id(32), id(2), id(22), 8, 'Drop', null, id(9), null, id(11), null, null), (id(33), id(2), id(23), 1, 'In a deleted project', null, id(8), null, id(11), null, null), (id(36), id(1), id(21), 1, 'Paint', null, null, id(12), id(12), null, null);
         insert into "WorkItems" ("Id", "TenantId", "ItemType", "ProjectId", "Number", "Title", "Status", "Details", "ReporterId") values (id(34), id(2), 'Issue', id(22), 7, 'Bug', 'Fixed', 'Broken', id(12)), (id(35), id(2), 'Work', null, 1, 'Loose', 'OnHold', null, id(11));
+        insert into "WorkItems" ("Id", "TenantId", "ItemType", "Kind", "RelatedProjectId", "Number", "Title", "Status", "ReporterId") values (id(37), id(2), 'Work', 'Operational', id(23), 2, 'Ticket', 'ToDo', id(11)), (id(38), id(2), 'Work', 'ActionItem', id(23), 3, 'Follow up', 'ToDo', id(11));
+        update "Projects" set "Description" = repeat('A long story. ', 40) || 'The end.' where "Id" = id(22);
+        insert into "Tenants" ("Id", "Name", "OwnerUserId", "Status", "CreatedAt") values (id(4), 'Only leave', id(12), 'Active', now()), (id(5), 'Paused', id(12), 'Suspended', '2020-01-01Z');
+        insert into "TenantMembers" ("TenantId", "UserId", "Role") values (id(4), id(12), 'Owner'), (id(5), id(12), 'Owner');
+        insert into "PlannedLeaves" ("TenantId", "UserId", "RequestId", "WorkDate") values (id(4), id(12), id(7), '2026-11-02'); insert into "Holidays" values (id(5), '2026-11-03', 'Anniversary');
         insert into "WorkItemComments" ("TenantId", "WorkItemId", "AuthorId", "Body") values (id(2), id(31), id(12), 'Ask @[Olga One](00000000-0000-0000-0000-000000000011) about Dictionary<int,string>'), (id(2), id(33), id(11), 'nobody can read this');
         insert into "ChecklistItems" values (id(2), id(31), 'Second', true, 2), (id(2), id(31), 'First', false, 1);
         insert into "TaskDependencies" values (id(2), id(31), id(32)), (id(2), id(31), id(33));
@@ -116,14 +121,17 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
     [Fact]
     public async Task Check_writes_nothing_and_a_second_run_skips_everything()
     {
-        await ImportAsync(write: false);
+        var said = await ImportAsync(write: false);
+        Assert.Contains("  skipped 1 tasks of a deleted project", said); Assert.Contains("  skipped 1 action items of a deleted project", said);
+        Assert.Contains("  skipped 1 messages locked on the sender's own device (nobody can move those)", said);
+        Assert.Contains(said, l => l.StartsWith("Skipped workspaces, empty") && l.EndsWith("1 (personal Empty)."));
         Assert.Equal((0, 0, 0), await DbAsync(async db => (await db.Workspaces.CountAsync(), await db.Users.CountAsync(), await db.DataKeys.CountAsync())));
 
         await ImportAsync(write: true);
         Task<(int, int, int)> Count() => DbAsync(async db => (await db.Workspaces.CountAsync(), await db.Tasks.IgnoreQueryFilters().CountAsync(), await db.Members.IgnoreQueryFilters().CountAsync()));
         var first = await Count();
-        Assert.Equal((2, 6, 6), first); // tasks: 4 of Alpha, its stage plan, 1 of Mark's
-        Assert.Equal(2, (await ImportAsync(write: true)).Count(l => l.EndsWith("already here, skipped.")));
+        Assert.Equal((4, 8, 8), first); // tasks: 5 of Alpha, its stage plan and project notes, 1 of Mark's
+        Assert.Equal(4, (await ImportAsync(write: true)).Count(l => l.EndsWith("already here, skipped.")));
         Assert.Equal(first, await Count());
     }
 
@@ -134,14 +142,16 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         await ImportAsync(write: true);
 
         var (mark, session) = await SignInAsync("mark@example.com");
-        Assert.Equal(["Alpha", "Mark Two's workspace", "Mark's shop"], session.GetProperty("workspaces").EnumerateArray().Select(w => w.GetProperty("name").GetString()!).Order());
+        Assert.Equal(["Alpha", "Mark Two's workspace", "Mark's shop", "Only leave", "Paused"], session.GetProperty("workspaces").EnumerateArray().Select(w => w.GetProperty("name").GetString()!).Order());
         Assert.Equal("Alpha", session.GetProperty("me").GetProperty("workspaceName").GetString()); // the company one, not the older personal one
         await Body(await own.GetAsync("/api/projects")); // the session that was open keeps working
 
         var tasks = (await Body(await mark.GetAsync("/api/tasks"))).EnumerateArray().ToDictionary(t => t.GetProperty("title").GetString()!);
-        Assert.Equal(["Bug", "Cancelled: Drop", "Loose", "Project stages", "Write"], tasks.Keys.Order());
+        Assert.Equal(["Bug", "Cancelled: Drop", "Loose", "Project notes", "Project stages", "Ticket", "Write"], tasks.Keys.Order());
         Assert.Equal("LAUNCHSITE-7", tasks["Write"].GetProperty("key").GetString());
-        Assert.Equal("Use List<string>", tasks["Write"].GetProperty("description").GetString());
+        Assert.Equal("Use List<string>\n\nStart date there: 2026-11-05, after the due date.", tasks["Write"].GetProperty("description").GetString());
+        Assert.Contains("A long story. The end.", tasks["Project notes"].GetProperty("description").GetString());
+        Assert.Equal("General work", tasks["Ticket"].GetProperty("projectName").GetString()); // only the project it pointed to is gone
         await Body(await mark.PatchAsJsonAsync($"/api/tasks/{Id(31)}", new { title = "Write it" })); // dates the wrong way round would block this
         var task = await Body(await mark.GetAsync($"/api/tasks/{Id(31)}"));
         Assert.Equal("Ask @Olga One about Dictionary<int,string>", task.GetProperty("comments")[0].GetProperty("body").GetString());

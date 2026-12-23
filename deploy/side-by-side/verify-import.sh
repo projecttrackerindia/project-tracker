@@ -16,11 +16,9 @@ old() { { echo "set default_transaction_read_only = on;"; cat; } | "${OLD[@]}" -
 # Text is compared by fingerprint, leaving out spaces and invisible characters. n() is the text that is fingerprinted.
 WS='[\x01-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202a-\u202f\u205f\u2066-\u2069\u3000]'
 MENTION='@\[([^\]\n]{1,100})\]\([0-9a-fA-F-]{36}\)'
-HTML='</?(p|br|div|span|b|strong|i|em|u|s|a|ul|ol|li|h[1-6]|table|thead|tbody|tr|td|th|code|pre|blockquote|hr|img)(\s[^>]*)?/?>'
 n() { echo "regexp_replace(coalesce($1,''), E'${WS//\\/\\\\}+', '', 'g')"; }
 m() { echo "regexp_replace(coalesce($1,''), '$MENTION', '@\\1', 'g')"; } # a mention without the id behind it
 h() { echo "md5($(n "$1"))"; }
-html() { echo "(coalesce($1,'') ~* '$HTML')"; }
 # Length in bytes after the clean-up every text gets (line ends, control characters, spaces at both ends). Encrypted text keeps this length.
 bytes() { echo "octet_length(regexp_replace(regexp_replace(replace(replace($1,E'\\r\\n',E'\\n'),E'\\r',E'\\n'), E'[\\\\x01-\\\\x08\\\\x0b\\\\x0c\\\\x0e-\\\\x1f\\\\x7f-\\\\x9f\\\\u2028\\\\u2029\\\\u202d\\\\u202e\\\\u2066-\\\\u2069]', '', 'g'), E'^${WS//\\/\\\\}+|${WS//\\/\\\\}+\$', '', 'g'))"; }
 E='md5(lower(btrim(u."Email")))' # a person is known by a fingerprint of the email address in both databases
@@ -34,48 +32,51 @@ load() {
 }
 
 load o_ws "id uuid, type text, status text, deleted bool, created timestamptz, name_h text" <<<"select \"Id\",\"Type\",\"Status\",\"IsDeleted\",\"CreatedAt\",$(h '"Name"') from \"Tenants\""
-load o_users "uid uuid, eh text" <<<"select u.\"Id\", $E from \"Users\" u"
+load o_users "uid uuid, eh text, on_ bool" <<<"select u.\"Id\", $E, u.\"IsActive\" from \"Users\" u"
 load o_people "ws uuid, uid uuid, role text, status text, boss uuid, own bool" <<'SQL'
 select m."TenantId", m."UserId", m."Role", m."Status", m."ReportsToUserId", m."UserId"=t."OwnerUserId" from "TenantMembers" m join "Tenants" t on t."Id"=m."TenantId"
 SQL
-load o_projects "ws uuid, id uuid, deleted bool, name_h text, key text, st date, due date, budget numeric, archived bool, status text, lead uuid, html bool, d1 text, n1 int, d2 text, n2 int" <<SQL
+load o_projects "ws uuid, id uuid, deleted bool, name_h text, key text, st date, due date, budget numeric, archived bool, status text, lead uuid, d1 text, n1 int, d2 text, n2 int" <<SQL
 select "TenantId","Id","IsDeleted",$(h '"Name"'),"Key","StartDate","DueDate","BudgetHours","ArchivedAt" is not null or "Status" in ('Archived','Cancelled'),"Status","OwnerId",
-$(html '"Description"'),$(h '"Description"'),length($(n '"Description"')),$(h "$(m '"Description"')"),length($(n "$(m '"Description"')")) from "Projects"
+$(h '"Description"'),length($(n '"Description"')),$(h "$(m '"Description"')"),length($(n "$(m '"Description"')")) from "Projects"
 SQL
 load o_team "ws uuid, project uuid, uid uuid" <<<'select "TenantId","ProjectId","UserId" from "ProjectMembers"'
 # What each task should look like in the new app, worked out here from the earlier product's own rules.
 T="case when w.\"ItemType\"='Issue' and coalesce(w.\"Description\",'')='' then w.\"Details\" else w.\"Description\" end"
-load o_tasks "ws uuid, id uuid, type text, kind text, deleted bool, project uuid, project_gone bool, num int, title_h text, want int, was text, prio int, prio_was text, assignee uuid, reporter uuid, st date, due date, est numeric, created timestamptz, done_at timestamptz, html bool, d1 text, n1 int, d2 text, n2 int, stage bool, note bool, note_n int, res bool, res_n int, sub bool, due_time bool, first_text bool" <<SQL
+load o_tasks "ws uuid, id uuid, type text, kind text, deleted bool, project uuid, project_gone bool, num int, title_h text, want int, was text, prio int, prio_was text, assignee uuid, reporter uuid, st date, due date, est numeric, created timestamptz, done_at timestamptz, d1 text, n1 int, d2 text, n2 int, stage bool, note bool, note_n int, res bool, res_n int, sub_h text, sub_n int, res_h text, res_l int, note_h text, note_l int, due_time text, first_h text, first_n int" <<SQL
 select w."TenantId", w."Id", w."ItemType", coalesce(w."Kind",''), w."IsDeleted", w."ScopeProjectId", coalesce(p."IsDeleted", w."ScopeProjectId" is not null), w."Number",
 $(h "case when coalesce(s.\"Category\",w.\"Status\")='Cancelled' then 'Cancelled: ' else '' end || w.\"Title\""),
 case when w."ItemType"='Task' then case s."Category" when 'Done' then 3 when 'Cancelled' then 3 when 'Active' then case when s."Name" ilike '%review%' then 2 else 1 end else 0 end
  else case w."Status" when 'Completed' then 3 when 'Resolved' then 3 when 'Cancelled' then 3 when 'Fixed' then 2 when 'InProgress' then 1 else 0 end end,
 coalesce(s."Category", w."Status"), case w."Priority" when 'Low' then 0 when 'High' then 2 when 'Critical' then 2 else 1 end, w."Priority",
 w."AssigneeId", w."ReporterId", w."StartDate", w."DueDate", w."EstimatedHours", w."CreatedAt", coalesce(w."CompletedAt", w."ResolvedAt"),
-$(html "$T"), $(h "$T"), length($(n "$T")), $(h "$(m "$T")"), length($(n "$(m "$T")")),
+$(h "$T"), length($(n "$T")), $(h "$(m "$T")"), length($(n "$(m "$T")")),
 g."Id" is not null, coalesce(w."LatestNote",'')<>'', length(coalesce(w."LatestNote",'')), coalesce(w."ResolutionNote",'')<>'', length(coalesce(w."ResolutionNote",'')),
-w."ParentTaskId" is not null, to_jsonb(w)->>'DueTime' is not null, w."ItemType"='Issue' and coalesce(w."Description",'')<>'' and coalesce(w."Details",'')<>'' and $(n 'w."Description"')<>$(n 'w."Details"')
+(select $(h "z.\"Number\"||' '||z.\"Title\"") from "WorkItems" z where z."Id"=w."ParentTaskId" and not z."IsDeleted"), (select length($(n "z.\"Number\"||' '||z.\"Title\"")) from "WorkItems" z where z."Id"=w."ParentTaskId"), $(h "$(m 'w."ResolutionNote"')"), length($(n "$(m 'w."ResolutionNote"')")), $(h "$(m 'w."LatestNote"')"), length($(n "$(m 'w."LatestNote"')")), left(to_jsonb(w)->>'DueTime',5), case when w."ItemType"='Issue' and coalesce(w."Description",'')<>'' and coalesce(w."Details",'')<>'' and $(n 'w."Description"')<>$(n 'w."Details"') then $(h "$(m 'w."Details"')") end, length($(n "$(m 'w."Details"')"))
 from "WorkItems" w left join "WorkflowStatuses" s on s."Id"=w."StatusId" and w."ItemType"='Task' left join "Projects" p on p."Id"=w."ScopeProjectId" left join "ProjectStages" g on g."Id"=w."StageId"
 SQL
 load o_check "ws uuid, task uuid, text_h text, done bool" <<<"select \"TenantId\",\"TaskId\",$(h '"Title"'),\"IsDone\" from \"ChecklistItems\""
 load o_deps "ws uuid, task uuid, dep uuid, type text" <<<'select "TenantId","TaskId","DependsOnTaskId","Type" from "TaskDependencies"'
 load o_stages "ws uuid, project uuid, id uuid, status text, planned bool, about bool, who uuid" <<<'select "TenantId","ProjectId","Id","Status","PlannedStart" is not null or "PlannedEnd" is not null, coalesce("Description",'"''"')<>'"''"', coalesce("AssigneeId","OwnerId") from "ProjectStages"'
-load o_comments "ws uuid, id uuid, task uuid, uid uuid, created timestamptz, deleted bool, empty bool, html bool, b1 int, b2 int" <<SQL
-select "TenantId","Id","WorkItemId","AuthorId","CreatedAt","IsDeleted",$(n '"Body"')='',$(html '"Body"'),$(bytes '"Body"'),$(bytes "$(m '"Body"')") from "WorkItemComments"
+load o_comments "ws uuid, id uuid, task uuid, uid uuid, created timestamptz, deleted bool, empty bool, b1 int, b2 int" <<SQL
+select "TenantId","Id","WorkItemId","AuthorId","CreatedAt","IsDeleted",$(n '"Body"')='',$(bytes '"Body"'),$(bytes "$(m '"Body"')") from "WorkItemComments"
 SQL
 load o_conv "ws uuid, id uuid, type text, project uuid, created timestamptz" <<<'select "TenantId","Id","Type","ProjectId","CreatedAt" from "Conversations"'
 load o_convp "ws uuid, conv uuid, uid uuid" <<<'select "TenantId","ConversationId","UserId" from "ConversationMembers"'
-load o_msgs "ws uuid, id uuid, conv uuid, uid uuid, kind text, deleted bool, sealed bool, files bigint, empty bool, reply bool, created timestamptz, html bool, b1 int, b2 int" <<SQL
+load o_msgs "ws uuid, id uuid, conv uuid, uid uuid, kind text, deleted bool, sealed bool, files bigint, empty bool, reply bool, created timestamptz, b1 int, b2 int, above uuid" <<SQL
 select "TenantId","Id","ConversationId","SenderId","Kind","DeletedAt" is not null, coalesce("Cipher",'')<>'', files, $(n "full_body")='', "ThreadRootId" is not null or "ReplyToId" is not null, "CreatedAt",
-$(html "full_body"), $(bytes "full_body"), $(bytes "$(m "full_body")")
-from (select c.*, f.files, concat_ws(E'\n', nullif(c."Body",''), f.names) full_body from "ChatMessages" c
- left join lateral (select count(*) files, string_agg('[File in the earlier app: '||a."FileName"||']', E'\n' order by a."CreatedAt") names from "ChatAttachments" a where a."MessageId"=c."Id") f on true) x
+$(bytes "full_body"), $(bytes "$(m "full_body")"), coalesce("ThreadRootId","ReplyToId")
+from (select c.*, f.files, concat_ws(E'\n', nullif(case when c."Kind"='Poll' then 'Poll: ' else '' end||c."Body",''), f.names) full_body from "ChatMessages" c
+ left join lateral (select count(*) files, string_agg(case when a."IsVoice" and coalesce(a."Transcript",'')<>'' then '[Voice note in the earlier app: '||a."Transcript"||']' else '[File in the earlier app: '||a."FileName"||']' end, E'\n' order by a."CreatedAt") names from "ChatAttachments" a where a."MessageId"=c."Id") f on true) x
 SQL
-load o_time "ws uuid, id uuid, uid uuid, day date, minutes int, task uuid, project uuid, created timestamptz, html bool, note_h text, note_n int, note2_h text" <<SQL
-select "TenantId","Id","UserId","WorkDate","Minutes",coalesce("TaskId","WorkTaskId"),"ProjectId","CreatedAt",$(html '"Note"'),$(h '"Note"'),length($(n '"Note"')),$(h "$(m '"Note"')") from "TimeEntries"
+NOTE="case when coalesce(\"Note\",'')='' and coalesce(\"MeetingTitle\",'')<>'' then 'Meeting: '||\"MeetingTitle\" else \"Note\" end"
+load o_time "ws uuid, id uuid, uid uuid, day date, minutes int, task uuid, project uuid, created timestamptz, note_h text, note_n int, note2_h text" <<SQL
+select "TenantId","Id","UserId","WorkDate","Minutes",coalesce("TaskId","WorkTaskId"),coalesce("ProjectId",(select w."ScopeProjectId" from "WorkItems" w where w."Id"=coalesce("TaskId","WorkTaskId"))),"CreatedAt",$(h "$NOTE"),length($(n "$NOTE")),$(h "$(m "$NOTE")") from "TimeEntries"
 SQL
-load o_leave "ws uuid, uid uuid, day date, request uuid, deleted bool, note bool" <<<"select \"TenantId\",\"UserId\",\"WorkDate\",\"RequestId\",\"IsDeleted\",$(n '"Note"')<>'' from \"PlannedLeaves\""
-load o_hol "ws uuid, day date, name_h text, long bool" <<<"select \"TenantId\",\"Date\",$(h 'left(btrim("Name"),80)'),length(btrim(\"Name\"))>80 from \"Holidays\""
+load o_leave "ws uuid, uid uuid, day date, request uuid, deleted bool, note bool, bytes int" <<<"select \"TenantId\",\"UserId\",\"WorkDate\",\"RequestId\",\"IsDeleted\",$(n '"Note"')<>'', $(bytes "$(m '"Note"')") from \"PlannedLeaves\""
+load o_hol "ws uuid, day date, name_h text" <<<"select \"TenantId\",\"Date\",$(h '"Name"') from \"Holidays\""
+load o_teams "ws uuid, id uuid, name_h text" <<<"select \"TenantId\",\"Id\",$(h '"Name"') from \"Teams\""
+load o_teamp "ws uuid, team uuid, uid uuid" <<<'select "TenantId","TeamId","UserId" from "TeamMembers"'
 
 # The new app is read through these views; the only things written are temporary tables, which vanish when the connection closes.
 {
@@ -97,9 +98,11 @@ create temp view n_tasks as select t.*, t."WorkspaceId" ws, a.eh assignee_eh, r.
 SQL
 cat <<SQL
 create temp view ws_names as select "Id" id, $(h '"Name"') name_h from "Workspaces";
+create temp view team_names as select "WorkspaceId" ws, "Id" id, $(h '"Name"') name_h from "Teams";
 create temp view n_titles as select "Id" id, $(h '"Title"') title_h from "Tasks";
-create temp view n_text as select id, md5(left(x, n1))=d1 or md5(left(x, n2))=d2 same, x='' empty from (select o.id, o.n1, o.d1, o.n2, o.d2, $(n 't."Description"') x from o_tasks o join "Tasks" t on t."Id"=o.id) y;
+create temp view n_text as select id, md5(left(x, n2))=d2 same, md5(substr(split_part(x,'Firstversion:',2),1,first_n))=first_h first_same, split_part(x,'Resolution:',2) res, split_part(x,'Latestnote:',2) note, split_part(x,'Partof:',2) part from (select o.id, o.n2, o.d2, o.first_h, o.first_n, $(n 't."Description"') x from o_tasks o join "Tasks" t on t."Id"=o.id) y;
 create temp view n_projects as select p.*, p."WorkspaceId" ws, p."CreatedAt">i.at late, $(h 'p."Name"') name_h, $(n 'p."Goal"') goal, l.eh lead_eh from "Projects" p join imp i on i.ws=p."WorkspaceId" left join n_people l on l.mid=p."LeadMemberId";
+create temp view n_notes as select t."Id" id, t."ProjectId" project, $(n 't."Description"') txt from "Tasks" t where t."Title"='Project notes' and not exists (select 1 from o_tasks o where o.id=t."Id");
 create temp view n_check as select c."WorkspaceId" ws, c."TaskId" task, c."Done" done, $(h 'c."Text"') text_h from "ChecklistItems" c;
 create temp view n_hol as select "WorkspaceId" ws, "Date" as day, $(h '"Name"') name_h from "Holidays";
 create temp view n_time as select t.*, t."WorkspaceId" ws, p.eh, t."CreatedAt">i.at late, $(h 't."Note"') note_h from "TimeEntries" t join imp i on i.ws=t."WorkspaceId" left join n_people p on p.mid=t."MemberId";
@@ -110,11 +113,11 @@ cat <<'SQL'
 -- ---------- Workspaces: which came, which stayed behind ----------
 insert into sel select w.id, w.type, i.at from o_ws w join imp i on i.ws=w.id;
 insert into diff
-select null, case when w.deleted then 'expected' when x.live=0 then 'expected' else 'PROBLEM' end, 'workspaces',
-  case when w.deleted then 'workspace deleted in the earlier site, not brought over' when x.live=0 then 'empty workspace, not brought over'
+select null, case when w.deleted then 'expected' when x.live=0 or not x.anyone then 'expected' else 'PROBLEM' end, 'workspaces',
+  case when w.deleted then 'workspace deleted in the earlier site, not brought over' when x.live=0 then 'empty workspace, not brought over' when not x.anyone then 'nobody there could still sign in, not brought over'
        when x.tasks+x.projects>0 then 'workspace with live work was NOT brought over' else 'workspace without projects or tasks was not brought over, but it holds messages, hours, leave or holidays' end,
   left(w.id::text,8)||case when w.deleted or x.live=0 then '' else format(' (%s: projects %s, tasks %s, messages %s, time entries %s, leave days %s, holidays %s)', lower(w.type), x.projects, x.tasks, x.msgs, x.hours, x.days, x.hol) end
-from o_ws w cross join lateral (select *, projects+tasks+msgs+hours+days+hol live from (select
+from o_ws w cross join lateral (select *, projects+tasks+msgs+hours+days+hol live, exists (select 1 from o_people p join o_users u on u.uid=p.uid where p.ws=w.id and p.status='Active' and p.role<>'Guest' and u.on_) anyone from (select
   (select count(*) from o_projects p where p.ws=w.id and not p.deleted) projects, (select count(*) from o_tasks t where t.ws=w.id and not t.deleted) tasks,
   (select count(*) from o_msgs m where m.ws=w.id and not m.deleted and m.kind='User') msgs, (select count(*) from o_time h where h.ws=w.id and h.minutes>0) hours,
   (select count(*) from o_leave l where l.ws=w.id and not l.deleted) days, (select count(*) from o_hol h where h.ws=w.id) hol) y) x
@@ -122,6 +125,8 @@ where not exists (select 1 from imp i where i.ws=w.id);
 insert into diff select w.id, 'PROBLEM', 'workspaces', 'the workspace name is different', left(w.id::text,8) from o_ws w join sel using (type) where sel.ws=w.id and w.type='Organization'
   and not exists (select 1 from ws_names x where x.id=w.id and x.name_h=w.name_h);
 insert into diff select s.ws, 'PROBLEM', 'workspaces', 'nobody in the new workspace is an owner who can sign in', left(s.ws::text,8) from sel s where not exists (select 1 from n_people p where p.ws=s.ws and p.role=3 and p.status<>2);
+
+insert into diff select w.id, case when (n."SuspendedAt" is not null)=(w.status='Suspended') then 'expected' else 'PROBLEM' end, 'workspaces', case when (n."SuspendedAt" is not null)=(w.status='Suspended') then 'was suspended there, so is paused here' else 'suspended in one of the two only' end, left(w.id::text,8) from o_ws w join sel s on s.ws=w.id join "Workspaces" n on n."Id"=w.id where w.status='Suspended' or n."SuspendedAt" is not null;
 
 -- ---------- People ----------
 insert into counts select s.ws, 1, 'people', (select count(*) from o_people p where p.ws=s.ws), (select count(*) from n_people p where p.ws=s.ws) from sel s;
@@ -132,19 +137,29 @@ insert into diff select n.ws, case when n.late or (r.uid is not null and n.statu
   case when n.late then 'joined after the import' when r.uid is null then 'person in the new app who has nothing to do with the earlier workspace' when n.status=2 then 'had left the earlier workspace but is named on work: kept as removed'
        else 'had left the earlier workspace, but can get in to the new one' end, left(coalesce(r.uid,n.mid)::text,8), 1
   from n_people n join sel s on s.ws=n.ws left join named r on r.ws=n.ws and r.eh=n.eh where not exists (select 1 from o_people p join o_users u on u.uid=p.uid where p.ws=n.ws and u.eh=n.eh);
-insert into diff select p.ws, case when p.status<>'Active' and n.status=2 then 'expected' else 'PROBLEM' end, 'people',
-  case when p.status<>'Active' and n.status=2 then 'was suspended there, so is removed here' when p.status='Active' then 'active person is removed in the new app' else 'person suspended there can get in here' end, left(p.uid::text,8)
-  from o_people p join sel s on s.ws=p.ws join o_users u on u.uid=p.uid join n_people n on n.ws=p.ws and n.eh=u.eh where (p.status='Active') <> (n.status<>2) or p.status<>'Active';
+insert into diff select p.ws, case when may.be=(n.status<>2) then 'expected' else 'PROBLEM' end, 'people',
+  case when may.be and n.status=2 then 'active person is removed in the new app' when n.status<>2 then may.why||', but can get in here' when p.role='Guest' then may.why||' (saw only some projects; everyone here sees all): removed here until invited again' else may.why||', so is removed here' end, left(p.uid::text,8)
+  from o_people p join sel s on s.ws=p.ws join o_users u on u.uid=p.uid join n_people n on n.ws=p.ws and n.eh=u.eh
+  cross join lateral (select p.status='Active' and u.on_ and p.role<>'Guest' be, case when p.role='Guest' then 'was a guest there' when p.status<>'Active' then 'was suspended there' else 'account was switched off there' end why) may where not may.be or n.status=2;
 insert into diff select x.ws, case when x.n_role=3 and not x.has_owner then 'expected' else 'PROBLEM' end, 'people', case when x.n_role=3 and not x.has_owner then 'made owner, because the earlier workspace had none' else 'role is different' end, left(x.uid::text,8)
   from (select p.ws, p.uid, n.role n_role, case p.role when 'Owner' then 3 when 'Admin' then 2 when 'Manager' then 1 else 0 end want, exists (select 1 from o_people q where q.ws=p.ws and q.role='Owner') has_owner
         from o_people p join sel s on s.ws=p.ws join o_users u on u.uid=p.uid join n_people n on n.ws=p.ws and n.eh=u.eh) x where n_role<>want;
-insert into diff select p.ws, 'expected', 'people', 'was a guest there; the new app has no guests, so is an ordinary member (sees more than before)', left(p.uid::text,8) from o_people p join sel s on s.ws=p.ws where p.role='Guest';
+-- Whoever cannot sign in here is stepped over, up to the first person who can.
 insert into diff
-with recursive up as (select ws, uid start, boss at, 1 d from o_people where boss is not null union all select u.ws, u.start, p.boss, d+1 from up u join o_people p on p.ws=u.ws and p.uid=u.at where p.boss is not null and u.at<>u.start and d<100)
-select p.ws, case when n.boss is null and exists (select 1 from up where up.ws=p.ws and up.at=up.start) then 'expected' else 'PROBLEM' end, 'people',
-  case when n.boss is null and exists (select 1 from up where up.ws=p.ws and up.at=up.start) then 'reporting line went round in a circle and was cut' else 'reports to somebody else' end, left(p.uid::text,8)
-  from o_people p join sel s on s.ws=p.ws join o_users u on u.uid=p.uid join n_people n on n.ws=p.ws and n.eh=u.eh
-  left join (o_people bp join o_users b on b.uid=bp.uid) on bp.ws=p.ws and bp.uid=p.boss and p.boss<>p.uid left join n_people nb on nb.mid=n.boss where nb.eh is distinct from b.eh;
+with recursive up as (select ws, uid start, boss at, 1 d from o_people where boss is not null and boss<>uid union all select u.ws, u.start, p.boss, d+1 from up u join o_people p on p.ws=u.ws and p.uid=u.at where p.boss is not null and u.at<>u.start and d<100),
+want as (select distinct on (up.ws, up.start) up.ws, up.start, n.eh, up.d from up join o_users u on u.uid=up.at join n_people n on n.ws=up.ws and n.eh=u.eh and n.status<>2 where up.at<>up.start order by up.ws, up.start, up.d)
+select p.ws, v.verdict, 'people', case when v.verdict='PROBLEM' then 'reports to somebody else' when nb.eh is null and w.eh is not null then 'reporting line went round in a circle and was cut' else 'manager cannot sign in any more: reports to the next one up' end, left(p.uid::text,8)
+  from o_people p join sel s on s.ws=p.ws join o_users u on u.uid=p.uid join n_people n on n.ws=p.ws and n.eh=u.eh left join o_users b on b.uid=p.boss and p.boss<>p.uid
+  left join want w on w.ws=p.ws and w.start=p.uid left join n_people nb on nb.mid=n.boss
+  cross join lateral (select case when nb.eh is not distinct from w.eh or (nb.eh is null and exists (select 1 from up where up.ws=p.ws and up.at=up.start and (up.start=p.uid))) then 'expected' else 'PROBLEM' end verdict) v
+  where nb.eh is distinct from b.eh or v.verdict='PROBLEM';
+
+-- ---------- Teams ----------
+insert into counts select s.ws, 11, 'teams', (select count(*) from o_teams t where t.ws=s.ws), (select count(*) from "Teams" t where t."WorkspaceId"=s.ws) from sel s;
+insert into diff select t.ws, 'PROBLEM', 'teams', 'team is missing or has another name', left(t.id::text,8) from o_teams t join sel s on s.ws=t.ws where not exists (select 1 from team_names n where n.ws=t.ws and n.id=t.id and n.name_h=t.name_h);
+insert into diff select x.ws, case when x.gone or x.same and x.c>1 then 'expected' else 'PROBLEM' end, 'teams', case when x.gone then 'cannot sign in any more, so is in no team' when x.same then 'was in more than one team; one is kept' else 'person is in none of their teams' end, left(x.uid::text,8)
+  from (select m.ws, m.uid, count(*) c, bool_or(n.team=m.team) is true same, bool_and(n.status=2) gone from o_teamp m join sel s on s.ws=m.ws join o_users u on u.uid=m.uid join (select a.ws, a.eh, a.status, b."TeamId" team from n_people a join "Members" b on b."Id"=a.mid) n on n.ws=m.ws and n.eh=u.eh
+    where exists (select 1 from o_people p where p.ws=m.ws and p.uid=m.uid) group by m.ws, m.uid) x where x.gone or not x.same or x.c>1;
 
 -- ---------- Projects ----------
 insert into counts select s.ws, 2, 'projects', (select count(*) from o_projects p where p.ws=s.ws and not deleted), (select count(*) from n_projects p where p.ws=s.ws) from sel s;
@@ -154,15 +169,16 @@ insert into diff select p.ws, 'PROBLEM', 'projects', 'project deleted there is i
 insert into diff select n.ws, case when n.late or v.gen then 'expected' else 'PROBLEM' end, 'projects', case when n.late then 'made in the new app after the import' when v.gen then 'new project that holds the work without a project' else 'project that is not in the earlier site' end, left(n."Id"::text,8), 1
   from n_projects n join sel s on s.ws=n.ws cross join lateral (select n."Name"='General work' and exists (select 1 from "Tasks" t where t."ProjectId"=n."Id") and not exists (select 1 from "Tasks" t join o_tasks o on o.id=t."Id" where t."ProjectId"=n."Id" and o.project is not null and not o.project_gone) gen) v
   where not exists (select 1 from o_projects p where p.id=n."Id");
-insert into diff select p.ws, x.verdict, 'projects', x.msg, left(p.id::text,8) from o_projects p join sel s on s.ws=p.ws join n_projects n on n."Id"=p.id and n.ws=p.ws left join o_users l on l.uid=p.lead cross join lateral (values
-  ('PROBLEM','name is different', p.name_h<>n.name_h), ('PROBLEM','start or end date is different', p.st is distinct from n."StartDate" or p.due is distinct from n."EndDate"),
-  ('PROBLEM','hours budget is different', coalesce(p.budget,0)<>coalesce(n."HoursBudget",0)), ('PROBLEM','lead is different', l.eh is distinct from n.lead_eh),
+insert into diff select p.ws, x.verdict, 'projects', x.msg, left(p.id::text,8) from o_projects p join sel s on s.ws=p.ws join n_projects n on n."Id"=p.id and n.ws=p.ws left join o_users l on l.uid=p.lead left join lateral (select bool_or(md5(left(x.txt,p.n2))=p.d2) whole, bool_or(strpos(x.txt,'Startdatethere:'||p.st)>0) start_kept from n_notes x where x.project=p.id) w on true left join n_people op on op.ws=p.ws and op.eh=l.eh left join n_people np on np.mid=n."LeadMemberId" cross join lateral (values
+  ('PROBLEM','name is different', p.name_h<>n.name_h), ('PROBLEM','start or end date is different', p.due is distinct from n."EndDate" or (p.st is distinct from n."StartDate" and not (p.st>p.due and n."StartDate" is null and w.start_kept is true))),
+  ('expected','started after it ended; the start date is only in "Project notes"', p.st>p.due and n."StartDate" is null and w.start_kept),
+  ('PROBLEM','hours budget is different', coalesce(p.budget,0)<>coalesce(n."HoursBudget",0)), ('PROBLEM','lead is different', l.eh is distinct from n.lead_eh and not (op.status=2 and np.role=3 and np.status<>2)), ('expected','the lead can no longer sign in, so the owner leads it', l.eh is distinct from n.lead_eh and op.status=2 and np.role=3 and np.status<>2),
   ('PROBLEM','archived there, open here (or the other way round)', p.archived<>(n."ArchivedAt" is not null)),
-  ('PROBLEM','description is cut short or changed', not p.html and p.n1>0 and md5(left(n.goal,p.n1))<>p.d1 and md5(left(n.goal,p.n2))<>p.d2),
-  ('PROBLEM','description is gone', p.html and n.goal=''), ('expected','description had formatting: compared only that it is there', p.html and n.goal<>''),
-  ('expected','short code changed (at most 8 letters and digits, starting with a letter), so task codes look different', p.key<>n."Key"),
+  ('PROBLEM','description is cut short or changed', p.n2>0 and md5(left(n.goal,p.n2))<>p.d2 and w.whole is not true),
+  ('expected','description is longer than a goal can be: the start is the goal, the whole text is in the task "Project notes"', p.n2>0 and md5(left(n.goal,p.n2))<>p.d2 and w.whole),
+  ('expected','short code changed (at least 2 letters and digits, starting with a letter), so task codes look different', p.key<>n."Key"),
   ('expected','was '||case p.status when 'OnHold' then 'on hold' when 'Completed' then 'completed' else 'cancelled' end||'; the new app only knows open and archived', p.status in ('OnHold','Completed','Cancelled'))) x(verdict,msg,bad) where x.bad and not p.deleted;
-insert into diff select t.ws, 'PROBLEM', 'projects', 'person is no longer in the project team', left(t.project::text,8)||'/'||left(t.uid::text,8) from o_team t join sel s on s.ws=t.ws join o_projects p on p.id=t.project and not p.deleted join o_users u on u.uid=t.uid
+insert into diff select t.ws, case when gone.mid is null then 'PROBLEM' else 'expected' end, 'projects', case when gone.mid is null then 'person is no longer in the project team' else 'cannot sign in any more, so is not in the project team' end, left(t.project::text,8)||'/'||left(t.uid::text,8) from o_team t join sel s on s.ws=t.ws join o_projects p on p.id=t.project and not p.deleted join o_users u on u.uid=t.uid left join n_people gone on gone.ws=t.ws and gone.eh=u.eh and gone.status=2
   where exists (select 1 from n_projects n where n."Id"=t.project) and not exists (select 1 from "ProjectMembers" m join n_people n on n.mid=m."MemberId" where m."ProjectId"=t.project and n.eh=u.eh);
 
 -- ---------- Tasks ----------
@@ -173,9 +189,9 @@ insert into diff select t.ws, v.verdict, 'tasks', v.msg, left(t.id::text,8), cas
          when t.project_gone then 'live ticket is missing: only the project it pointed to was deleted' else 'task missing in the new app' end msg) v
   where not exists (select 1 from n_tasks n where n."Id"=t.id and n.ws=t.ws);
 insert into diff select t.ws, 'PROBLEM', 'tasks', 'task deleted there is in the new app', left(t.id::text,8), 1 from o_tasks t join sel s on s.ws=t.ws join n_tasks n on n."Id"=t.id and n.ws=t.ws where t.deleted;
-insert into diff select n.ws, case when n.late or v.plan then 'expected' else 'PROBLEM' end, 'tasks', case when n.late then 'made in the new app after the import' when v.plan then 'stage plan of a project, now one task with a checklist' else 'task that is not in the earlier site' end, left(n."Id"::text,8), 1
+insert into diff select n.ws, case when n.late or v.plan or v.notes then 'expected' else 'PROBLEM' end, 'tasks', case when n.late then 'made in the new app after the import' when v.plan then 'stage plan of a project, now one task with a checklist' when v.notes then 'long description of a project, now a task "Project notes"' else 'task that is not in the earlier site' end, left(n."Id"::text,8), 1
   from n_tasks n join sel s on s.ws=n.ws cross join lateral (select n."Title"='Project stages' and (select count(*) from o_stages g where g.project=n."ProjectId")=(select count(*) from n_check c where c.task=n."Id") and exists (select 1 from o_stages g where g.project=n."ProjectId")
-    and not exists (select 1 from n_tasks z where z."ProjectId"=n."ProjectId" and z."Title"=n."Title" and z."Id"<n."Id") plan) v
+    and not exists (select 1 from n_tasks z where z."ProjectId"=n."ProjectId" and z."Title"=n."Title" and z."Id"<n."Id") plan, exists (select 1 from n_notes x join o_projects p on p.id=x.project where x.id=n."Id" and ((p.n2>0 and md5(left(x.txt,p.n2))=p.d2) or p.st>p.due)) and (select count(*) from n_notes x where x.project=n."ProjectId")=1 notes) v
   where not exists (select 1 from o_tasks t where t.id=n."Id");
 insert into diff select g.ws, 'PROBLEM', 'tasks', 'stage plan of a project is missing', left(g.project::text,8) from o_stages g join sel s on s.ws=g.ws join o_projects p on p.id=g.project and not p.deleted
   where (g.planned or g.status<>'Pending') and not exists (select 1 from n_tasks n where n."ProjectId"=g.project and n."Title"='Project stages') group by g.ws, g.project;
@@ -184,17 +200,18 @@ insert into diff select g.ws, 'expected', 'tasks', 'project had only an untouche
 -- One line for every field that is not the same. A task changed in the new app since then may differ.
 insert into diff select o.ws, case when n.edited and x.verdict='PROBLEM' then 'expected' else x.verdict end, 'tasks', case when n.edited and x.verdict='PROBLEM' then 'changed in the new app after the import: ' else '' end||x.msg, left(o.id::text,8)
   from o_tasks o join sel s on s.ws=o.ws join n_tasks n on n."Id"=o.id and n.ws=o.ws join n_titles tt on tt.id=o.id join n_text d on d.id=o.id left join o_users a on a.uid=o.assignee left join o_users r on r.uid=o.reporter cross join lateral (values
-  ('PROBLEM','title is different', tt.title_h<>o.title_h), ('PROBLEM','start date is different', o.st is distinct from n."StartDate"), ('PROBLEM','due date is different', o.due is distinct from n."DueDate"),
+  ('PROBLEM','title is different', tt.title_h<>o.title_h), ('PROBLEM','start date is different', o.st is distinct from n."StartDate" and not (o.st>o.due and n."StartDate" is null and strpos(n."Description",'Start date there: '||o.st)>0)), ('expected','started after it was due; the start date is only in the description', o.st>o.due and n."StartDate" is null and strpos(n."Description",'Start date there: '||o.st)>0), ('PROBLEM','due date is different', o.due is distinct from n."DueDate"),
   ('PROBLEM','status is different', o.want<>n."Status"), ('PROBLEM','priority is different', o.prio<>n."Priority"), ('PROBLEM','assignee is different', a.eh is distinct from n.assignee_eh), ('PROBLEM','reporter is different', r.eh is distinct from n.reporter_eh),
   ('PROBLEM','estimate is different', coalesce(o.est,0)<>coalesce(n."EstimateHours",0)), ('PROBLEM','created date is different', o.created<>n."CreatedAt"), ('PROBLEM','completed date is different', o.want=3 and o.done_at is not null and o.done_at is distinct from n."CompletedAt"),
-  ('PROBLEM','is in another project', o.project is not null and not o.project_gone and o.project<>n."ProjectId"), ('PROBLEM','description is cut short or changed', not o.html and o.n1>0 and not d.same), ('PROBLEM','description is gone', o.html and d.empty),
+  ('PROBLEM','is in another project', o.project is not null and not o.project_gone and o.project<>n."ProjectId"), ('PROBLEM','description is cut short or changed', o.n2>0 and not d.same),
   ('PROBLEM','stage, latest note or resolution is missing from the description', (o.stage and strpos(n."Description",'Stage: ')=0) or (o.note and strpos(n."Description",'Latest note: ')=0) or (o.res and strpos(n."Description",'Resolution: ')=0)),
-  ('PROBLEM','resolution note is cut at 1000 characters', o.res_n>1000 and strpos(n."Description",'Resolution: ')>0 and length(split_part(n."Description",'Resolution: ',2))<=1000),
-  ('expected','description had formatting: compared only that it is there', o.html and not d.empty),
+  ('PROBLEM','latest note or resolution is cut short or changed', (o.res and md5(left(d.res,o.res_l))<>o.res_h) or (o.note and md5(left(d.note,o.note_l))<>o.note_h)),
   ('PROBLEM','task number is different', o.type='Task' and o.num<>n."Number"), ('expected','issue, action item or ticket: got a new number', o.type<>'Task' and o.num<>n."Number"),
   ('expected','was on hold; the new app has no such status, shown as to do', o.was='OnHold'), ('expected','was cancelled; now done, with "Cancelled:" in front of the title', o.was='Cancelled'),
-  ('expected','was critical; high is the highest here', o.prio_was='Critical'), ('expected','was a sub-task; now an ordinary task, the link to its parent is lost', o.sub),
-  ('expected','had a time of day on the due date; only the date is kept', o.due_time), ('expected','issue text was rewritten later; the first version is lost', o.first_text)) x(verdict,msg,bad) where x.bad and not o.deleted;
+  ('expected','was critical; high is the highest here', o.prio_was='Critical'), ('PROBLEM','sub-task whose description does not name its parent', o.sub_h is not null and not exists (select 1 from generate_series(1,length(d.part)) k where substr(d.part,k,1)='-' and md5(left(substr(d.part,k+1),o.sub_n))=o.sub_h)),
+  ('expected','was a sub-task; now an ordinary task that names its parent', o.sub_h is not null),
+  ('PROBLEM','time of day on the due date is lost', o.due_time is not null and strpos(n."Description",'Due at '||o.due_time)=0), ('expected','had a time of day on the due date; it is in the description now', o.due_time is not null),
+  ('PROBLEM','first version of the issue text is lost', o.first_h is not null and d.first_same is not true), ('expected','issue text was rewritten later; both versions are in the description', o.first_h is not null)) x(verdict,msg,bad) where x.bad and not o.deleted;
 insert into totals select ws, 'tasks by status', st, sum(o), sum(n) from (
   select o.ws, o.want st, 1 o, 0 n from o_tasks o join sel s on s.ws=o.ws left join n_tasks n on n."Id"=o.id where not o.deleted and not (o.project_gone and n."Id" is null) and n.edited is not true
   union all select n.ws, n."Status", 0, 1 from n_tasks n join sel s on s.ws=n.ws join o_tasks o on o.id=n."Id" where not n.edited) x group by 1,3;
@@ -225,22 +242,22 @@ insert into diff select coalesce(a.ws,b.ws), case when a.id is null and b.late t
   left(coalesce(a.id,b.id)::text,8), case when a.id is null then 1 when b.id is null then -1 else 0 end
   from (select c.*, u.eh, row_number() over (partition by c.task,u.eh,c.created order by c.b1) k from o_comments c join sel s on s.ws=c.ws join o_users u on u.uid=c.uid where not c.deleted and not c.empty and exists (select 1 from n_tasks n where n."Id"=c.task)) a
   full join (select c."WorkspaceId" ws, c."Id" id, c."TaskId" task, p.eh, c."CreatedAt" created, c."CreatedAt">s.at late, octet_length(c."BodyCipher")-45 len, row_number() over (partition by c."TaskId",p.eh,c."CreatedAt" order by octet_length(c."BodyCipher")) k from "Comments" c join sel s on s.ws=c."WorkspaceId" left join n_people p on p.mid=c."AuthorMemberId") b
-  on (a.task,a.eh,a.created,a.k)=(b.task,b.eh,b.created,b.k) where a.id is null or b.id is null or (not a.html and b.len not in (a.b1,a.b2)) or b.len<=0;
+  on (a.task,a.eh,a.created,a.k)=(b.task,b.eh,b.created,b.k) where a.id is null or b.id is null or b.len<>a.b2 or b.len<=0;
 
 -- ---------- Chat ----------
 insert into counts select s.ws, 6, 'conversations', (select count(*) from o_conv c where c.ws=s.ws), (select count(*) from "Conversations" c where c."WorkspaceId"=s.ws) from sel s;
-insert into diff select c.ws, case when x.gone or x.live=0 then 'expected' else 'PROBLEM' end, 'conversations', case when x.gone then 'chat of a deleted project, not brought over' when x.live=0 then 'chat without messages or with nobody left in it, not brought over' else 'chat with messages is missing in the new app' end, left(c.id::text,8), -1
-  from o_conv c join sel s on s.ws=c.ws cross join lateral (select c.type='Project' and not exists (select 1 from o_projects p where p.id=c.project and not p.deleted) gone, (select count(*) from o_msgs m where m.conv=c.id and m.kind='User' and not m.deleted) live) x
+insert into diff select c.ws, case when x.gone or x.live=0 then 'expected' else 'PROBLEM' end, 'conversations', case when x.gone then 'chat of a deleted project, not brought over' when x.live=0 then 'chat without a message that can be read, not brought over' else 'chat with messages is missing in the new app' end, left(c.id::text,8), -1
+  from o_conv c join sel s on s.ws=c.ws cross join lateral (select c.type='Project' and not exists (select 1 from o_projects p where p.id=c.project and not p.deleted) gone, (select count(*) from o_msgs m where m.conv=c.id and m.kind in ('User','Poll') and not m.deleted and not m.sealed) live) x
   where not exists (select 1 from "Conversations" n where n."Id"=c.id and n."WorkspaceId"=c.ws);
 insert into diff select n."WorkspaceId", case when n."CreatedAt">s.at or v.auto then 'expected' else 'PROBLEM' end, 'conversations', case when n."CreatedAt">s.at then 'made in the new app after the import' when v.auto then 'new empty chat for a project that had none' else 'chat that is not in the earlier site' end, left(n."Id"::text,8), 1
   from "Conversations" n join sel s on s.ws=n."WorkspaceId" cross join lateral (select n."ProjectId" is not null and not exists (select 1 from o_conv c where c.project=n."ProjectId") auto) v where not exists (select 1 from o_conv c where c.id=n."Id");
 insert into diff select c.ws, 'PROBLEM', 'conversations', case when (c.type='Direct')<>(n."Kind"=1) then 'chat is of another kind' else 'chat belongs to another project' end, left(c.id::text,8) from o_conv c join sel s on s.ws=c.ws join "Conversations" n on n."Id"=c.id where (c.type='Direct')<>(n."Kind"=1) or (c.type='Project' and c.project is distinct from n."ProjectId");
-insert into diff select p.ws, 'PROBLEM', 'conversations', 'person is no longer in the chat', left(p.conv::text,8)||'/'||left(p.uid::text,8) from o_convp p join sel s on s.ws=p.ws join o_users u on u.uid=p.uid
+insert into diff select p.ws, case when g.mid is null then 'PROBLEM' else 'expected' end, 'conversations', case when g.mid is null then 'person is no longer in the chat' else 'cannot sign in any more, so is not in the chat' end, left(p.conv::text,8)||'/'||left(p.uid::text,8) from o_convp p join sel s on s.ws=p.ws join o_users u on u.uid=p.uid left join n_people g on g.ws=p.ws and g.eh=u.eh and g.status=2
   where exists (select 1 from "Conversations" n where n."Id"=p.conv) and not exists (select 1 from "ConversationMembers" m join n_people n on n.mid=m."MemberId" where m."ConversationId"=p.conv and n.eh=u.eh);
 insert into diff select n."WorkspaceId", 'PROBLEM', 'conversations', 'somebody can read a private chat they were not in', left(n."Id"::text,8) from "Conversations" n join sel s on s.ws=n."WorkspaceId" join o_conv c on c.id=n."Id" and c.type<>'Project' join "ConversationMembers" m on m."ConversationId"=n."Id" join n_people p on p.mid=m."MemberId"
-  where not p.late and not exists (select 1 from o_convp q join o_users u on u.uid=q.uid where q.conv=c.id and u.eh=p.eh);
+  where not p.late and p.status<>2 and not exists (select 1 from o_convp q join o_users u on u.uid=q.uid where q.conv=c.id and u.eh=p.eh);
 insert into counts select s.ws, 7, 'chat messages', (select count(*) from o_msgs m where m.ws=s.ws and not deleted), (select count(*) from "Messages" m where m."WorkspaceId"=s.ws) from sel s;
-insert into msg_state select m.ws, m.id, case when m.deleted then 'deleted there, not brought over' when m.kind='System' then 'line written by the earlier app itself ("... joined"), not brought over' when m.kind='Meeting' then 'meeting card, not brought over' when m.kind='Poll' then 'poll, not brought over'
+insert into msg_state select m.ws, m.id, case when m.deleted then 'deleted there, not brought over' when m.kind='System' then 'line written by the earlier app itself ("... joined"), not brought over' when m.kind='Meeting' then 'meeting card, not brought over'
     when m.sealed then 'locked on the sender''s own device: nobody can move it' when m.empty then 'without any text' when n."Id" is null and c.type='Project' and not exists (select 1 from o_projects p where p.id=c.project and not p.deleted) then 'in the chat of a deleted project'
     when n."Id" is null then 'LOST in a chat that is missing' when m.uid is null then 'LOST because the writer is unknown' end
   from o_msgs m join sel s on s.ws=m.ws left join o_conv c on c.id=m.conv left join "Conversations" n on n."Id"=m.conv;
@@ -250,9 +267,15 @@ insert into diff select coalesce(a.ws,b.ws), case when a.id is null and b.late t
   left(coalesce(a.id,b.id)::text,8), case when a.id is null then 1 when b.id is null then -1 else 0 end
   from (select m.*, u.eh, row_number() over (partition by m.conv,u.eh,m.created order by m.b1) k from o_msgs m join msg_state x on x.id=m.id and x.state is null join o_users u on u.uid=m.uid) a
   full join (select m."WorkspaceId" ws, m."Id" id, m."ConversationId" conv, p.eh, m."CreatedAt" created, m."CreatedAt">s.at late, octet_length(m."BodyCipher")-45 len, row_number() over (partition by m."ConversationId",p.eh,m."CreatedAt" order by octet_length(m."BodyCipher")) k from "Messages" m join sel s on s.ws=m."WorkspaceId" left join n_people p on p.mid=m."AuthorMemberId") b
-  on (a.conv,a.eh,a.created,a.k)=(b.conv,b.eh,b.created,b.k) where a.id is null or b.id is null or (not a.html and b.len not in (a.b1,a.b2)) or (b.len<=0 and not b.late);
-insert into diff select m.ws, 'expected', 'chat messages', x.msg, left(m.id::text,8) from o_msgs m join msg_state z on z.id=m.id and z.state is null cross join lateral (values ('was a reply; now an ordinary message in the same chat', m.reply), ('had a file: only its name came over, the file did not', m.files>0),
-  ('names somebody with "@", and the code behind the name shows in the text', m.b1<>m.b2 and not m.html and exists (select 1 from "Messages" n where n."ConversationId"=m.conv and n."CreatedAt"=m.created and octet_length(n."BodyCipher")-45=m.b1))) x(msg,bad) where x.bad;
+  on (a.conv,a.eh,a.created,a.k)=(b.conv,b.eh,b.created,b.k) where a.id is null or b.id is null or b.len<>a.b2 or (b.len<=0 and not b.late);
+insert into diff select m.ws, 'expected', 'chat messages', x.msg, left(m.id::text,8) from o_msgs m join msg_state z on z.id=m.id and z.state is null cross join lateral (values ('had a file: only its name came over, the file did not', m.files>0), ('was a poll: the question came over, the votes did not', m.kind='Poll')) x(msg,bad) where x.bad;
+-- Answers: threads are one level deep in the new app, so an answer belongs to the topmost message that also came over.
+insert into diff
+with recursive up as (select m.id start, m.above at, 1 d from o_msgs m join msg_state z on z.id=m.above and z.state is null where m.above is not null
+  union all select u.start, m.above, d+1 from up u join o_msgs m on m.id=u.at join msg_state z on z.id=m.above and z.state is null where d<1000),
+top as (select distinct on (start) start, at from up order by start, d desc)
+select m.ws, case when x.same then 'expected' else 'PROBLEM' end, 'chat messages', case when not x.same then 'answer is not under the message it answered' when m.above is null then '' when t.at is null then 'answered a message that did not come over: now an ordinary message' else 'was an answer; now in the thread of the first message' end, left(m.id::text,8)
+  from o_msgs m join msg_state z on z.id=m.id and z.state is null join sel s on s.ws=m.ws left join top t on t.start=m.id left join "Messages" n on n."Id"=m.id cross join lateral (select n."Id" is not null and n."ParentMessageId" is not distinct from t.at same) x where m.above is not null or not x.same;
 
 -- ---------- Hours ----------
 insert into counts select s.ws, 8, 'minutes of work', (select coalesce(sum(minutes),0) from o_time t where t.ws=s.ws), (select coalesce(sum("Minutes"),0) from "TimeEntries" t where t."WorkspaceId"=s.ws) from sel s;
@@ -265,7 +288,7 @@ insert into diff select coalesce(a.ws,b.ws), case when a.id is null and b.late t
       row_number() over (partition by t.ws,u.eh,t.day,t.minutes,t.created order by t.task,t.note_h) k from o_time t join sel s on s.ws=t.ws join o_users u on u.uid=t.uid left join n_tasks k on k."Id"=t.task and exists (select 1 from o_tasks z where z.id=t.task) left join n_projects p on p."Id"=t.project where t.minutes>0) a
   full join (select n.ws, n."Id" id, n.eh, n."Date" as day, n."Minutes" minutes, n."CreatedAt" created, n."TaskId" task, n."ProjectId" project, n.note_h, n.late, row_number() over (partition by n.ws,n.eh,n."Date",n."Minutes",n."CreatedAt" order by n."TaskId",n.note_h) k from n_time n join sel s on s.ws=n.ws) b
   on (a.ws,a.eh,a.day,a.mm,a.created,a.k)=(b.ws,b.eh,b.day,b.minutes,b.created,b.k)
-  where a.id is null or b.id is null or b.task is distinct from a.want_task or b.project is distinct from a.want_project or (not a.html and b.note_h not in (a.note_h,a.note2_h));
+  where a.id is null or b.id is null or b.task is distinct from a.want_task or b.project is distinct from a.want_project or b.note_h<>a.note2_h;
 insert into totals select ws, 'minutes by person', eh, sum(o), sum(n) from (select t.ws, u.eh, t.minutes o, 0 n from o_time t join sel s on s.ws=t.ws join o_users u on u.uid=t.uid union all select n.ws, n.eh, 0, n."Minutes" from n_time n join sel s on s.ws=n.ws where not n.late) x group by 1,3;
 
 -- ---------- Leave and holidays ----------
@@ -276,14 +299,13 @@ insert into diff select o.ws, 'PROBLEM', 'leave days', 'leave day missing', left
 insert into diff select n.ws, case when n.late or x.off then 'expected' else 'PROBLEM' end, 'leave days', case when n.late then 'asked for in the new app after the import' when x.off then 'weekend or holiday between two leave days, now inside one leave' else 'working day is now leave, because days with a gap were joined' end, coalesce(left(u.uid::text,8),'?')||' '||n.day, 1
   from n_days n left join o_users u on u.eh=n.eh cross join lateral (select extract(isodow from n.day)>5 or exists (select 1 from o_hol h where h.ws=n.ws and h.day=n.day) off) x where not exists (select 1 from o_days o where (n.ws,n.eh,n.day)=(o.ws,o.eh,o.day));
 insert into diff select l.ws, 'PROBLEM', 'leave days', 'note written with the leave is lost', left(l.request::text,8) from o_leave l join sel s on s.ws=l.ws join o_users u on u.uid=l.uid where l.note and not l.deleted
-  and not exists (select 1 from "LeaveRequests" n join n_people p on p.mid=n."MemberId" where p.ws=l.ws and p.eh=u.eh and l.day between n."StartDate" and n."EndDate" and (n."ReasonCipher" is not null or n."DecisionNote"<>'')) group by l.ws, l.request;
+  and not exists (select 1 from "LeaveRequests" n join n_people p on p.mid=n."MemberId" where p.ws=l.ws and p.eh=u.eh and l.day between n."StartDate" and n."EndDate" and octet_length(n."ReasonCipher")-45=l.bytes) group by l.ws, l.request;
 insert into diff select l.ws, 'expected', 'leave days', 'cancelled there, not brought over', left(l.uid::text,8)||' '||l.day from o_leave l join sel s on s.ws=l.ws where l.deleted;
 insert into counts select s.ws, 10, 'holidays', (select count(*) from o_hol h where h.ws=s.ws), (select count(*) from n_hol h where h.ws=s.ws) from sel s;
 insert into diff select x.ws, 'expected', 'holidays', 'same day and name for more than one region, kept once', x.day::text, 1-x.c from (select ws, day, name_h, count(*) c from o_hol group by 1,2,3) x join sel s on s.ws=x.ws where x.c>1;
 insert into diff select o.ws, 'PROBLEM', 'holidays', 'holiday missing (or another name)', o.day::text, -1 from (select distinct ws, day, name_h from o_hol) o join sel s on s.ws=o.ws where not exists (select 1 from n_hol n where (n.ws,n.day,n.name_h)=(o.ws,o.day,o.name_h));
 insert into diff select n.ws, 'PROBLEM', 'holidays', 'holiday that is not in the earlier site (fine if somebody added it since)', n.day::text, count(*)-(case when o.day is null then 0 else 1 end)
   from n_hol n join sel s on s.ws=n.ws left join (select distinct ws, day, name_h from o_hol) o on (n.ws,n.day,n.name_h)=(o.ws,o.day,o.name_h) group by n.ws, n.day, n.name_h, o.day having o.day is null or count(*)>1;
-insert into diff select h.ws, 'expected', 'holidays', 'name was longer than 80 letters, shortened', h.day::text from o_hol h join sel s on s.ws=h.ws where h.long;
 
 -- ---------- Every count must be explained by the lines above; totals must be equal ----------
 insert into diff select c.ws, 'PROBLEM', c.label, format('%s there, %s here, and the reasons found explain only %s of the difference', c.o, c.n, coalesce(d.x,0)), '' from counts c left join (select ws, label, sum(delta) x from diff group by 1,2) d using (ws,label) where c.o+coalesce(d.x,0)<>c.n;
@@ -307,7 +329,7 @@ SQL
 
 # ---------- Old tables with rows that have no place in the new app ----------
 # Compared above, or the settings behind it.
-DONE="Tenants TenantMembers Users Projects ProjectMembers WorkItems WorkflowStatuses ProjectStages TimeEntries PlannedLeaves Holidays WorkItemComments Conversations ConversationMembers ChatMessages ChecklistItems TaskDependencies"
+DONE="Tenants TenantMembers Users Projects ProjectMembers WorkItems WorkflowStatuses ProjectStages TimeEntries PlannedLeaves Holidays WorkItemComments Conversations ConversationMembers ChatMessages ChecklistItems TaskDependencies Teams TeamMembers"
 # The earlier app's own machinery: sign-ins, keys, queues, logs, caches, read marks. Nobody typed these.
 OWN="__EFMigrationsHistory RefreshTokens UserSessions UserLogins MfaRecoveryCodes PasswordHistories PasskeyChallenges PasskeyCredentials DeviceLoginRequests StepUpGrants SessionApprovals DataProtectionKeys IdempotencyRecords
  PushSubscriptions EmailLogs EmailSuppressions Plans PlanFeatures FeatureFlags PlatformSettings Subscriptions InvoiceSequences Notifications NotificationPreferences NotificationMutes NotificationTunings WorkspaceNotificationDefaults
@@ -326,7 +348,7 @@ SQL
 about() { case $1 in
   Attachments|WorkItemAttachments) echo "files on projects and tasks (the files themselves are on the earlier site's disk, not in the database)";; ChatAttachments) echo "files and voice notes in chat (same; only the names came over)";;
   Documents|DocumentVersions|DocumentSections|DocumentFiles) echo "the document library";; Notes) echo "personal and shared notes";; Reminders) echo "reminders";; Milestones) echo "milestones of projects";; Sprints) echo "sprints";;
-  Teams|TeamMembers) echo "teams (the new app has teams, the importer doesn't fill them)";; ProjectGroups) echo "groups that projects were sorted into";; Labels|TaskLabels) echo "labels on tasks";; CustomField*) echo "extra fields on tasks";;
+  ProjectGroups) echo "groups that projects were sorted into";; Labels|TaskLabels) echo "labels on tasks";; CustomField*) echo "extra fields on tasks";;
   ChatReactions) echo "reactions to messages";; ChatPolls|ChatPollVotes) echo "polls in chat";; ChatSavedMessages|ChatScheduledMessages) echo "saved or planned messages";; ProjectMeetings|WorkspaceMeetings|WorkspaceMeetingAttendees|Meeting*) echo "meetings, minutes and who came";;
   Activities|TaskChanges|StageIssueEvents|DueDateChanges|AuditLogs) echo "history: who changed what and when";; Vault*) echo "the password vault";; Support*|Desk*) echo "customer support tickets and chats";; Release*|Test*) echo "releases and test runs";;
   Approval*) echo "approvals";; Attendance*|TimesheetApprovals) echo "attendance and approved timesheets";; TaskRecurrences|TaskOccurrences) echo "repeating tasks";; TaskWatchers) echo "who follows a task";; Ai*|Agent*) echo "assistant chats, memories and suggestions";;
