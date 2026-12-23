@@ -198,6 +198,7 @@ WorkspaceEndpoints.Map(app);
 WorkEndpoints.Map(app);
 TimeEndpoints.Map(app);
 PeopleEndpoints.Map(app);
+LeaveEndpoints.Map(app);
 InsightEndpoints.Map(app);
 ExtrasEndpoints.Map(app);
 FileEndpoints.Map(app);
