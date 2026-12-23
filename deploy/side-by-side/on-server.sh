@@ -76,6 +76,26 @@ meet() { # the Google client for calls: the earlier site's own, else KEY=VALUE l
 }
 bare() { local v=${1%$'\r'}; v=${v#[\"\']}; printf '%s' "${v%[\"\']}"; } # without quotes around it
 
+scanner() { # the address of the virus scanner on standard input (empty: off); restarts the app only if it changed
+  extras; cd "$NEW"; docker compose up -d --no-deps pt2-api
+  for _ in $(seq 30); do old exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && { echo "The app is healthy."; return; }; sleep 3; done
+  echo "The app does not answer yet. Its log: Logs Explorer, container pt2-pt2-api-1" >&2; exit 1
+}
+
+scanner_test() { # calls the scanner as the app does: with this server's own Google identity, never a stored key
+  local url token test out
+  url=$(grep '^Files__ScannerUrl=' "$NEW/api.env" | tail -1 | cut -d= -f2-)
+  token=$(curl -fsS -m 10 -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=$url")
+  call() { curl -sS -m 125 -K <(printf 'header = "Authorization: Bearer %s"\n' "$token") "$@"; }
+  echo "Waking it (about 30 seconds the first time)..."; call --retry 3 --retry-all-errors -f "$url/ready"
+  # The standard harmless test text, put together here so that no scanner stops at this script.
+  # shellcheck disable=SC2016
+  test='X5O!P%@AP[4\PZX54(P^)7CC)7}$'"EICAR-STANDARD-""ANTIVIRUS-TEST-FILE"'!$H+H*'
+  out=$(printf '%s' "$test" | call -X POST -T - "$url/scan"); echo "Virus test file: $out"; grep -q '"result":"found"' <<<"$out" || exit 1
+  out=$(head -c 40000000 /dev/zero | call --http2 -X POST -T - "$url/scan"); echo "A plain 40 MB file: $out"; grep -q '"result":"clean"' <<<"$out" || exit 1
+  out=$(curl -s -m 60 -o /dev/null -w '%{http_code}' "$url/ready"); echo "Without permission: HTTP $out"; [ "$out" = 403 ] || [ "$out" = 401 ] || { echo "The scanner answers strangers. Check its permissions." >&2; exit 1; }
+}
+
 free_mb() { df -Pm / | awk 'NR==2{print $4}'; }
 
 trim() { # trim <name part> <keep>: removes older release images that no container uses. They stay in Google's registry.
@@ -133,6 +153,6 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
 }
 
 case "$1" in
-  settings) settings;; extras) extras;; meet) meet;; clean) clean;; start) start;; publish) publish;;
+  settings) settings;; extras) extras;; meet) meet;; scanner) scanner;; scanner-test) scanner_test;; clean) clean;; start) start;; publish) publish;;
   off) publish off; cd "$NEW" && docker compose --profile site stop; echo "The new app is off. Its data is kept.";;
 esac
