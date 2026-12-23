@@ -136,7 +136,7 @@ public static partial class CallEndpoints
             db.Messages.Add(msg);
             conv.Members.First(m => m.MemberId == me.Id).LastReadAt = DateTimeOffset.UtcNow;
             var author = await db.Members.Where(m => m.Id == me.Id).Select(m => m.User!.Name).FirstAsync(ct);
-            var where = conv.Kind == ConversationKind.Project ? " in " + (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? "a project") : "";
+            var where = conv.Kind == ConversationKind.Project ? " in " + (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? PeopleEndpoints.GroupName(conv)) : "";
             foreach (var m in conv.Members.Where(m => m.MemberId != me.Id))
                 await notify.NotifyAsync(m.MemberId, "message", $"{author} started a call{where}", "", $"/messages?c={id}", ct: ct);
             await db.SaveChangesAsync(ct);

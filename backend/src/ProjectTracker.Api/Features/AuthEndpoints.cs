@@ -87,8 +87,11 @@ public static class AuthEndpoints
                         await db.SaveChangesAsync(ct);
                     }
                 }
-                member = memberships.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId) ?? waiting.OrderBy(m => m.CreatedAt).FirstOrDefault()
-                         ?? memberships.OrderBy(m => m.CreatedAt).First();
+                // A paused workspace opens nothing, so it is only the last choice.
+                var ids = memberships.Select(m => m.WorkspaceId).ToList();
+                var paused = await db.Workspaces.Where(w => ids.Contains(w.Id) && w.SuspendedAt != null).Select(w => w.Id).ToListAsync(ct);
+                member = memberships.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId)
+                         ?? memberships.OrderBy(m => paused.Contains(m.WorkspaceId)).ThenBy(m => !waiting.Contains(m)).ThenBy(m => m.CreatedAt).First();
                 tenant.Set(member.WorkspaceId);
                 audit.Log(user!.Id, "auth.signed_in", "Member", member.Id);
                 await db.SaveChangesAsync(ct);

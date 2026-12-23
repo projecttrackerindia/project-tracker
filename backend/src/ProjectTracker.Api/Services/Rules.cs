@@ -121,6 +121,8 @@ public sealed class ApprovalRouter(AppDbContext db, TimeProvider clock)
         // No manager in the chart: the owner, then any admin. An owner with no one above approves their own.
         return members.Where(m => m.Id != requester.Id && m.Role >= MemberRole.Admin)
                    .OrderByDescending(m => m.Role).FirstOrDefault()
+               // The owner hasn't signed in yet: it waits for them, instead of people approving their own.
+               ?? (requester.Role == MemberRole.Owner ? null : await db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Invited && m.Role == MemberRole.Owner).FirstOrDefaultAsync(ct))
                ?? requester;
     }
 

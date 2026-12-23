@@ -172,7 +172,8 @@ public sealed class Notifier(AppDbContext db, EmailOutbox outbox, IConfiguration
             RecipientMemberId = recipientMemberId, Kind = kind, Title = title, Body = body, Link = link,
         });
         if (!email) return;
-        var to = await db.Members.AsNoTracking().Where(m => m.Id == recipientMemberId)
+        // Someone who hasn't joined yet (or has left) gets the notice in the app only.
+        var to = await db.Members.AsNoTracking().Where(m => m.Id == recipientMemberId && m.Status == MemberStatus.Active)
             .Select(m => m.User!.Email).FirstOrDefaultAsync(ct);
         if (to is null) return;
         outbox.Queue(to, title, EmailTemplates.Notification(kind, title, body, AppUrl + link));
