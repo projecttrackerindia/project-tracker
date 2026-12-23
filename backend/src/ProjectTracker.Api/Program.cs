@@ -164,6 +164,14 @@ if (args is ["import-earlier", ..])
     return;
 }
 
+// "link-subtasks check|run": after that import, turns "Part of: ..." in the text of a task into a real sub-task, then exits.
+if (args is ["link-subtasks", ..])
+{
+    await using var source = Npgsql.NpgsqlDataSource.Create(config.GetConnectionString("Default")!);
+    Environment.ExitCode = await new SubtaskLinks(source, args.ElementAtOrDefault(1) == "run", Console.WriteLine).RunAsync(default) ? 0 : 1;
+    return;
+}
+
 if (config.GetValue("Database:AutoMigrate", false))
 {
     using var scope = app.Services.CreateScope();

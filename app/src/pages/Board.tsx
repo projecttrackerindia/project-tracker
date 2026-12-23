@@ -8,6 +8,7 @@ import { ShowMore } from '../lists'
 import { Page } from '../Shell'
 import type { Member, Project, Task, TaskStatus } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Pill } from '../ui'
+import { LabelChips, useLabels, useSaveTask } from '../task-parts'
 import { byOrder, MAX_EACH, putTask, type TaskGroups } from '../tasklist'
 import { FilterBar, ProjectMissing, ProjectStrip, STATUSES, useSizes, useTaskFilters, useWorkHeader } from './Tasks'
 
@@ -27,6 +28,7 @@ export default function Board() {
   const put = (t: Task, was: Task) => setData(l => l && putTask(l, t, 'status', was, undefined, byOrder))
   const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
   const { run } = useAction()
+  const save = useSaveTask(), labels = useLabels()
   const create = useCreate()
   const { id, project, missing, header } = useWorkHeader('board', projects, data)
   const [drag, setDrag] = useState<Drag | null>(null)
@@ -50,7 +52,7 @@ export default function Board() {
     setData(l => l && putTask({ ...l, groups: l.groups.map(g => ({ ...g, items: g.items.map(x => ({ ...x, sortOrder: order.get(x.id) ?? x.sortOrder })) })) }, soon, 'status', t, undefined, byOrder))
     run(async () => {
       try {
-        const u = await patch<Task>(`/tasks/${taskId}`, { status, sortOrder: order.get(taskId) })
+        const u = await save(taskId, { status, sortOrder: order.get(taskId) })
         put(u, soon)
       } catch (e) { put(t, soon); throw e }
       await Promise.all([...order].filter(([k]) => k !== taskId).map(([k, sortOrder]) => patch(`/tasks/${k}`, { sortOrder }).catch(() => {})))
@@ -119,7 +121,7 @@ export default function Board() {
               {STATUSES.map(s => {
                 const all = (tasks ?? []).filter(t => t.status === s).sort(byOrder), items = drag ? all.filter(t => t.id !== drag.id) : all
                 const gap = drag?.status === s ? <div key="gap" className="landing" style={{ height: drag.h }} /> : null
-                const cards = items.map(t => <article key={t.id} data-card="" className={'task-card' + (t.canEdit ? '' : ' fixed')} onPointerDown={t.canEdit ? e => press(e, t) : undefined}><Card t={t} who={byId(t.assigneeMemberId)} menu={t.canEdit ? menu(t) : <span className="card-menu" />} showProject={!id} /></article>)
+                const cards = items.map(t => <article key={t.id} data-card="" className={'task-card' + (t.canEdit ? '' : ' fixed')} onPointerDown={t.canEdit ? e => press(e, t) : undefined}><Card t={t} labels={<LabelChips labels={labels.of(t.labels)} />} who={byId(t.assigneeMemberId)} menu={t.canEdit ? menu(t) : <span className="card-menu" />} showProject={!id} /></article>)
                 if (gap) cards.splice(Math.min(drag!.at, cards.length), 0, gap)
                 return (
                   <section key={s} data-status={s} aria-label={STATUS_LABEL[s]} className={'column' + (gap ? ' over' : '')}>
@@ -135,19 +137,20 @@ export default function Board() {
               })}
             </div>)}
       </>}
-      {drag && held && <div ref={ghost} className="task-card ghost" aria-hidden="true" style={{ width: drag.w }}><Card t={held} who={byId(held.assigneeMemberId)} menu={<span className="card-menu" />} showProject={!id} /></div>}
+      {drag && held && <div ref={ghost} className="task-card ghost" aria-hidden="true" style={{ width: drag.w }}><Card t={held} labels={<LabelChips labels={labels.of(held.labels)} />} who={byId(held.assigneeMemberId)} menu={<span className="card-menu" />} showProject={!id} /></div>}
     </Page>
   )
 }
 
-function Card({ t, who, menu, showProject }: { t: Task; who?: Member; menu: React.ReactNode; showProject: boolean }) {
+function Card({ t, who, menu, showProject, labels }: { t: Task; labels: React.ReactNode; who?: Member; menu: React.ReactNode; showProject: boolean }) {
   const due = dueLabel(t)
   return <>
     <div className="card-top"><span className="dot-sq" style={{ background: t.projectColor }} aria-hidden="true" /><span className="card-key" title={t.projectName}>{t.key}{showProject && ` · ${t.projectName}`}</span>{menu}</div>
     <Link to={`/tasks/${t.id}`} className="card-title" draggable={false}>{t.title}</Link>
+    {t.parentTitle && <span className="part-of"><Icon name="under" size={13} />{t.parentTitle}</span>}{labels}
     <div className="card-foot">
       {t.status !== 'Done' && t.dueDate && <Pill tone={due.tone}>{due.text}</Pill>}{t.priority === 'High' && t.status !== 'Done' && <Pill tone="outline">High</Pill>}
-      <span className="card-end">{t.checklistTotal > 0 && <span className="small muted">{t.checklistDone}/{t.checklistTotal}</span>}{t.loggedHours > 0 && <span className="small muted hours">{hrs(t.loggedHours)}</span>}
+      <span className="card-end">{t.repeats && <span className="small muted sign" title="Repeats"><Icon name="repeat" size={14} /></span>}{t.subtasksTotal > 0 && <span className="small muted sign" title={`${t.subtasksDone} of ${t.subtasksTotal} sub-tasks done`}><Icon name="under" size={13} />{t.subtasksDone}/{t.subtasksTotal}</span>}{t.checklistTotal > 0 && <span className="small muted">{t.checklistDone}/{t.checklistTotal}</span>}{t.loggedHours > 0 && <span className="small muted hours">{hrs(t.loggedHours)}</span>}
         {who ? <Avatar name={who.name} color={who.avatarColor} size={28} /> : <span className="no-one" title="No one yet"><Icon name="user" size={13} /></span>}</span>
     </div>
   </>

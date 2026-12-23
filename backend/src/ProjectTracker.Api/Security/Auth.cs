@@ -181,6 +181,7 @@ public sealed class CurrentMemberMiddleware(RequestDelegate next)
             {
                 current.Member = member;
                 current.UserId = uid;
+                tenant.Act(member.Id);
                 current.Workspace = row!.Workspace;
                 await Services.Viewer.LoadAsync(db, tenant, member, row.Workspace, clock, ctx.RequestAborted);
             }

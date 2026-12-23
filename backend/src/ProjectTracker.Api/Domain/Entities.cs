@@ -182,6 +182,13 @@ public class TaskItem : ITenantOwned
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<ChecklistItem> Checklist { get; set; } = [];
+    /// <summary>The bigger task this is a part of: one level deep, in the same project.</summary>
+    public Guid? ParentTaskId { get; set; }
+    /// <summary>Set for tasks of a repeating series, for as long as it repeats.</summary>
+    public Guid? RepeatId { get; set; }
+    /// <summary>Deleted tasks leave every query and are kept for 30 days, so they can be brought back.</summary>
+    public DateTimeOffset? DeletedAt { get; set; }
+    public Guid? DeletedByMemberId { get; set; }
 }
 
 public class TaskDependency : ITenantOwned
@@ -210,6 +217,7 @@ public class Comment : ITenantOwned
     /// <summary>Encrypted with the workspace data key (AES-256-GCM).</summary>
     public required byte[] BodyCipher { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? EditedAt { get; set; }
 }
 
 public class TimeEntry : ITenantOwned

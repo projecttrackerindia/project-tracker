@@ -32,15 +32,24 @@ export interface Task {
   estimateHours: number | null; loggedHours: number; checklistDone: number; checklistTotal: number; isLate: boolean
   daysLate: number; sortOrder: number; completedAt: string | null
   createdByMemberId: string; /** The server's own rule: assignee, creator, project lead, leads and admins. */ canEdit: boolean
+  /** The bigger task it is part of. */ parentTaskId: string | null; parentTitle: string | null; subtasksDone: number; subtasksTotal: number
+  /** One of a repeating series. */ repeats: boolean; /** Ids of its labels. */ labels: string[]
 }
 export interface ChecklistItem { id: string; text: string; done: boolean; sortOrder: number }
-export interface Comment { id: string; authorMemberId: string; body: string; createdAt: string }
+export interface Comment { id: string; authorMemberId: string; body: string; createdAt: string; editedAt: string | null; canDelete: boolean }
 export interface TimeLog { id: string; memberId: string; date: string; hours: number; note: string; source: 'Timer' | 'Manual' }
 export interface Dependency { taskId: string; key: string; title: string; status: TaskStatus; direction: 'NeedsFirst' | 'WaitingOnThis' }
 export interface TaskDetail {
   task: Task; createdByMemberId: string; checklist: ChecklistItem[]; comments: Comment[]; timeLog: TimeLog[]
   dependencies: Dependency[]; canEdit: boolean; canDelete: boolean; canAssign: boolean; /** Unfinished tasks it waits for in projects this person can't see. */ hiddenBlockers: number
+  subtasks: Task[]; hoursWithSubtasks: number; repeat: Repeat | null
 }
+export interface Repeat { every: 'Day' | 'Week' | 'Month'; /** Monday = 1 ... Sunday = 64. */ days: number; /** 0: the last work day. */ monthDay: number; leadDays: number; next: string }
+export interface Label { id: string; name: string; color: string }
+/** Who changed what. People are ids, projects and tasks are names. */
+export interface TaskEvent { id: number; /** Null: the app did it. */ memberId: string | null; field: string; old: string; new: string; at: string }
+export interface TaskHistory { items: TaskEvent[]; more: boolean; createdByMemberId: string; createdAt: string }
+export interface DeletedTask { id: string; key: string; title: string; deletedAt: string; deletedByMemberId: string | null; daysLeft: number; subtasks: number; canRestore: boolean }
 
 export interface Timer { taskId: string; taskTitle: string; projectName: string; startedAt: string }
 /** One logged entry; day 0 is Monday. Only sent for your own week. */

@@ -11,6 +11,10 @@ public class TenantContext
     public bool HasTenant => WorkspaceId != Guid.Empty;
     public void Set(Guid workspaceId) { if (workspaceId != WorkspaceId) Hide([], []); WorkspaceId = workspaceId; }
 
+    /// <summary>Who is making this change, for the history of tasks. Null in background jobs.</summary>
+    public Guid? Actor { get; private set; }
+    public void Act(Guid memberId) => Actor = memberId;
+
     /// <summary>Projects (and their chats) the person asking may not see. Every query leaves them out. Empty in background jobs.</summary>
     public Guid[] HiddenProjects { get; private set; } = [];
     public Guid[] HiddenChats { get; private set; } = [];
@@ -35,6 +39,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
     public DbSet<TaskDependency> TaskDependencies => Set<TaskDependency>();
     public DbSet<ChecklistItem> ChecklistItems => Set<ChecklistItem>();
+    public DbSet<TaskEvent> TaskEvents => Set<TaskEvent>();
+    public DbSet<TaskRepeat> TaskRepeats => Set<TaskRepeat>();
+    public DbSet<Label> Labels => Set<Label>();
+    public DbSet<TaskLabel> TaskLabels => Set<TaskLabel>();
     public DbSet<Comment> Comments => Set<Comment>();
     public DbSet<TimeEntry> TimeEntries => Set<TimeEntry>();
     public DbSet<RunningTimer> RunningTimers => Set<RunningTimer>();
@@ -137,6 +145,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<TaskDependency>().HasIndex(x => x.DependsOnTaskId);
 
         b.AddPresence();
+        b.AddTaskExtras();
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))
@@ -151,15 +160,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<Project>().HasQueryFilter(Visible, e => !HiddenProjects.Contains(e.Id));
         b.Entity<ProjectMember>().HasQueryFilter(Visible, e => !HiddenProjects.Contains(e.ProjectId));
         b.Entity<TaskItem>().HasQueryFilter(Visible, e => !HiddenProjects.Contains(e.ProjectId));
+        b.Entity<TaskItem>().HasQueryFilter(Deleted, e => e.DeletedAt == null);
+        b.Entity<TaskRepeat>().HasQueryFilter(Visible, e => !HiddenProjects.Contains(e.ProjectId));
         b.Entity<Conversation>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.Id));
         b.Entity<ConversationMember>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
         b.Entity<Message>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
         b.Entity<Attachment>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
     }
 
-    private const string Visible = "visible";
+    private const string Visible = "visible", Deleted = "deleted";
     /// <summary>For <c>IgnoreQueryFilters(AppDbContext.AlsoHidden)</c>: this workspace's rows, team-only ones included.</summary>
     public static readonly string[] AlsoHidden = [Visible];
+
+    /// <summary>For the list of deleted tasks and bringing them back. What the person may not see stays hidden.</summary>
+    public static readonly string[] AlsoDeleted = [Deleted];
 
     private void ApplyTenantFilter<T>(ModelBuilder b) where T : class, ITenantOwned =>
         b.Entity<T>().HasQueryFilter("workspace", e => e.WorkspaceId == CurrentWorkspaceId);
@@ -176,12 +190,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
                 && entry.Entity.WorkspaceId != tenant.WorkspaceId)
                 throw new InvalidOperationException("Cross-workspace write blocked.");
         }
-        foreach (var entry in ChangeTracker.Entries<TaskItem>().Where(e => e.State == EntityState.Modified))
+        foreach (var entry in ChangeTracker.Entries<TaskItem>().Where(e => e.State == EntityState.Modified).ToList())
         {
             entry.Entity.UpdatedAt = DateTimeOffset.UtcNow;
             if (entry.Entity.Status == TaskStatus.Done && entry.Entity.CompletedAt is null)
                 entry.Entity.CompletedAt = DateTimeOffset.UtcNow;
             if (entry.Entity.Status != TaskStatus.Done) entry.Entity.CompletedAt = null;
+            TaskEvents.AddRange(Services.TaskHistory.Of(entry, tenant.Actor));
         }
         return base.SaveChangesAsync(cancellationToken);
     }

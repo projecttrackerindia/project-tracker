@@ -58,6 +58,7 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         insert into "TenantMembers" ("TenantId", "UserId", "Role") values (id(4), id(12), 'Owner'), (id(5), id(12), 'Owner');
         insert into "PlannedLeaves" ("TenantId", "UserId", "RequestId", "WorkDate") values (id(4), id(12), id(7), '2026-11-02'); insert into "Holidays" values (id(5), '2026-11-03', 'Anniversary');
         insert into "WorkItemComments" ("TenantId", "WorkItemId", "AuthorId", "Body") values (id(2), id(31), id(12), 'Ask @[Olga One](00000000-0000-0000-0000-000000000011) about Dictionary<int,string>'), (id(2), id(33), id(11), 'nobody can read this');
+        insert into "WorkItems" ("Id", "TenantId", "ProjectId", "Number", "Title", "ReporterId", "ParentTaskId") values (id(61), id(2), id(22), 20, 'Big', id(11), null), (id(62), id(2), id(22), 21, 'Part', id(11), id(61)), (id(63), id(2), id(22), 22, 'Part of a part', id(11), id(62));
         insert into "ChecklistItems" values (id(2), id(31), 'Second', true, 2), (id(2), id(31), 'First', false, 1);
         insert into "TaskDependencies" values (id(2), id(31), id(32)), (id(2), id(31), id(33));
         insert into "TimeEntries" ("TenantId", "UserId", "TaskId", "WorkDate", "Minutes") values (id(2), id(12), id(31), '2026-10-06', 90), (id(2), id(15), id(33), '2026-10-06', 30), (id(2), id(12), id(31), '2026-10-07', 0);
@@ -130,7 +131,7 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         await ImportAsync(write: true);
         Task<(int, int, int)> Count() => DbAsync(async db => (await db.Workspaces.CountAsync(), await db.Tasks.IgnoreQueryFilters().CountAsync(), await db.Members.IgnoreQueryFilters().CountAsync()));
         var first = await Count();
-        Assert.Equal((4, 8, 8), first); // tasks: 5 of Alpha, its stage plan and project notes, 1 of Mark's
+        Assert.Equal((4, 11, 8), first); // tasks: 8 of Alpha, its stage plan and project notes, 1 of Mark's
         Assert.Equal(4, (await ImportAsync(write: true)).Count(l => l.EndsWith("already here, skipped.")));
         Assert.Equal(first, await Count());
     }
@@ -147,10 +148,12 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         await Body(await own.GetAsync("/api/projects")); // the session that was open keeps working
 
         var tasks = (await Body(await mark.GetAsync("/api/tasks"))).EnumerateArray().ToDictionary(t => t.GetProperty("title").GetString()!);
-        Assert.Equal(["Bug", "Cancelled: Drop", "Loose", "Project notes", "Project stages", "Ticket", "Write"], tasks.Keys.Order());
+        Assert.Equal(["Big", "Bug", "Cancelled: Drop", "Loose", "Part", "Part of a part", "Project notes", "Project stages", "Ticket", "Write"], tasks.Keys.Order());
         Assert.Equal("LAUNCHSITE-7", tasks["Write"].GetProperty("key").GetString());
         Assert.Equal("Use List<string>\n\nStart date there: 2026-11-05, after the due date.", tasks["Write"].GetProperty("description").GetString());
         Assert.Contains("A long story. The end.", tasks["Project notes"].GetProperty("description").GetString());
+        Assert.Equal((Id(61), ""), (tasks["Part"].GetProperty("parentTaskId").GetGuid(), tasks["Part"].GetProperty("description").GetString()));
+        Assert.Equal((System.Text.Json.JsonValueKind.Null, "Part of: LAUNCHSITE-21 Part"), (tasks["Part of a part"].GetProperty("parentTaskId").ValueKind, tasks["Part of a part"].GetProperty("description").GetString())); // one level deep
         Assert.Equal("General work", tasks["Ticket"].GetProperty("projectName").GetString()); // only the project it pointed to is gone
         await Body(await mark.PatchAsJsonAsync($"/api/tasks/{Id(31)}", new { title = "Write it" })); // dates the wrong way round would block this
         var task = await Body(await mark.GetAsync($"/api/tasks/{Id(31)}"));
@@ -178,6 +181,40 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         var people = (await Body(await olga.GetAsync("/api/members"))).EnumerateArray().ToDictionary(m => m.GetProperty("email").GetString()!);
         Assert.Equal(["mark@example.com", "olga@example.com"], people.Keys.Order()); // not the guest, the suspended or the one who left
         Assert.Equal(people["olga@example.com"].GetProperty("id").GetGuid(), people["mark@example.com"].GetProperty("reportsToMemberId").GetGuid()); // past the suspended manager
+    }
+
+    /// <summary>What was imported before sub-tasks existed has them as a line of text.</summary>
+    [Fact]
+    public async Task Lines_of_text_become_real_sub_tasks_only_where_key_and_title_match()
+    {
+        await ImportAsync(write: true);
+        async Task<List<string>> LinkAsync(bool write)
+        {
+            await using var db = NpgsqlDataSource.Create(ApiFactory.ConnectionString); var lines = new List<string>();
+            Assert.True(await new SubtaskLinks(db, write, lines.Add).RunAsync(default), string.Join("\n", lines));
+            return lines;
+        }
+        Task Write(int task, string text) => DbAsync(db => db.Tasks.IgnoreQueryFilters().Where(t => t.Id == Id(task)).ExecuteUpdateAsync(s => s.SetProperty(t => t.Description, text).SetProperty(t => t.ParentTaskId, (Guid?)null)));
+        Task<Dictionary<Guid, (Guid?, string)>> Read() => DbAsync(async db => (await db.Tasks.IgnoreQueryFilters().AsNoTracking().ToListAsync()).ToDictionary(t => t.Id, t => (t.ParentTaskId, t.Description)));
+        await Write(62, "Use two\n\nlines\n\nPart of: LAUNCHSITE-20 Big\n\nDue at 10:00.");
+        await Write(63, "Part of: LAUNCHSITE-21 Part");             // of something that becomes a sub-task itself
+        await Write(31, "Part of: LAUNCHSITE-8 Drop");              // cancelled there, so its title here starts with that
+        await Write(32, "We talked about it. Part of: LAUNCHSITE-20 Big"); // not a line of its own
+        await Write(34, "Part of: LAUNCHSITE-20 Bigger");           // renamed since
+        await Write(36, "Part of: LAUNCHSITE-20 Big");              // another workspace
+        var before = await Read();
+        var said = await LinkAsync(write: false);
+        Assert.Equal("CHECK, nothing was changed: 2 sub-tasks would be linked, 3 left as they are.", said[^1]);
+        Assert.Equal(before, await Read());
+
+        Assert.Equal("DONE: 2 sub-tasks linked, 3 left as they are.", (await LinkAsync(write: true))[^1]);
+        var after = await Read();
+        Assert.Equal((Id(61), "Use two\n\nlines\n\nDue at 10:00."), after[Id(62)]);
+        Assert.Equal((Id(32), ""), after[Id(31)]);
+        foreach (var same in new[] { 61, 63, 32, 34, 36 }) Assert.Equal(before[Id(same)], after[Id(same)]);
+        Assert.Equal(2, await DbAsync(db => db.TaskEvents.IgnoreQueryFilters().CountAsync(e => e.Field == "parent" && e.MemberId == null)));
+        Assert.StartsWith("DONE: 0 sub-tasks linked", (await LinkAsync(write: true))[^1]); // again: nothing left
+        Assert.Equal(after, await Read());
     }
 
     [Fact]

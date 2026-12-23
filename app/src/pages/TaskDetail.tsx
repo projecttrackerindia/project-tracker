@@ -6,9 +6,10 @@ import { DatePicker, Dot, Menu, NumberField, Segmented, Select, useConfirm } fro
 import { addDays, ago, changed, dueLabel, firstName, fmtDate, hrs, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { Page } from '../Shell'
 import { Face } from '../presence'
+import { CommentMenu, DeleteRepeatModal, History, LabelChips, LabelPick, MoveModal, PartOfModal, RepeatModal, repeatText, SubRow, Subtasks, useLabels, useSaveTask, useUndoDelete } from '../task-parts'
 import type { Priority, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
 import { Avatar, Empty, ErrorState, Field, Icon, Modal, Pill, Section } from '../ui'
-import { inOrder, STATUS_OPTIONS, STATUSES, useAssignees } from './Tasks'
+import { DuePick, inOrder, STATUS_OPTIONS, STATUSES, useAssignees } from './Tasks'
 
 /** A new page for each task, so nothing typed for one task shows up on the next. */
 export default function TaskDetail() {
@@ -30,34 +31,43 @@ function TaskPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(false)
   const [logOpen, setLogOpen] = useState(false)
   const [help, setHelp] = useState<Help | null>(null)
+  const [ask, setAsk] = useState<'repeat' | 'move' | 'part' | 'delete' | null>(null)
+  const save = useSaveTask(), undo = useUndoDelete(), toast = useToast()
   const [saved, setSaved] = useState(false)
   const turn = useRef(0)
   useEffect(() => { if (saved) { const t = setTimeout(() => setSaved(false), 2500); return () => clearTimeout(t) } }, [saved])
 
   const order = useMemo(() => [...(siblings ?? [])].sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || inOrder(a, b)), [siblings])
   if (!d) return <Page back={{ to: '/tasks', label: 'Tasks' }} title={error ? 'Task' : undefined} subtitle={'\u00a0'}>
-    {error?.status === 404 ? <Empty title="This task isn't here any more" action={<Link to="/tasks" className="btn">All tasks</Link>}>It may have been deleted.</Empty> : error ? <ErrorState error={error} retry={reload} />
+    {error?.status === 404 ? <Empty title="This task isn't here any more" action={<Link to="/tasks" className="btn">All tasks</Link>}>It may have been deleted. Deleted tasks are kept for 30 days in the project's menu.</Empty> : error ? <ErrorState error={error} retry={reload} />
       : <div className="task-page" aria-busy="true" aria-label="Loading"><div className="stack"><div className="skeleton" /><div className="skeleton" style={{ minHeight: 180 }} /></div><div className="skeleton" style={{ minHeight: 440 }} /></div>}</Page>
   const t = d.task, can = d.canEdit, due = dueLabel(t), who = byId(t.assigneeMemberId)
   const running = timer?.taskId === t.id, mine = t.assigneeMemberId === me?.memberId
   const at = order.findIndex(x => x.id === t.id), before = order[at - 1], after = at >= 0 ? order[at + 1] : undefined
 
   /** Shows the change at once, saves it, and puts it back if the server says no. */
-  const update = (body: Record<string, unknown>, look: Partial<Task> = {}) => {
+  const update = async (body: Record<string, unknown>, look: Partial<Task> = {}) => {
+    if (t.repeats && ['title', 'description', 'assigneeMemberId', 'clearAssignee', 'priority', 'estimateHours'].some(k => k in body)
+      && await confirm({ title: 'Change later ones too?', body: 'This task repeats. The ones still to come can get this change as well.', confirm: 'This and later ones', cancel: 'Only this one' })) body = { ...body, alsoLater: true }
     const n = ++turn.current
     return run(async () => {
       setData(x => (x ? { ...x, task: { ...x.task, ...look } } : x)); setSaved(false)
-      try { const u = await patch<Task>(`/tasks/${t.id}`, body); if (n === turn.current) setData(x => (x ? { ...x, task: u } : x)); setSaved(true); return true }
+      try { const u = await save(t.id, body); if (n === turn.current) setData(x => (x ? { ...x, task: u } : x)); setSaved(true); return true }
       catch (e) { setData(x => (x ? { ...x, task: t } : x)); throw e }
     })
   }
   const setStatus = (status: TaskStatus) => update({ status }, { status })
   const start = () => run(async () => { setTimer(await post<Timer>('/timer/start', { taskId: t.id })); reload() }, timer && !running ? `Timer started. The one on “${timer.taskTitle}” was stopped and saved.` : 'Timer started.')
   const stop = () => run(async () => { await post('/timer/stop'); setTimer(null); reload() }, 'Timer stopped and time logged.')
-  const remove = async () => {
-    if (await confirm({ title: 'Delete this task?', body: 'Its checklist and comments go too. Hours already logged on it are kept.', confirm: 'Delete', danger: true }))
-      run(async () => { await del(`/tasks/${t.id}`); nav(`/tasks?project=${t.projectId}`, { replace: true }) }, 'Task deleted.')
-  }
+  const remove = (later = false) => run(async () => {
+    await del(`/tasks/${t.id}${later ? '?later=true' : ''}`); nav(t.parentTaskId ? `/tasks/${t.parentTaskId}` : `/tasks?project=${t.projectId}`, { replace: true }); changed()
+    toast(t.subtasksTotal ? 'Task and its sub-tasks deleted.' : 'Task deleted.', false, { label: 'Undo', onClick: () => undo(t.id) })
+  })
+  const copy = () => run(async () => { const c = await post<Task>(`/tasks/${t.id}/duplicate`); changed(); toast('Copied.', false, { label: 'Open the copy', to: `/tasks/${c.id}` }) })
+  const sub = (x: Task, body: Record<string, unknown>, look: Partial<Task>) => run(async () => {
+    const put = (n: Task) => setData(o => o && { ...o, subtasks: o.subtasks.map(y => (y.id === x.id ? n : y)) })
+    put({ ...x, ...look }); try { put(await save(x.id, body)); reload() } catch (e) { put(x); throw e }
+  })
 
   return (
     <Page back={{ to: `/tasks?project=${t.projectId}`, label: t.projectName }} title={t.title}
@@ -72,7 +82,11 @@ function TaskPage({ id }: { id: string }) {
           can && !mine && { label: 'Assign to me', icon: 'user', onClick: () => update({ assigneeMemberId: me?.memberId }, { assigneeMemberId: me?.memberId ?? null }) },
           { label: 'See it on the board', icon: 'board', to: `/board?project=${t.projectId}` },
           { label: 'Project chat', icon: 'chat', to: `/messages?p=${t.projectId}` },
-          d.canDelete && { label: 'Delete task', icon: 'trash', danger: true, onClick: remove },
+          can && !t.parentTaskId && !d.subtasks.length && { label: d.repeat ? 'Change the repeat' : 'Repeat', icon: 'repeat', onClick: () => setAsk('repeat') },
+          can && !t.parentTaskId && !d.subtasks.length && !t.repeats && { label: 'Make it a sub-task', icon: 'under', onClick: () => setAsk('part') },
+          { label: 'Duplicate', icon: 'copy', onClick: copy },
+          can && { label: 'Move to another project', icon: 'folder', onClick: () => setAsk('move') },
+          d.canDelete && { label: 'Delete task', icon: 'trash', danger: true, onClick: () => (t.repeats ? setAsk('delete') : remove()) },
         ]} />
         <span className="step-links hide-phone">
           {before ? <Link to={`/tasks/${before.id}`} className="icon-btn big" aria-label="Previous task" title={`Previous: ${before.title}`}><Icon name="left" /></Link> : <span className="icon-btn big off" aria-hidden="true"><Icon name="left" /></span>}
@@ -87,8 +101,13 @@ function TaskPage({ id }: { id: string }) {
                 : can ? <button type="button" className="add-text" onClick={() => setEditing(true)}>Add details, links or notes</button> : <p className="muted flat">No details yet.</p>}
           </Section>
           <Checklist d={d} setData={setData} reload={reload} action={assistant && can && <button type="button" className="text-btn" onClick={() => setHelp('steps')}><Icon name="spark" size={15} />Suggest steps</button>} />
+          <Subtasks d={d} reload={reload} row={x => <SubRow key={x.id} t={x} onDone={done => sub(x, { status: done ? 'Done' : 'ToDo' }, { status: done ? 'Done' : 'ToDo' })}
+            due={<DuePick t={x} can={x.canEdit} onChange={v => sub(x, v ? { dueDate: v } : { clearDueDate: true }, { dueDate: v || null, isLate: !!v && v < todayIso() })} />}
+            who={x.canEdit ? <Select className="pick-who" align="end" label={`Assignee of ${x.title}`} value={x.assigneeMemberId ?? ''} options={people} onChange={v => sub(x, v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })} />
+              : <span className="pick-who">{byId(x.assigneeMemberId) ? <Avatar name={byId(x.assigneeMemberId)!.name} color={byId(x.assigneeMemberId)!.avatarColor} /> : <span className="no-one" title="No one yet"><Icon name="user" size={13} /></span>}</span>} />} />
           <Comments d={d} setData={setData} action={assistant && d.comments.length > 2 && <button type="button" className="text-btn" onClick={() => setHelp('summary')}><Icon name="spark" size={15} />Summarise</button>} />
           <TimeLogged d={d} reload={reload} onLog={() => setLogOpen(true)} />
+          <History taskId={t.id} version={JSON.stringify([t, d.repeat])} />
         </div>
 
         <aside className="stack task-side" aria-label="Properties">
@@ -101,11 +120,14 @@ function TaskPage({ id }: { id: string }) {
               <Prop name="Priority" plain>{() => can ? <Segmented<Priority> label="Priority" value={t.priority} onChange={priority => update({ priority }, { priority })} options={[{ value: 'Low', label: 'Low' }, { value: 'Normal', label: 'Normal' }, { value: 'High', label: 'High' }]} /> : t.priority}</Prop>
               <Prop name="Start date">{id => can ? <DatePicker id={id} small value={t.startDate ?? ''} onChange={s => { const late = s && t.dueDate && t.dueDate < s ? { dueDate: s } : {}; update(s ? { startDate: s, ...late } : { clearStartDate: true }, { startDate: s || null, ...late }) }} /> : fmtDate(t.startDate)}</Prop>
               <Prop name="Due date">{id => can ? <DatePicker id={id} small value={t.dueDate ?? ''} min={t.startDate ?? undefined} from={t.startDate ?? undefined} onChange={v => update(v ? { dueDate: v } : { clearDueDate: true }, { dueDate: v || null })} /> : t.dueDate ? fmtDate(t.dueDate) : 'No date'}</Prop>
+              {(d.repeat || (can && !t.parentTaskId && !d.subtasks.length)) && <Prop name="Repeat">{id => can ? <button id={id} type="button" className="label-btn" onClick={() => setAsk('repeat')}>{d.repeat ? <><Icon name="repeat" size={15} />{repeatText(d.repeat)}</> : <span className="muted">Doesn't repeat</span>}</button> : repeatText(d.repeat!)}</Prop>}
               <Prop name="Estimate">{id => can ? <Estimate id={id} value={t.estimateHours} onSave={h => update({ estimateHours: h }, { estimateHours: h || null })} /> : t.estimateHours ? hrs(t.estimateHours) : 'None'}</Prop>
+              <Prop name="Labels">{id => can ? <LabelPick id={id} taskId={t.id} value={t.labels} onChange={labels => setData(x => x && { ...x, task: { ...x.task, labels } })} /> : <LabelsShown ids={t.labels} />}</Prop>
+              {t.parentTaskId && <Prop name="Part of" plain>{() => <><Link to={`/tasks/${t.parentTaskId}`} className="prop-link"><Icon name="under" size={15} />{t.parentTitle}</Link>{can && <button type="button" className="tiny-btn" aria-label="Make it a task of its own" title="Make it a task of its own" onClick={() => update({ clearParent: true }, { parentTaskId: null, parentTitle: null })}><Icon name="x" size={15} /></button>}</>}</Prop>}
               <Prop name="Project" plain>{() => <Link to={`/tasks?project=${t.projectId}`} className="prop-link"><Dot color={t.projectColor} />{t.projectName}</Link>}</Prop>
             </dl>
             <div className="prop-time">
-              <div className="spread"><span><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}</span>{t.status !== 'Done' && t.dueDate && <Pill tone={due.tone === 'sand' ? 'outline' : due.tone}>{due.text}</Pill>}</div>
+              <div className="spread"><span><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}{d.hoursWithSubtasks > t.loggedHours && <span className="muted"> · {hrs(d.hoursWithSubtasks)} with sub-tasks</span>}</span>{t.status !== 'Done' && t.dueDate && <Pill tone={due.tone === 'sand' ? 'outline' : due.tone}>{due.text}</Pill>}</div>
               {t.estimateHours ? <div className="tline-bar" aria-hidden="true"><span className={t.loggedHours > t.estimateHours ? 'coral' : 'lavender'} style={{ width: `${Math.min(100, (t.loggedHours / t.estimateHours) * 100)}%` }} /></div> : null}
             </div>
             {can && (t.status === 'Done' ? <button type="button" className="btn ghost" onClick={() => setStatus('ToDo')}>Open it again</button> : <button type="button" className="btn" onClick={() => setStatus('Done')}><Icon name="check" />Mark done</button>)}
@@ -114,11 +136,17 @@ function TaskPage({ id }: { id: string }) {
         </aside>
       </div>
 
+      {ask === 'repeat' && <RepeatModal d={d} onClose={() => setAsk(null)} onSaved={reload} />}
+      {ask === 'move' && <MoveModal t={t} onClose={() => setAsk(null)} onMoved={reload} />}
+      {ask === 'part' && <PartOfModal t={t} siblings={siblings ?? []} onClose={() => setAsk(null)} onSave={v => update({ parentTaskId: v }).then(reload)} />}
+      {ask === 'delete' && <DeleteRepeatModal onClose={() => setAsk(null)} onPick={later => { setAsk(null); remove(later) }} />}
       {help && <TaskHelper taskId={t.id} help={help} hasDescription={!!t.description} onClose={() => setHelp(null)} onSaved={reload} />}
       {logOpen && <LogTimeModal taskId={t.id} onClose={() => setLogOpen(false)} onSaved={reload} />}
     </Page>
   )
 }
+
+function LabelsShown({ ids }: { ids: string[] }) { const { of } = useLabels(); return ids.length ? <LabelChips labels={of(ids)} max={10} /> : <>None</> }
 
 function Prop({ name, plain, children }: { name: string; plain?: boolean; children: (id: string) => ReactNode }) {
   const id = useId()
@@ -175,6 +203,7 @@ function Checklist({ d, setData, reload, action }: { d: Detail; setData: SetDeta
             put(l => l.map(i => (i.id === c.id ? { ...i, done: v } : i)))
             run(async () => { try { await patch(`/checklist/${c.id}`, { done: v }) } catch (err) { reload(); throw err } })
           }} /><span>{c.text}</span></label>
+          {d.canEdit && !c.done && !d.task.parentTaskId && !d.repeat && <button type="button" className="tiny-btn" aria-label={`Make “${c.text}” a sub-task`} title="Make this a sub-task" onClick={() => run(async () => { await post('/tasks', { projectId: d.task.projectId, parentTaskId: d.task.id, title: c.text }); await del(`/checklist/${c.id}`); reload() }, 'It is a sub-task now, so it can have a person and a date.')}><Icon name="under" size={15} /></button>}
           {d.canEdit && <button type="button" className="tiny-btn" aria-label={`Remove ${c.text}`} title="Remove" onClick={() => { put(l => l.filter(i => i.id !== c.id)); run(async () => { try { await del(`/checklist/${c.id}`) } catch (err) { reload(); throw err } }) }}><Icon name="x" size={15} /></button>}
         </li>))}</ul>}
       {n === 0 && !d.canEdit && <p className="muted flat">No steps.</p>}
@@ -190,11 +219,21 @@ function Comments({ d, setData, action }: { d: Detail; setData: SetDetail; actio
   const { byId } = useDirectory()
   const { run, busy } = useAction()
   const [text, setText] = useState('')
+  const { me } = useAuth()
+  const confirm = useConfirm()
+  const [fix, setFix] = useState<{ id: string; body: string } | null>(null)
+  const put = (list: (c: Detail['comments']) => Detail['comments']) => setData(x => (x ? { ...x, comments: list(x.comments) } : x))
+  const saveFix = () => { if (!fix?.body.trim() || busy) return; run(async () => { const c = await patch<Detail['comments'][0]>(`/comments/${fix.id}`, { body: fix.body }); put(l => l.map(x => (x.id === c.id ? c : x))); setFix(null) }) }
+  const drop = async (id: string) => { if (await confirm({ title: 'Delete this comment?', body: "It can't be brought back.", confirm: 'Delete', danger: true })) run(async () => { await del(`/comments/${id}`); put(l => l.filter(x => x.id !== id)) }, 'Comment deleted.') }
   const send = () => { if (!text.trim() || busy) return; run(async () => { const c = await post<Detail['comments'][0]>(`/tasks/${d.task.id}/comments`, { body: text }); setData(x => (x ? { ...x, comments: [...x.comments, c] } : x)); setText('') }) }
   return (
     <Section title={d.comments.length ? `Comments ${d.comments.length}` : 'Comments'} white action={action}>
       {d.comments.length > 0 && <div className="talk">{d.comments.map(c => { const a = byId(c.authorMemberId); return (
-        <div key={c.id} className="said"><Avatar name={a?.name} color={a?.avatarColor} /><div><div><b>{a?.name ?? 'Someone who left'}</b> <span className="small muted">{ago(c.createdAt)}</span></div><div className="msg-body"><Links text={c.body} /></div></div></div>) })}</div>}
+        <div key={c.id} className="said"><Avatar name={a?.name} color={a?.avatarColor} /><div><div><b>{a?.name ?? 'Someone who left'}</b> <span className="small muted">{ago(c.createdAt)}{c.editedAt && ' · edited'}</span></div>
+          {fix?.id === c.id ? <form className="stack fix" onSubmit={e => { e.preventDefault(); saveFix() }}><textarea className="textarea short" value={fix.body} aria-label="Change your comment" maxLength={4000} autoFocus onChange={e => setFix({ id: c.id, body: e.target.value })} onKeyDown={e => { if (e.key === 'Escape') setFix(null); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveFix() } }} />
+            <div className="form-end"><button type="button" className="btn small ghost" onClick={() => setFix(null)}>Cancel</button><button className="btn small" disabled={busy || !fix.body.trim()}>Save</button></div></form>
+            : <div className="msg-body"><Links text={c.body} /></div>}</div>
+          {c.canDelete && fix?.id !== c.id && <CommentMenu mine={c.authorMemberId === me?.memberId} onEdit={() => setFix({ id: c.id, body: c.body })} onDelete={() => drop(c.id)} />}</div>) })}</div>}
       <form className="composer" onSubmit={e => { e.preventDefault(); send() }}>
         <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Write a comment, or @ and a first name to tell someone" aria-label="Write a comment" maxLength={4000} rows={1} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send() } }} />
         <button className="btn small" disabled={!text.trim() || busy}><Icon name="send" size={16} />Send</button>

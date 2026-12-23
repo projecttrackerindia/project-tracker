@@ -171,6 +171,7 @@ public static class InsightEndpoints
                 profile = new { user.Name, user.Email, user.CreatedAt, member = WorkspaceEndpoints.ToDto(me.Member!, true) },
                 tasksAssigned = await db.Tasks.AsNoTracking().Where(t => t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id)
                     .Select(t => new { t.Id, t.Title, status = t.Status.ToString(), t.DueDate, t.CreatedAt }).ToListAsync(ct),
+                taskChanges = await db.TaskEvents.AsNoTracking().Where(e => e.MemberId == me.Id && db.Tasks.Any(t => t.Id == e.TaskId)).OrderByDescending(e => e.Id).Take(5000).Select(e => new { e.TaskId, e.Field, e.At }).ToListAsync(ct),
                 timeEntries = await db.TimeEntries.AsNoTracking().Where(e => e.MemberId == me.Id).OrderBy(e => e.Date)
                     .Select(e => new { e.Date, e.Minutes, e.Note, source = e.Source.ToString(), e.TaskId }).ToListAsync(ct),
                 timesheets = await db.Timesheets.AsNoTracking().Where(s => s.MemberId == me.Id).ToListAsync(ct),
