@@ -1,7 +1,10 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { afterSignIn, AuthProvider, DirectoryProvider, ThemeProvider, ToastProvider, useAuth } from './lib'
 import { AiProvider } from './ai'
+import { ConfirmProvider } from './controls'
+import { CreateProvider, useCreate } from './popups'
+import { Layout } from './Shell'
 import { Loading } from './ui'
 
 const SignIn = lazy(() => import('./pages/SignIn'))
@@ -11,8 +14,8 @@ const MyWork = lazy(() => import('./pages/MyWork'))
 const Tasks = lazy(() => import('./pages/Tasks'))
 const Board = lazy(() => import('./pages/Board'))
 const TaskDetail = lazy(() => import('./pages/TaskDetail'))
-const NewTask = lazy(() => import('./pages/Create').then(m => ({ default: m.NewTask })))
-const NewProject = lazy(() => import('./pages/Create').then(m => ({ default: m.NewProject })))
+const Projects = lazy(() => import('./pages/Projects'))
+const Calendar = lazy(() => import('./pages/Calendar'))
 const Time = lazy(() => import('./pages/Time'))
 const TimesheetReview = lazy(() => import('./pages/Time').then(m => ({ default: m.TimesheetReview })))
 const Messages = lazy(() => import('./pages/Messages'))
@@ -39,7 +42,18 @@ function SignedIn({ children }: { children: ReactNode }) {
   if (!ready) return <div className="main"><Loading rows={2} /></div>
   if (!me) return <Navigate to={`/sign-in?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
   if (paused && !loc.pathname.startsWith('/admin')) return <Paused />
-  return <DirectoryProvider><ThemeProvider><AiProvider>{children}</AiProvider></ThemeProvider></DirectoryProvider>
+  return <DirectoryProvider><ThemeProvider><AiProvider><CreateProvider>{children}</CreateProvider></AiProvider></ThemeProvider></DirectoryProvider>
+}
+
+/** Old links to the create pages open the list with the popup over it. */
+function CreateLink({ kind }: { kind: 'task' | 'project' }) {
+  const create = useCreate(), nav = useNavigate(), [params] = useSearchParams()
+  useEffect(() => {
+    const project = params.get('project') ?? undefined
+    if (kind === 'task') { create.task({ projectId: project }); nav(`/tasks${project ? `?project=${project}` : ''}`, { replace: true }) } else { create.project(); nav('/projects', { replace: true }) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  return null
 }
 
 function SignedOut({ children }: { children: ReactNode }) {
@@ -48,25 +62,31 @@ function SignedOut({ children }: { children: ReactNode }) {
   return me ? <Navigate to={afterSignIn.path} replace /> : <>{children}</>
 }
 
+/** Fetches the main pages while nothing else is happening, so a click on the menu shows them at once. */
+const warm = () => { for (const load of [() => import('./pages/Tasks'), () => import('./pages/Projects'), () => import('./pages/Calendar'), () => import('./pages/MyWork'), () => import('./pages/Time'), () => import('./pages/Board'), () => import('./pages/TaskDetail'), () => import('./pages/Messages'), () => import('./pages/Leave'), () => import('./pages/Report'), () => import('./pages/Settings')]) load().catch(() => {}) }
+
 export default function App() {
+  useEffect(() => { const t = setTimeout(warm, 1500); return () => clearTimeout(t) }, [])
   return (
     <BrowserRouter>
-      <ToastProvider>
+      <ToastProvider><ConfirmProvider>
         <AuthProvider>
           <Suspense fallback={<div className="main"><Loading rows={2} /></div>}>
             <Routes>
               <Route path="/sign-in" element={<SignedOut><SignIn /></SignedOut>} />
               <Route path="/sign-up" element={<SignedOut><SignIn initial="signup" /></SignedOut>} />
               <Route path="/legal/:doc" element={<Legal />} />
-              <Route path="/*" element={<SignedIn><Routes>
+              <Route path="/*" element={<SignedIn><Routes><Route element={<Layout />}>
                 <Route index element={<Home />} />
                 <Route path="welcome" element={<Welcome />} />
                 <Route path="my-work" element={<MyWork />} />
                 <Route path="tasks" element={<Tasks />} />
-                <Route path="tasks/new" element={<NewTask />} />
+                <Route path="tasks/new" element={<CreateLink kind="task" />} />
                 <Route path="tasks/:id" element={<TaskDetail />} />
                 <Route path="board" element={<Board />} />
-                <Route path="projects/new" element={<NewProject />} />
+                <Route path="projects" element={<Projects />} />
+                <Route path="projects/new" element={<CreateLink kind="project" />} />
+                <Route path="calendar" element={<Calendar />} />
                 <Route path="time" element={<Time />} />
                 <Route path="time/review" element={<TimesheetReview />} />
                 <Route path="messages" element={<Messages />} />
@@ -85,11 +105,11 @@ export default function App() {
                 <Route path="holidays" element={<Holidays />} />
                 <Route path="help" element={<Help />} />
                 <Route path="*" element={<NotFound />} />
-              </Routes></SignedIn>} />
+              </Route></Routes></SignedIn>} />
             </Routes>
           </Suspense>
         </AuthProvider>
-      </ToastProvider>
+      </ConfirmProvider></ToastProvider>
     </BrowserRouter>
   )
 }

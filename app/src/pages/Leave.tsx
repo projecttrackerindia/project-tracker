@@ -86,10 +86,10 @@ export default function Leave() {
   )
 }
 
-function RequestModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+export function RequestModal({ day, onClose, onDone }: { day?: string; onClose: () => void; onDone: () => void }) {
   const [type, setType] = useState<LeaveT['type']>('Leave')
-  const [start, setStart] = useState(todayIso())
-  const [end, setEnd] = useState(todayIso())
+  const [start, setStart] = useState(day ?? todayIso())
+  const [end, setEnd] = useState(day ?? todayIso())
   const [reason, setReason] = useState('')
   const { run, busy } = useAction()
   return (

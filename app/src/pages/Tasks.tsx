@@ -201,33 +201,3 @@ function ProjectActions({ project, onChanged }: { project: Project; onChanged: (
   </>
 }
 
-export function TaskForm({ initial, projects, onSubmit, busy, submitLabel }: {
-  initial: Partial<Task>; projects: Project[]; busy: boolean; submitLabel: string
-  onSubmit: (v: { projectId: string; title: string; description: string; priority: string; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null; estimateHours: number | null }) => void
-}) {
-  const { members } = useDirectory()
-  const [v, setV] = useState({
-    projectId: initial.projectId ?? projects[0]?.id ?? '', title: initial.title ?? '', description: initial.description ?? '',
-    priority: initial.priority ?? 'Normal', assigneeMemberId: initial.assigneeMemberId ?? '', startDate: initial.startDate ?? '',
-    dueDate: initial.dueDate ?? '', estimateHours: initial.estimateHours?.toString() ?? '',
-  })
-  const up = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setV(x => ({ ...x, [k]: e.target.value }))
-  return (
-    <form className="stack" style={{ gap: 16 }} onSubmit={e => {
-      e.preventDefault()
-      onSubmit({ ...v, assigneeMemberId: v.assigneeMemberId || null, startDate: v.startDate || null, dueDate: v.dueDate || null, estimateHours: v.estimateHours ? Number(v.estimateHours) : null })
-    }}>
-      <Field label="What needs doing?">{id => <input id={id} className="input" value={v.title} onChange={up('title')} required maxLength={200} autoFocus placeholder="e.g. Add UPI payment option" />}</Field>
-      <div className="form-grid">
-        <Field label="Project">{id => <select id={id} className="select" value={v.projectId} onChange={up('projectId')} required>{projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>
-        <Field label="Who's doing it">{id => <select id={id} className="select" value={v.assigneeMemberId} onChange={up('assigneeMemberId')}><option value="">No one yet</option>{members.map(m => <option key={m.id} value={m.id}>{m.name}{m.status === 'Invited' ? ' (invited)' : ''}</option>)}</select>}</Field>
-        <Field label="Start">{id => <input id={id} type="date" className="input" value={v.startDate} onChange={up('startDate')} />}</Field>
-        <Field label="Due">{id => <input id={id} type="date" className="input" value={v.dueDate} onChange={up('dueDate')} min={v.startDate || undefined} />}</Field>
-        <Field label="Estimate (hours)">{id => <input id={id} type="number" min="0.5" step="0.5" max="1000" className="input" value={v.estimateHours} onChange={up('estimateHours')} />}</Field>
-        <Field label="Priority">{id => <select id={id} className="select" value={v.priority} onChange={up('priority')}><option>Low</option><option>Normal</option><option>High</option></select>}</Field>
-      </div>
-      <Field label="Details" hint="Optional. Links, acceptance notes, anything that helps.">{id => <textarea id={id} className="textarea" value={v.description} onChange={up('description')} maxLength={5000} />}</Field>
-      <button className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy}>{submitLabel}</button>
-    </form>
-  )
-}

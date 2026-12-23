@@ -1,0 +1,160 @@
+import { createContext, lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { post, put } from './api'
+import { useAi } from './ai'
+import { Checkbox, DatePicker, Dot, NumberField, Segmented, Select } from './controls'
+import { changed, isLead, useAction, useAuth, useData, useDirectory, useToast } from './lib'
+import type { Priority, Project, Task } from './types'
+import { Avatar, Empty, Field, Icon, Loading, Modal } from './ui'
+
+const LogTimeModal = lazy(() => import('./pages/TaskDetail').then(m => ({ default: m.LogTimeModal })))
+const RequestModal = lazy(() => import('./pages/Leave').then(m => ({ default: m.RequestModal })))
+
+/* ---------------- Create anything, from any page ---------------- */
+interface Create { task: (start?: Partial<Task>) => void; project: () => void; time: (taskId?: string) => void; leave: (day?: string) => void }
+const Ctx = createContext<Create>(null!)
+/** Opens the create popups over the current page: create.task({ projectId, dueDate }), create.project(), create.time(), create.leave(). */
+export const useCreate = () => useContext(Ctx)
+type Open = { kind: 'task'; start: Partial<Task> } | { kind: 'project' } | { kind: 'time'; taskId?: string } | { kind: 'leave'; day?: string }
+export function CreateProvider({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState<Open | null>(null)
+  const value = useMemo<Create>(() => ({
+    task: start => setOpen({ kind: 'task', start: start ?? {} }), project: () => setOpen({ kind: 'project' }),
+    time: taskId => setOpen({ kind: 'time', taskId }), leave: day => setOpen({ kind: 'leave', day }),
+  }), [])
+  const close = () => setOpen(null)
+  return <Ctx.Provider value={value}>{children}
+    {open?.kind === 'task' && <NewTaskModal start={open.start} onClose={close} onNeedProject={() => setOpen({ kind: 'project' })} />}
+    {open?.kind === 'project' && <NewProjectModal onClose={close} />}
+    <Suspense fallback={null}>
+      {open?.kind === 'time' && <LogTimeModal taskId={open.taskId} onClose={close} onSaved={changed} />}
+      {open?.kind === 'leave' && <RequestModal day={open.day} onClose={close} onDone={changed} />}
+    </Suspense>
+  </Ctx.Provider>
+}
+
+/* ---------------- Shared option lists ---------------- */
+export const projectOptions = (projects: Project[]) => projects.map(p => ({ value: p.id, label: p.name, hint: p.key, icon: <Dot color={p.color} /> }))
+/** People as dropdown options with their picture. Pass `none` to add an "everyone / no one" choice first. */
+export function useMemberOptions(none?: string) {
+  const { members } = useDirectory()
+  return useMemo(() => [...(none ? [{ value: '', label: none }] : []), ...members.map(m => ({
+    value: m.id, label: m.name, hint: m.status === 'Invited' ? 'Invited' : m.title || undefined, icon: <Avatar name={m.name} color={m.avatarColor} size={24} /> }))], [members, none])
+}
+
+/* ---------------- Task ---------------- */
+export type TaskInput = { projectId: string; title: string; description: string; priority: string; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null; estimateHours: number | null }
+export function TaskForm({ initial, projects, onSubmit, id = 'task-form' }: { initial: Partial<Task>; projects: Project[]; onSubmit: (v: TaskInput) => void; id?: string }) {
+  const people = useMemberOptions('No one yet')
+  const [v, setV] = useState({
+    projectId: initial.projectId ?? projects[0]?.id ?? '', title: initial.title ?? '', description: initial.description ?? '',
+    priority: (initial.priority ?? 'Normal') as Priority, assigneeMemberId: initial.assigneeMemberId ?? '', startDate: initial.startDate ?? '',
+    dueDate: initial.dueDate ?? '', estimateHours: initial.estimateHours?.toString() ?? '',
+  })
+  const set = (x: Partial<typeof v>) => setV(o => ({ ...o, ...x }))
+  return (
+    <form id={id} className="stack" style={{ gap: 18 }} onSubmit={e => {
+      e.preventDefault()
+      onSubmit({ ...v, title: v.title.trim(), assigneeMemberId: v.assigneeMemberId || null, startDate: v.startDate || null, dueDate: v.dueDate || null, estimateHours: v.estimateHours ? Number(v.estimateHours) : null })
+    }}>
+      <Field label="What needs doing?">{i => <input id={i} className="input big" value={v.title} onChange={e => set({ title: e.target.value })} required maxLength={200} autoFocus placeholder="e.g. Add UPI payment option" />}</Field>
+      <div className="form-grid two">
+        <Field label="Project">{i => <Select id={i} value={v.projectId} onChange={projectId => set({ projectId })} options={projectOptions(projects)} />}</Field>
+        <Field label="Who's doing it">{i => <Select id={i} value={v.assigneeMemberId} onChange={assigneeMemberId => set({ assigneeMemberId })} options={people} />}</Field>
+        <Field label="Start">{i => <DatePicker id={i} value={v.startDate} onChange={startDate => set({ startDate, ...(v.dueDate && startDate > v.dueDate ? { dueDate: startDate } : {}) })} />}</Field>
+        <Field label="Due">{i => <DatePicker id={i} value={v.dueDate} onChange={dueDate => set({ dueDate })} min={v.startDate || undefined} from={v.startDate || undefined} />}</Field>
+        <Field label="Estimate (hours)">{i => <NumberField id={i} value={v.estimateHours} onChange={estimateHours => set({ estimateHours })} min={0} max={1000} step={0.5} placeholder="0" />}</Field>
+        <div className="field"><span className="label">Priority</span>
+          <Segmented label="Priority" value={v.priority} onChange={priority => set({ priority })} options={[{ value: 'Low', label: 'Low' }, { value: 'Normal', label: 'Normal' }, { value: 'High', label: 'High' }]} /></div>
+      </div>
+      <Field label="Details" hint="Optional. Links, acceptance notes, anything that helps.">{i => <textarea id={i} className="textarea" value={v.description} onChange={e => set({ description: e.target.value })} maxLength={5000} />}</Field>
+    </form>
+  )
+}
+
+export function NewTaskModal({ start, onClose, onNeedProject }: { start: Partial<Task>; onClose: () => void; onNeedProject: () => void }) {
+  const { data: projects, loading } = useData<Project[]>('/projects')
+  const { me } = useAuth()
+  const { run, busy } = useAction()
+  const toast = useToast()
+  const [more, setMore] = useState(false)
+  const [round, setRound] = useState(0)
+  const [last, setLast] = useState(start)
+  if (loading && !projects) return <Modal title="New task" onClose={onClose}><Loading rows={2} /></Modal>
+  if (!projects?.length) return <Modal title="New task" onClose={onClose}><Empty title="Create a project first" action={isLead(me) ? <button className="btn" onClick={onNeedProject}><Icon name="plus" />New project</button> : undefined}>
+    {isLead(me) ? 'Tasks live inside projects.' : 'Ask a lead or admin to add you to a project.'}</Empty></Modal>
+  return (
+    <Modal title="New task" onClose={onClose} guard footer={<>
+      <Checkbox checked={more} onChange={setMore}>Add another after this</Checkbox>
+      <span style={{ flex: 1 }} />
+      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+      <button className="btn" form="task-form" disabled={busy}>Create task</button></>}>
+      <TaskForm key={round} initial={last} projects={projects} onSubmit={v => run(async () => {
+        const t = await post<Task>('/tasks', v)
+        changed(); toast('Task created.', false, { label: 'Open', to: `/tasks/${t.id}` })
+        if (more) { setLast({ projectId: v.projectId, assigneeMemberId: v.assigneeMemberId, startDate: v.startDate, dueDate: v.dueDate }); setRound(r => r + 1) } else onClose()
+      })} />
+    </Modal>
+  )
+}
+
+/* ---------------- Project ---------------- */
+const COLORS: [string, string][] = [['#CDBEFF', 'Lavender'], ['#8DE5BE', 'Mint'], ['#FFD54A', 'Yellow'], ['#FF8A65', 'Coral'], ['#F7A8D0', 'Pink'], ['#9AD0F5', 'Sky']]
+interface ProjectInput { name: string; goal: string; color: string; leadMemberId: string; startDate: string; endDate: string; hoursBudget: string; memberIds: string[] }
+function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectInput>) => void }) {
+  const people = useMemberOptions()
+  const { members } = useDirectory()
+  const [q, setQ] = useState('')
+  const team = members.filter(m => m.id !== v.leadMemberId && (!q || m.name.toLowerCase().includes(q.toLowerCase())))
+  return <>
+    <Field label="Project name">{i => <input id={i} className="input big" value={v.name} onChange={e => set({ name: e.target.value })} required maxLength={120} autoFocus placeholder="e.g. Mobile app v2" />}</Field>
+    <Field label="Goal" hint="One sentence: what does done look like?">{i => <textarea id={i} className="textarea short" value={v.goal} onChange={e => set({ goal: e.target.value })} maxLength={300} />}</Field>
+    <div className="form-grid two">
+      <Field label="Start">{i => <DatePicker id={i} value={v.startDate} onChange={startDate => set({ startDate, ...(v.endDate && startDate > v.endDate ? { endDate: startDate } : {}) })} />}</Field>
+      <Field label="Finish by">{i => <DatePicker id={i} value={v.endDate} onChange={endDate => set({ endDate })} min={v.startDate || undefined} from={v.startDate || undefined} />}</Field>
+      <Field label="Lead">{i => <Select id={i} value={v.leadMemberId} onChange={leadMemberId => set({ leadMemberId })} options={people} />}</Field>
+      <Field label="Hours budget" hint="We warn the lead at 80%.">{i => <NumberField id={i} value={v.hoursBudget} onChange={hoursBudget => set({ hoursBudget })} step={10} placeholder="No budget" />}</Field>
+    </div>
+    <div className="field"><span className="label">Colour</span><div className="swatches">{COLORS.map(([c, n]) => <button key={c} type="button" aria-label={n} title={n} aria-pressed={v.color.toUpperCase() === c} style={{ background: c }} onClick={() => set({ color: c })}>{v.color.toUpperCase() === c && <Icon name="check" size={16} />}</button>)}</div></div>
+    <div className="field"><div className="spread"><span className="label">Team <span className="muted" style={{ fontWeight: 500 }}>· {v.memberIds.filter(x => x !== v.leadMemberId).length} added</span></span>
+      {members.length > 8 && <input className="input" style={{ width: 200, height: 36 }} placeholder="Find a person" aria-label="Find a person" value={q} onChange={e => setQ(e.target.value)} />}</div>
+      {members.length <= 1 ? <p className="small muted" style={{ margin: 0 }}>No one else yet. <Link to="/settings/team">Invite your team</Link>.</p>
+        : <div className="people-pick">{team.map(m => { const on = v.memberIds.includes(m.id); return (
+          <button key={m.id} type="button" role="checkbox" aria-checked={on} aria-label={m.name} className={on ? 'on' : ''} onClick={() => set({ memberIds: on ? v.memberIds.filter(x => x !== m.id) : [...v.memberIds, m.id] })}>
+            <Avatar name={m.name} color={m.avatarColor} size={26} /><span>{m.name}</span>{on && <Icon name="check" size={15} />}</button>) })}</div>}
+      <span className="hint">They see the project and join its chat. You can change this later.</span></div>
+  </>
+}
+const body = (v: ProjectInput) => ({ ...v, leadMemberId: v.leadMemberId || null, startDate: v.startDate || null, endDate: v.endDate || null, hoursBudget: v.hoursBudget ? Number(v.hoursBudget) : null })
+
+export function NewProjectModal({ onClose }: { onClose: () => void }) {
+  const { me } = useAuth()
+  const { on: assistant } = useAi()
+  const { run, busy } = useAction()
+  const nav = useNavigate()
+  const [v, setV] = useState<ProjectInput>({ name: '', goal: '', color: COLORS[0][0], leadMemberId: me?.memberId ?? '', startDate: '', endDate: '', hoursBudget: '', memberIds: [] })
+  if (!isLead(me)) return <Modal title="New project" onClose={onClose}><Empty title="Only leads and admins can create projects">Ask an admin to make you a lead, or to create the project for you.</Empty></Modal>
+  return (
+    <Modal title="New project" onClose={onClose} guard footer={<>
+      {assistant && <button className="btn ghost" id="plan-it" form="project-form" style={{ marginRight: 'auto' }} disabled={busy || !v.name.trim()}>Create and plan the tasks</button>}
+      <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+      <button className="btn" form="project-form" disabled={busy || !v.name.trim()}>Create project</button></>}>
+      <form id="project-form" className="stack" style={{ gap: 18 }} onSubmit={e => {
+        e.preventDefault()
+        const plan = (e.nativeEvent as SubmitEvent).submitter?.id === 'plan-it'
+        run(async () => { const p = await post<Project>('/projects', body(v)); changed(); onClose(); nav(plan ? `/assistant?do=plan&project=${p.id}` : `/tasks?project=${p.id}`) }, plan ? 'Project created.' : 'Project created. Add its first tasks.')
+      }}><ProjectFields v={v} set={x => setV(o => ({ ...o, ...x }))} /></form>
+    </Modal>
+  )
+}
+
+export function EditProjectModal({ project, onClose, onSaved }: { project: Project; onClose: () => void; onSaved?: () => void }) {
+  const { run, busy } = useAction()
+  const [v, setV] = useState<ProjectInput>({ name: project.name, goal: project.goal, color: project.color, leadMemberId: project.leadMemberId ?? '', startDate: project.startDate ?? '', endDate: project.endDate ?? '', hoursBudget: project.hoursBudget?.toString() ?? '', memberIds: project.memberIds })
+  return (
+    <Modal title="Edit project" onClose={onClose} guard footer={<><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn" form="project-form" disabled={busy || !v.name.trim()}>Save</button></>}>
+      <form id="project-form" className="stack" style={{ gap: 18 }} onSubmit={e => { e.preventDefault(); run(async () => { await put(`/projects/${project.id}`, body(v)); changed(); onSaved?.(); onClose() }, 'Project saved.') }}>
+        <ProjectFields v={v} set={x => setV(o => ({ ...o, ...x }))} /></form>
+    </Modal>
+  )
+}

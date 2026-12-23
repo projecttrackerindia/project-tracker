@@ -30,6 +30,21 @@ const PATHS: Record<string, ReactNode> = {
   upload: <path d="M12 20V9m-5 5 5-5 5 5M5 4h14" />,
   thread: <path d="M4 6h12M4 11h8M14 15l4 4m0 0 0-5m0 5h-5" />,
   shield: <path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6z" />,
+  down: <path d="m6 9 6 6 6-6" />,
+  left: <path d="m14.5 6-6 6 6 6" />,
+  right: <path d="m9.5 6 6 6-6 6" />,
+  minus: <path d="M5 12h14" />,
+  more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  folder: <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />,
+  settings: <><path d="M4 7h9M18 7h2M4 17h2M11 17h9" /><circle cx="15.5" cy="7" r="2.5" /><circle cx="8.5" cy="17" r="2.5" /></>,
+  help: <><circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.7-.9 1.4M12 16.5v.3" /></>,
+  spark: <path d="M12 3.5 14 10l6.5 2-6.5 2-2 6.5-2-6.5L3.5 12 10 10z" />,
+  edit: <path d="M5 19h3.5L19 8.5 15.5 5 5 15.5zM13 7.5l3.5 3.5" />,
+  archive: <><rect x="3.5" y="4.5" width="17" height="4.5" rx="1.5" /><path d="M5.5 9v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9M10 13h4" /></>,
+  org: <><rect x="9" y="3.5" width="6" height="5" rx="1.5" /><rect x="3.5" y="15.5" width="6" height="5" rx="1.5" /><rect x="14.5" y="15.5" width="6" height="5" rx="1.5" /><path d="M12 8.5V12M6.5 15.5V12h11v3.5" /></>,
+  leave: <><path d="M4 18h16M12 18V7" /><path d="M4.5 11a7.5 7.5 0 0 1 15 0z" /></>,
+  signout: <path d="M14 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7M11 12h9m-3.5-3.5L20 12l-3.5 3.5" />,
   trash: <path d="M5 7h14M10 11v6M14 11v6M7 7l1 13h8l1-13M9 7V4h6v3" />,
 }
 export function Icon({ name, size = 18, stroke = 2 }: { name: keyof typeof PATHS | string; size?: number; stroke?: number }) {
@@ -83,26 +98,45 @@ export function SwitchRow({ title, desc, checked, onChange }: { title: string; d
   )
 }
 
-export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+/** Every popup. `guard` keeps a click outside from throwing away what was typed. `size`: small for questions, wide for tables. On phones it fills the bottom of the screen. */
+export function Modal({ title, onClose, children, footer, size = 'normal', guard }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; size?: 'small' | 'normal' | 'wide'; guard?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   const close = useRef(onClose)
+  const titleId = useId()
   useLayoutEffect(() => { close.current = onClose })
   // Once, when the dialog opens. Running it again on a redraw would pull the cursor out of the field being typed in.
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null
-    ref.current?.querySelector<HTMLElement>('input, textarea, select, button')?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current() }
+    const box = ref.current!
+    const first = box.querySelector<HTMLElement>('[autofocus]') ?? box.querySelector<HTMLElement>('.modal-body input:not([type=file]), .modal-body textarea') ?? box
+    if (!box.contains(document.activeElement)) first.focus({ preventScroll: true })
+    const onKey = (e: KeyboardEvent) => {
+      const all = document.querySelectorAll('.modal')
+      if (all[all.length - 1] !== box) return // only the dialog on top listens
+      if (e.key === 'Escape') close.current()
+      if (e.key !== 'Tab') return
+      const stops = [...box.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]')].filter(x => x.tabIndex >= 0 && x.offsetParent)
+      const at = document.activeElement
+      if (!stops.length || !box.contains(at)) return
+      if (e.shiftKey && (at === stops[0] || at === box)) { e.preventDefault(); stops[stops.length - 1].focus() }
+      else if (!e.shiftKey && at === stops[stops.length - 1]) { e.preventDefault(); stops[0].focus() }
+    }
     window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('keydown', onKey); prev?.focus() }
+    document.documentElement.classList.add('no-scroll')
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      if (!document.querySelector('.modal')) document.documentElement.classList.remove('no-scroll')
+      prev?.focus({ preventScroll: true })
+    }
   }, [])
   // Rendered on the page itself, so a dialog opened from the dark header doesn't inherit its white text.
   return createPortal(
-    <div className="modal-back" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
-        <div className="spread"><h2 style={{ fontSize: 26, fontWeight: 800 }}>{title}</h2>
-          <button className="icon-btn" style={{ background: 'var(--sand)', color: 'var(--ink)' }} onClick={onClose} aria-label="Close"><Icon name="x" /></button></div>
-        {children}
-        {footer && <div className="spread" style={{ justifyContent: 'flex-end' }}>{footer}</div>}
+    <div className="modal-back" onMouseDown={e => { if (e.target === e.currentTarget && !guard) onClose() }}>
+      <div className={`modal ${size}`} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref} tabIndex={-1}>
+        <div className="modal-head"><h2 id={titleId}>{title}</h2>
+          <button type="button" className="round-btn" onClick={onClose} aria-label="Close"><Icon name="x" /></button></div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
       </div>
     </div>,
     document.body,

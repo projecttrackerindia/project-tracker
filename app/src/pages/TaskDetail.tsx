@@ -6,7 +6,8 @@ import { Page } from '../Shell'
 import { ago, dueLabel, fmtDate, hrs, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Project, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
 import { Avatar, ErrorState, Field, Icon, Loading, Modal, Pill, Section } from '../ui'
-import { STATUSES, TaskForm } from './Tasks'
+import { TaskForm } from '../popups'
+import { STATUSES } from './Tasks'
 
 export default function TaskDetail() {
   const { id } = useParams()
@@ -134,8 +135,8 @@ export default function TaskDetail() {
         </div>
       </div>
 
-      {editing && projects && <Modal title="Edit task" onClose={() => setEditing(false)}>
-        <TaskForm initial={t} projects={projects} busy={busy} submitLabel="Save changes"
+      {editing && projects && <Modal title="Edit task" onClose={() => setEditing(false)} guard footer={<><button type="button" className="btn ghost" onClick={() => setEditing(false)}>Cancel</button><button className="btn" form="task-form" disabled={busy}>Save changes</button></>}>
+        <TaskForm initial={t} projects={projects}
           onSubmit={v => run(async () => {
             const u = await patch<Task>(`/tasks/${t.id}`, { ...v, clearDueDate: !v.dueDate, clearAssignee: !v.assigneeMemberId })
             setData(x => (x ? { ...x, task: u } : x)); setEditing(false)

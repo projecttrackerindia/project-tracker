@@ -1,20 +1,25 @@
-import { useEffect, useRef, useState, type ReactNode, Suspense, lazy } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { get } from './api'
 import { useAi } from './ai'
-import { firstName, useAuth, useData, useFestival } from './lib'
-import { Avatar, Icon, Logo } from './ui'
+import { Menu, Popover } from './controls'
+import { firstName, isLead, useAuth, useData, useFestival } from './lib'
+import { useCreate } from './popups'
+import { Avatar, Icon, Loading, Logo } from './ui'
 
-const TABS = [
-  { to: '/', label: 'Home', icon: 'home', end: true },
+/** The main menu. `also` lists other addresses that belong to the same place, so the right item stays lit. */
+const TABS: { to: string; label: string; icon: string; end?: boolean; also?: string[] }[] = [
+  { to: '/', label: 'Home', icon: 'home', end: true, also: ['/welcome'] },
   { to: '/my-work', label: 'My work', icon: 'user' },
-  { to: '/tasks', label: 'Tasks', icon: 'list' },
+  { to: '/projects', label: 'Projects', icon: 'folder' },
+  { to: '/tasks', label: 'Tasks', icon: 'list', also: ['/board'] },
+  { to: '/calendar', label: 'Calendar', icon: 'calendar', also: ['/leave', '/holidays'] },
   { to: '/time', label: 'Time', icon: 'clock' },
   { to: '/messages', label: 'Messages', icon: 'chat' },
   { to: '/report', label: 'Report', icon: 'chart' },
 ]
-/** Joins the menu on wide screens once it is turned on. Phones reach it from Home and the person's own menu. */
-const ASSISTANT = { to: '/assistant', label: 'Assistant', icon: 'chat', end: false }
+const lit = (path: string, t: (typeof TABS)[number]) => (t.end ? path === t.to : path === t.to || path.startsWith(t.to + '/')) || !!t.also?.some(x => path.startsWith(x))
 
 interface SearchResults {
   tasks: { id: string; key: string; title: string; status: string; color: string }[]
@@ -57,7 +62,7 @@ function Search() {
     <div ref={box} className={'search-box' + (open ? ' open' : '')}>
       <label className={'search' + (open ? ' open' : '')} onClick={() => setOpen(true)}>
         <Icon name="search" size={16} />
-        <input value={q} placeholder="Search tasks, people" aria-label="Search tasks, projects and people"
+        <input value={q} placeholder="Search" aria-label="Search tasks, projects and people"
           onFocus={() => setOpen(true)} onChange={e => { setQ(e.target.value); setActive(0) }}
           onKeyDown={e => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, links.length - 1)) }
@@ -111,94 +116,156 @@ function Announcement() {
     <button className="link-btn" onClick={() => { setClosed(data.text); try { localStorage.setItem('pt:announcement', data.text) } catch { /* closed for this page only */ } }}>Close</button></div>
 }
 
-function MeMenu() {
+/** Places that aren't in the main menu, in one order everywhere (your menu, and "More" on phones). */
+function usePlaces() {
+  const { me } = useAuth()
+  const { on } = useAi()
+  return [
+    ...(on ? [{ to: '/assistant', label: 'Assistant', icon: 'spark' }] : []),
+    { to: '/leave', label: 'Leave & time off', icon: 'leave' }, { to: '/holidays', label: 'Holidays & festivals', icon: 'sun' },
+    { to: '/org', label: 'Org chart', icon: 'org' }, { to: '/notifications', label: 'Notifications', icon: 'bell' },
+    { to: '/settings', label: 'Settings', icon: 'settings' }, { to: '/help', label: 'Help & support', icon: 'help' },
+    ...(me?.isPlatformAdmin ? [{ to: '/admin', label: 'Owner admin panel', icon: 'shield' }] : []),
+  ]
+}
+
+function Person({ onPick, places }: { onPick: () => void; places: { to: string; label: string; icon: string }[] }) {
   const { me, workspaces, signOut, switchTo } = useAuth()
-  const { status } = useAi()
+  return <>
+    <Link to="/settings/profile" role="menuitem" className="me-card" onClick={onPick}><Avatar name={me?.name} color={me?.avatarColor} size={40} />
+      <span className="option-text"><b>{me?.name}</b><small>{me?.email}</small></span></Link>
+    <div className="menu-line" />
+    {places.map(p => <Link key={p.to} to={p.to} role="menuitem" onClick={onPick}><Icon name={p.icon} size={17} />{p.label}</Link>)}
+    {workspaces.length > 1 && <><div className="menu-line" /><h4>Workspaces</h4>
+      {workspaces.map(w => <button key={w.id} type="button" role="menuitem" onClick={() => { onPick(); if (w.id !== me?.workspaceId) switchTo(w.id) }}><span className="option-text">{w.name}</span>{w.id === me?.workspaceId && <Icon name="check" size={16} />}</button>)}</>}
+    <div className="menu-line" />
+    <button type="button" role="menuitem" onClick={() => { onPick(); signOut() }}><Icon name="signout" size={17} />Sign out</button>
+  </>
+}
+
+function MeMenu() {
+  const { me } = useAuth()
+  const places = usePlaces()
   const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [])
+  const btn = useRef<HTMLButtonElement>(null)
+  return <>
+    <button ref={btn} className="me-btn" style={{ background: me?.avatarColor ?? 'var(--yellow)', border: 0, cursor: 'pointer' }}
+      aria-haspopup="menu" aria-expanded={open} aria-label="Your menu" onClick={() => setOpen(o => !o)}>{firstName(me?.name).slice(0, 2) || 'You'}</button>
+    {open && <Popover anchor={btn} onClose={() => setOpen(false)} width={270} align="end"><div role="menu" aria-label="Your menu" className="menu"><Person places={places} onPick={() => setOpen(false)} /></div></Popover>}
+  </>
+}
+
+/** Create anything from any page. */
+function useNewItems() {
+  const { me } = useAuth()
+  const create = useCreate()
+  const loc = useLocation()
+  const project = new URLSearchParams(loc.search).get('project') ?? undefined
+  return [
+    { label: 'Task', icon: 'check', onClick: () => create.task({ projectId: project }) },
+    isLead(me) && { label: 'Project', icon: 'folder', onClick: create.project },
+    { label: 'Log time', icon: 'clock', onClick: () => create.time() },
+    { label: 'Time off', icon: 'leave', onClick: () => create.leave() },
+  ]
+}
+
+function TabBar({ chats }: { chats: number }) {
+  const { pathname } = useLocation()
+  const items = useNewItems()
+  const places = usePlaces()
+  const [more, setMore] = useState(false)
+  const btn = useRef<HTMLButtonElement>(null)
+  const tab = (to: string) => { const t = TABS.find(x => x.to === to)!; return (
+    <Link key={to} to={to} className={lit(pathname, t) ? 'on' : ''} aria-current={lit(pathname, t) ? 'page' : undefined}><Icon name={t.icon} size={20} />{t.label}
+      {to === '/messages' && chats > 0 && <span className="count" aria-label={`${chats} unread`}>{chats > 99 ? '99+' : chats}</span>}</Link>) }
+  const rest = TABS.filter(t => !['/', '/tasks', '/messages'].includes(t.to))
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button className="me-btn" style={{ background: me?.avatarColor ?? 'var(--yellow)', border: 0, cursor: 'pointer' }}
-        aria-haspopup="menu" aria-expanded={open} aria-label="Your menu" onClick={() => setOpen(o => !o)}>
-        {firstName(me?.name).slice(0, 2) || 'You'}
-      </button>
-      {open && (
-        <div className="search-results" role="menu" style={{ width: 260, left: 'auto' }}>
-          <div style={{ padding: '8px 10px 10px' }}><div style={{ fontWeight: 700 }}>{me?.name}</div><div className="small muted">{me?.email}</div></div>
-          {[...(status?.available ? [['/assistant', 'Assistant']] : []), ['/settings/profile', 'Your profile'], ['/leave', 'Leave & time off'], ['/org', 'Org chart'], ['/holidays', 'Holidays & festivals'], ['/notifications', 'Notifications'], ['/settings', 'Settings'], ['/settings/privacy', 'Privacy & your data'], ['/help', 'Help & support'], ...(me?.isPlatformAdmin ? [['/admin', 'Owner admin panel']] : [])].map(([to, label]) => (
-            <Link key={to} to={to} role="menuitem" onClick={() => setOpen(false)}>{label}</Link>
-          ))}
-          {workspaces.length > 1 && <h4>Switch workspace</h4>}
-          {workspaces.length > 1 && workspaces.map(w => (
-            <a key={w.id} href="#" role="menuitem" onClick={e => { e.preventDefault(); if (w.id !== me?.workspaceId) switchTo(w.id) }}>
-              {w.name}{w.id === me?.workspaceId && <span className="small muted">· current</span>}
-            </a>
-          ))}
-          <a href="#" role="menuitem" onClick={e => { e.preventDefault(); signOut() }}>Sign out</a>
-        </div>
-      )}
-    </div>
+    <nav className="tabbar" aria-label="Main">
+      {tab('/')}{tab('/tasks')}
+      <Menu button={<Icon name="plus" size={22} />} label="Create" className="tab-new" items={items} />
+      {tab('/messages')}
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={more} className={rest.some(t => lit(pathname, t)) || places.some(p => pathname.startsWith(p.to)) ? 'on' : ''} onClick={() => setMore(o => !o)}><Icon name="menu" size={20} />More</button>
+      {more && <Popover anchor={btn} onClose={() => setMore(false)} width={300} align="end"><div role="menu" aria-label="More" className="menu">
+        <div className="more-grid">{rest.map(t => <Link key={t.to} to={t.to} role="menuitem" className={lit(pathname, t) ? 'on' : ''} onClick={() => setMore(false)}><Icon name={t.icon} size={20} />{t.label}</Link>)}</div>
+        <Person places={places} onPick={() => setMore(false)} /></div></Popover>}
+    </nav>
   )
 }
 
 // Loaded only on festival days, so it costs nothing the rest of the year.
 const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
 
-export function Page({ eyebrow, title, subtitle, actions, children, compact, chatting }: {
-  eyebrow?: ReactNode; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; compact?: boolean; chatting?: boolean
-}) {
+/* ---------------- The frame around every page ---------------- */
+interface Frame { slot: HTMLElement | null; setChatting: (v: boolean) => void }
+const FrameCtx = createContext<Frame | null>(null)
+
+/** Header, menu and phone bar. It stays in place while pages change inside it, so moving around never blinks or jumps. */
+export function Layout() {
   const festival = useFestival()
   const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
   const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
   const unread = useUnread()
   const { on: assistant } = useAi()
-  useEffect(() => { if (typeof title === 'string') document.title = `${title} · Project Tracker` }, [title])
+  const { pathname } = useLocation()
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const [chatting, setChat] = useState(false)
+  const setChatting = useCallback((v: boolean) => setChat(v), [])
+  const frame = useMemo<Frame>(() => ({ slot, setChatting }), [slot, setChatting])
+  useLayoutEffect(() => { window.scrollTo(0, 0) }, [pathname])
   return (
-    <>
-      <a href="#main" className="sr-only">Skip to content</a>
-      <header className={'hdr' + (compact ? ' compact' : '') + (festival ? ' festive' : '') + (chatting ? ' chatting' : '')}>
+    <FrameCtx.Provider value={frame}>
+      <a href="#main" className="skip">Skip to content</a>
+      <header className={'hdr' + (festival ? ' festive' : '') + (chatting ? ' chatting' : '')}>
         {festival && <>
           <div className="festival-pattern" style={{ backgroundImage: `radial-gradient(${festival.pattern} 2px, transparent 2.5px)`, backgroundSize: '26px 26px' }} />
           <div className="garland" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <span key={i} style={{ background: festival.garland[i % festival.garland.length] }} />)}</div>
           <Suspense fallback={null}><FestivalScene festivalKey={festival.key} paused={still} /></Suspense>
         </>}
-        <div className="hdr-row">
-          <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-          <nav className="nav" aria-label="Main">{[...TABS, ...(assistant ? [ASSISTANT] : [])].map(t => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')}>
-            {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
-          <div className="hdr-right">
-            <Search />
-            <Link to="/notifications" className="icon-btn" aria-label={unread.notes ? `Notifications, ${unread.notes} new` : 'Notifications'}><Icon name="bell" />{unread.notes > 0 && <span className="dot" />}</Link>
-            <MeMenu />
-          </div>
-        </div>
-        {(title || eyebrow) && (
-          <div className="hero">
-            <div className="hero-text">
-              {festival && <span className="eyebrow greeting" style={{ fontWeight: 600 }}>{festival.greeting}
-                <button type="button" onClick={toggleStill} aria-label={still ? 'Play festival animation' : 'Pause festival animation'} title={still ? 'Play animation' : 'Pause animation'}>
-                  <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">{still ? <path d="M2 0.5 9 5 2 9.5Z" /> : <path d="M1.5 0.5h2.4v9H1.5zM6.1 0.5h2.4v9H6.1z" />}</svg></button></span>}
-              {eyebrow && <span className="eyebrow"><span className="dot" />{eyebrow}</span>}
-              {title && <h1>{title}</h1>}
-              {subtitle && <p>{subtitle}</p>}
+        <div className="hdr-in">
+          <div className="hdr-row">
+            <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
+            <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} aria-current={lit(pathname, t) ? 'page' : undefined} className={lit(pathname, t) ? 'on' : ''}>
+              {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
+            <div className="hdr-right">
+              <Search />
+              <Menu button={<><Icon name="plus" size={16} /><span>New</span></>} label="Create" className="new-btn" items={useNewItems()} />
+              {assistant && <Link to="/assistant" className={'icon-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="Assistant" title="Assistant"><Icon name="spark" /></Link>}
+              <Link to="/notifications" className={'icon-btn' + (pathname === '/notifications' ? ' on' : '')} title="Notifications" aria-label={unread.notes ? `Notifications, ${unread.notes} new` : 'Notifications'}><Icon name="bell" />{unread.notes > 0 && <span className="dot" />}</Link>
+              <MeMenu />
             </div>
-            {actions && <div className="hero-actions">{actions}</div>}
           </div>
-        )}
+          {festival && <span className="eyebrow greeting">{festival.greeting}
+            <button type="button" onClick={toggleStill} aria-label={still ? 'Play festival animation' : 'Pause festival animation'} title={still ? 'Play animation' : 'Pause animation'}>
+              <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">{still ? <path d="M2 0.5 9 5 2 9.5Z" /> : <path d="M1.5 0.5h2.4v9H1.5zM6.1 0.5h2.4v9H6.1z" />}</svg></button></span>}
+          <div className="hero-slot" ref={setSlot} />
+        </div>
       </header>
-      {!compact && !chatting && <Announcement />}
-      <main id="main" className="main">{children}</main>
-      <nav className="tabbar" aria-label="Main">
-        {TABS.filter(t => t.to !== '/report').map(t => (
-          <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? 'on' : '')} style={{ position: 'relative' }}><Icon name={t.icon} size={20} />{t.label}
-            {t.to === '/messages' && unread.chats > 0 && <span className="count" style={{ position: 'absolute', top: 0, right: 4 }} aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>
-        ))}
-      </nav>
-    </>
+      {pathname === '/' && <Announcement />}
+      <Suspense fallback={<main id="main" className="main"><Loading rows={2} /></main>}><Outlet /></Suspense>
+      <TabBar chats={unread.chats} />
+    </FrameCtx.Provider>
   )
+}
+
+/** A page's title area and content. `back` shows where the page belongs and leads there; use it on every page that isn't in the main menu. */
+export function Page({ eyebrow, back, title, subtitle, actions, children, chatting }: {
+  eyebrow?: ReactNode; back?: { to: string; label: string }; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; /** Older pages pass it; every page has the same header now. */ compact?: boolean; chatting?: boolean
+}) {
+  const frame = useContext(FrameCtx)
+  useEffect(() => { if (typeof title === 'string') document.title = `${title} · Project Tracker` }, [title])
+  const setChatting = frame?.setChatting
+  useLayoutEffect(() => { setChatting?.(!!chatting); return () => setChatting?.(false) }, [chatting, setChatting])
+  const hero = (
+    <div className="hero">
+      <div className="hero-text">
+        {back ? <Link to={back.to} className="eyebrow back"><Icon name="back" size={14} />{back.label}</Link> : eyebrow && <span className="eyebrow"><span className="dot" />{eyebrow}</span>}
+        {title ? <h1>{title}</h1> : <span className="hero-wait" aria-hidden="true" />}
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      {actions && <div className="hero-actions">{actions}</div>}
+    </div>
+  )
+  // Outside the frame (a public page opened by someone signed in, a paused workspace) the page brings its own plain header.
+  if (!frame) return <><header className="hdr"><div className="hdr-in"><div className="hdr-row"><Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link></div>{hero}</div></header><main id="main" className="main">{children}</main></>
+  return <>{frame.slot && createPortal(hero, frame.slot)}<main id="main" className="main">{children}</main></>
 }

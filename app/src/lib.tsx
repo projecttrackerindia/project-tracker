@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { ApiError, get, onSignedOut, post, setToken, tryRestoreSession } from './api'
 import type { Me, Member, Session, Theme, WorkspaceChoice } from './types'
 
@@ -17,19 +18,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceChoice[]>([])
   const [ready, setReady] = useState(false)
 
-  const signedIn = useCallback((s: Session) => { setToken(s.accessToken); setMe(s.me); setWorkspaces(s.workspaces) }, [])
+  const signedIn = useCallback((s: Session) => { cache.clear(); setToken(s.accessToken); setMe(s.me); setWorkspaces(s.workspaces) }, [])
   const reloadMe = useCallback(async () => {
     setMe(await get<Me>('/me'))
   }, [])
 
   useEffect(() => {
     tryRestoreSession<Session>().then(s => { if (s) signedIn(s); setReady(true) })
-    return onSignedOut(() => setMe(null))
+    return onSignedOut(() => { cache.clear(); setMe(null) })
   }, [signedIn])
 
   const value = useMemo<AuthState>(() => ({
     me, workspaces, ready, signedIn, reloadMe,
-    signOut: async () => { try { await post('/auth/logout') } finally { setToken(null); setMe(null) } },
+    signOut: async () => { try { await post('/auth/logout') } finally { cache.clear(); setToken(null); setMe(null) } },
     switchTo: async (id: string) => { signedIn(await post<Session>('/auth/switch', { workspaceId: id })); location.assign('/') },
   }), [me, workspaces, ready, signedIn, reloadMe])
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>
@@ -39,27 +40,38 @@ export const isAdmin = (me: Me | null) => me?.role === 'Admin' || me?.role === '
 export const isLead = (me: Me | null) => isAdmin(me) || me?.role === 'Lead'
 
 /* ---------------- Toasts ---------------- */
-type Toast = { text: string; error?: boolean } | null
-const ToastCtx = createContext<(text: string, error?: boolean) => void>(() => {})
+interface ToastLink { label: string; to: string }
+type Toast = { text: string; error?: boolean; link?: ToastLink } | null
+const ToastCtx = createContext<(text: string, error?: boolean, link?: ToastLink) => void>(() => {})
 export const useToast = () => useContext(ToastCtx)
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToastState] = useState<Toast>(null)
   const timer = useRef<number>(0)
-  const show = useCallback((text: string, error = false) => {
-    setToastState({ text, error }); clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setToastState(null), 3800)
+  const show = useCallback((text: string, error = false, link?: ToastLink) => {
+    setToastState({ text, error, link }); clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => setToastState(null), link ? 6000 : 3800)
   }, [])
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      <div aria-live="polite">{toast && <div className={'toast' + (toast.error ? ' error' : '')} role="status">{toast.text}</div>}</div>
+      <div aria-live="polite">{toast && <div className={'toast' + (toast.error ? ' error' : '')} role="status">{toast.text}{toast.link && <Link to={toast.link.to} onClick={() => setToastState(null)}>{toast.link.label}</Link>}</div>}</div>
     </ToastCtx.Provider>
   )
 }
 
 /* ---------------- Data loading ---------------- */
+/** What each address answered last time, kept in memory only and cleared on sign-out. Pages show it at once and refresh behind it, so nothing blinks. */
+const cache = new Map<string, unknown>()
+/** Tells every open page that something was added or changed, so lists refresh quietly. */
+export const changed = () => { dispatchEvent(new Event('pt:changed')) }
 export function useData<T>(path: string | null, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null)
+  const [data, setState] = useState<T | null>(() => (path ? (cache.get(path) as T) ?? null : null))
+  const shown = useRef(path)
+  const setData = useCallback<React.Dispatch<React.SetStateAction<T | null>>>(v => setState(old => {
+    const next = typeof v === 'function' ? (v as (o: T | null) => T | null)(old) : v
+    if (shown.current && next !== null) cache.set(shown.current, next)
+    return next
+  }), [])
   const [error, setError] = useState<ApiError | null>(null)
   const [loading, setLoading] = useState(true)
   const [tick, setTick] = useState(0)
@@ -67,13 +79,21 @@ export function useData<T>(path: string | null, deps: unknown[] = []) {
     if (!path) { setLoading(false); return }
     let live = true
     setLoading(true)
-    get<T>(path).then(d => { if (live) { setData(d); setError(null) } })
+    if (shown.current !== path) {
+      // Another filter of the same list keeps the old rows until the new ones arrive; another page starts from what it last had.
+      const same = shown.current?.split('?')[0] === path.split('?')[0]
+      shown.current = path
+      const had = cache.get(path) as T | undefined
+      if (had !== undefined) setState(had); else if (!same) setState(null)
+    }
+    get<T>(path).then(d => { cache.set(path, d); if (live) { setState(d); setError(null) } })
       .catch(e => { if (live) setError(e instanceof ApiError ? e : new ApiError(0, 'Network problem. Check your connection.')) })
       .finally(() => { if (live) setLoading(false) })
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, tick, ...deps])
   const reload = useCallback(() => setTick(t => t + 1), [])
+  useEffect(() => { addEventListener('pt:changed', reload); return () => removeEventListener('pt:changed', reload) }, [reload])
   return { data, setData, error, loading, reload }
 }
 
