@@ -60,11 +60,9 @@ test('roles and permissions: switches, sets, team-only projects, and what a memb
 test('a guest sees only their project, and a colleague outside the team sees nothing of it', async ({ browser }) => {
   test.setTimeout(120_000)
   const t = await seedTeam('guest')
-  const guestEmail = uniqueEmail('guest'), peerEmail = uniqueEmail('peer')
+  const guestEmail = uniqueEmail('guest') // the free plan holds five people, so Meera is the colleague outside the team
   await t.owner.call('POST', '/members/invite', { emails: [guestEmail], role: 'Guest' })
-  await t.owner.call('POST', '/members/invite', { emails: [peerEmail], role: 'Member', reportsToMemberId: t.owner.me.memberId })
   const guest = await Api.login(guestEmail, { name: 'Gita Client' })
-  await Api.login(peerEmail, { name: 'Pia Peer' })
   await t.lead.call('PUT', `/projects/${t.project.id}`, { name: 'Mobile app', memberIds: [t.dev.me.memberId, guest.me.memberId], visibility: 'Team' })
   await t.lead.call('POST', '/projects', { name: 'Internal tools' })
 
@@ -78,7 +76,7 @@ test('a guest sees only their project, and a colleague outside the team sees not
   await g.context().close()
 
   const p = await newPerson(browser)
-  await signInUI(p, peerEmail, undefined, '/projects')
+  await signInUI(p, t.emails.qa, undefined, '/projects')
   await expect(p.getByRole('heading', { name: 'Internal tools' })).toBeVisible()
   await expect(p.getByRole('heading', { name: 'Mobile app' })).toHaveCount(0)
   await p.goto(`/tasks/${t.task.id}`)

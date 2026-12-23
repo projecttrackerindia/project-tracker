@@ -26,7 +26,7 @@
 .role-as li svg { flex: none; margin-top: 2px; }
 .role-log li { display: flex; justify-content: space-between; gap: 6px 20px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
 .role-log li:last-child { border-bottom: 0; }
-.role-log { max-height: 380px; overflow: auto; list-style: none; padding: 0; }
+.plain.role-log, .role-log { margin: 0; max-height: 380px; overflow: auto; list-style: none; padding: 0; }
 .role-log small { white-space: nowrap; }
 .role-means { display: block; font-size: 13px; line-height: 1.4; }
 .role-choices { margin-top: 2px; }

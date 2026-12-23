@@ -24,7 +24,7 @@ export function AccessCard({ id }: { id: string }) {
   const { data: a } = useData<Access>(`/members/${id}/access`)
   const { byId } = useDirectory()
   if (!a) return <div className="access skeleton" aria-busy="true" aria-label="Loading" />
-  const names = (ids: string[]) => ids.map(x => firstName(byId(x)?.name)).filter(Boolean)
+  const names = (ids: string[]) => ids.map(x => firstName(byId(x)?.name)).filter(Boolean).sort()
   const list = (n: string[]) => (n.length > 4 ? `${n.slice(0, 3).join(', ')} and ${n.length - 3} more` : n.join(', ').replace(/, ([^,]*)$/, ' and $1'))
   const on = a.can.filter(c => c.on), off = a.can.filter(c => !c.on)
   return <section className="access" aria-label="What they can do">
