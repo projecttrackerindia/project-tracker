@@ -149,6 +149,15 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
+// "import-earlier check|run": brings workspaces over from the earlier product's database, then exits. Never starts the web app.
+if (args is ["import-earlier", ..])
+{
+    var from = new Npgsql.NpgsqlConnectionStringBuilder(config.GetConnectionString("Default")) { Database = config["EarlierDatabase"] ?? "earlier" };
+    await using var source = Npgsql.NpgsqlDataSource.Create(from);
+    Environment.ExitCode = await new EarlierImport(app.Services.GetRequiredService<IServiceScopeFactory>(), source, args.ElementAtOrDefault(1) == "run", Console.WriteLine).RunAsync(default) ? 0 : 1;
+    return;
+}
+
 if (config.GetValue("Database:AutoMigrate", false))
 {
     using var scope = app.Services.CreateScope();

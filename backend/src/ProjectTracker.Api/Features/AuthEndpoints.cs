@@ -74,16 +74,22 @@ public static class AuthEndpoints
             }
             else
             {
-                member = memberships.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId)
-                         ?? memberships.OrderByDescending(m => m.Status == MemberStatus.Active).ThenBy(m => m.CreatedAt).First();
-                tenant.Set(member.WorkspaceId);
-                if (member.Status == MemberStatus.Invited)
+                // Accepting invitations: proving the inbox is enough, for every workspace that is waiting for this person.
+                var waiting = memberships.Where(m => m.Status == MemberStatus.Invited).ToList();
+                if (waiting.Count > 0)
                 {
-                    // Accepting an invitation: proving the inbox is enough.
-                    member.Status = MemberStatus.Active;
                     if (!string.IsNullOrWhiteSpace(req.Name) && (user!.Name.Length == 0 || user.Name == user.Email.Split('@')[0])) user.Name = Validation.Clean(req.Name, 120);
-                    audit.Log(user!.Id, "member.joined", "Member", member.Id);
+                    foreach (var w in waiting)
+                    {
+                        tenant.Set(w.WorkspaceId); // rows are saved one workspace at a time
+                        w.Status = MemberStatus.Active;
+                        audit.Log(user!.Id, "member.joined", "Member", w.Id);
+                        await db.SaveChangesAsync(ct);
+                    }
                 }
+                member = memberships.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId) ?? waiting.OrderBy(m => m.CreatedAt).FirstOrDefault()
+                         ?? memberships.OrderBy(m => m.CreatedAt).First();
+                tenant.Set(member.WorkspaceId);
                 audit.Log(user!.Id, "auth.signed_in", "Member", member.Id);
                 await db.SaveChangesAsync(ct);
             }
