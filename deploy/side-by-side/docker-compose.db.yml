@@ -16,6 +16,7 @@ services:
     command: [postgres, -c, shared_buffers=128MB, -c, max_connections=40, -c, work_mem=4MB, -c, effective_cache_size=384MB]
     shm_size: 128m
     mem_limit: 512m
+    logging: { driver: local, options: { max-size: 10m, max-file: "3" } }
     stop_grace_period: 60s
     healthcheck: { test: ["CMD", "pg_isready", "-U", "pt2", "-d", "project_tracker"], interval: 10s, retries: 6 }
 secrets:
