@@ -147,7 +147,7 @@ function Card({ t, who, menu, showProject }: { t: Task; who?: Member; menu: Reac
     <Link to={`/tasks/${t.id}`} className="card-title" draggable={false}>{t.title}</Link>
     <div className="card-foot">
       {t.status !== 'Done' && t.dueDate && <Pill tone={due.tone}>{due.text}</Pill>}{t.priority === 'High' && t.status !== 'Done' && <Pill tone="outline">High</Pill>}
-      <span className="card-end">{t.checklistTotal > 0 && <span className="small muted">{t.checklistDone}/{t.checklistTotal}</span>}{t.loggedHours > 0 && <span className="small muted hours">{hrs(t.loggedHours)}</span>}
+      <span className="card-end">{t.fileCount > 0 && <span className="small muted card-files" title={`${t.fileCount} file${t.fileCount === 1 ? '' : 's'}`}><Icon name="clip" size={14} /><span className="sr-only">Files: </span>{t.fileCount}</span>}{t.checklistTotal > 0 && <span className="small muted">{t.checklistDone}/{t.checklistTotal}</span>}{t.loggedHours > 0 && <span className="small muted hours">{hrs(t.loggedHours)}</span>}
         {who ? <Avatar name={who.name} color={who.avatarColor} size={28} /> : <span className="no-one" title="No one yet"><Icon name="user" size={13} /></span>}</span>
     </div>
   </>

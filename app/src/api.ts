@@ -86,13 +86,49 @@ export const put = <T>(path: string, json: unknown) => api<T>(path, { method: 'P
 export const patch = <T>(path: string, json: unknown) => api<T>(path, { method: 'PATCH', json })
 export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' })
 
-/** Reads a file's bytes, renewing the session first if needed. */
-export async function getBytes(path: string): Promise<ArrayBuffer> {
-  const go = () => fetch('/api' + path, { credentials: 'same-origin', headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
+/** Sends bytes and says how many are on their way. fetch can't do that, so this is the older XMLHttpRequest. */
+export async function putBytes(path: string, body: Blob | ArrayBuffer, headers: Record<string, string> = {}, onProgress?: (sent: number) => void, signal?: AbortSignal): Promise<void> {
+  const go = () => new Promise<Response>((done, fail) => {
+    const x = new XMLHttpRequest(), stop = () => x.abort()
+    x.open('PUT', '/api' + path); x.timeout = 600_000
+    x.setRequestHeader('Content-Type', 'application/octet-stream')
+    if (accessToken) x.setRequestHeader('Authorization', `Bearer ${accessToken}`)
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v)
+    x.upload.onprogress = e => onProgress?.(e.loaded)
+    x.onload = () => done(new Response(x.status === 204 ? null : x.responseText, { status: x.status, headers: { 'content-type': x.getResponseHeader('content-type') ?? '' } }))
+    x.onerror = x.ontimeout = () => fail(new ApiError(0, 'Network problem. Check your connection.'))
+    x.onabort = () => fail(new DOMException('Stopped', 'AbortError'))
+    x.onloadend = () => signal?.removeEventListener('abort', stop)
+    if (signal?.aborted) return fail(new DOMException('Stopped', 'AbortError'))
+    signal?.addEventListener('abort', stop)
+    x.send(body)
+  })
   let res = await go()
   if (res.status === 401 && await refresh()) res = await go()
   if (!res.ok) throw await readError(res)
-  return res.arrayBuffer()
+}
+
+/** Reads a file, or its first bytes, and goes on where it stopped if the connection breaks. */
+export async function getFile(path: string, opts: { onProgress?: (done: number, all: number) => void; signal?: AbortSignal; first?: number } = {}): Promise<Blob> {
+  const parts: BlobPart[] = []
+  let have = 0, all = -1
+  for (let tries = 0; ;) {
+    try {
+      const range: Record<string, string> = have || opts.first ? { Range: `bytes=${have}-${opts.first ? opts.first - 1 : ''}` } : {}
+      const go = () => fetch('/api' + path, { credentials: 'same-origin', signal: opts.signal, headers: { ...range, ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) } })
+      let res = await go()
+      if (res.status === 401 && await refresh()) res = await go()
+      if (!res.ok) throw await readError(res)
+      if (res.status !== 206 && have) { parts.length = 0; have = 0 }
+      if (all < 0) all = Number(res.headers.get('content-length')) || 0
+      const from = res.body!.getReader()
+      for (;;) { const { done, value } = await from.read(); if (done) break; parts.push(value); have += value.length; tries = 0; opts.onProgress?.(have, all) }
+      return new Blob(parts)
+    } catch (e) {
+      if (e instanceof ApiError || opts.signal?.aborted || ++tries > 5) throw e instanceof ApiError || opts.signal?.aborted ? e : new ApiError(0, 'Network problem. Check your connection.')
+      await new Promise(r => setTimeout(r, 1000 * tries))
+    }
+  }
 }
 
 /** Downloads a file from the API with the current session (used for CSV and data exports). */

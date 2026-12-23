@@ -6,6 +6,7 @@ __HOST__ {
 		-Server
 	}
 	request_body {
+		# Files up to 99 MB come in parts of 5 MB; a tab opened before that still sends up to 25 MB at once.
 		max_size 30MB
 	}
 	@api path /api/* /hubs/* /health

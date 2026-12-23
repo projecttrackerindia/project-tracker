@@ -91,7 +91,7 @@ export default function Home() {
               <div className="copy">
                 <span className="pill pink" style={{ alignSelf: 'flex-start' }}>Team chat</span>
                 <h3>Talk where the work is.</h3>
-                <p>Every project gets its own chat. Share files, react, send a sticker, or start a Google Meet call in a tap or two. Messages and files are encrypted when stored.</p>
+                <p>Every project gets its own chat. Share any kind of file up to 99 MB, react, send a sticker, or start a Google Meet call in a tap or two. Messages and files are encrypted when stored.</p>
                 <Ticks items={['Lock a file with a password only you two know', 'Paste JSON or code and send it as a proper file', 'Google Meet calls from any chat or project', 'Fresh stickers every day, and for every festival']} />
               </div>
               <Browser light src="/screens/messages.webp" alt="Mobile app v2 project chat with a reply thread open" />

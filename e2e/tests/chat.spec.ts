@@ -33,7 +33,7 @@ test('chat: pasted JSON becomes a file, and a teammate opens it', async ({ page,
 test('chat: a secret is caught, locked with a password, and the server never sees it', async ({ page, browser }) => {
   const { other, box } = await twoPeople(page, browser, 'lock')
   const sent: string[] = []
-  page.on('request', r => { if (r.url().includes('/attachments') || r.url().includes('/messages')) sent.push((r.postDataBuffer() ?? Buffer.from('')).toString('latin1') + r.url()) })
+  page.on('request', r => { if (/attachments|uploads/.test(r.url()) || r.url().includes('/messages')) sent.push((r.postDataBuffer() ?? Buffer.from('')).toString('latin1') + r.url()) })
   await box.fill('DB_HOST=10.0.0.4\npassword=hunter2-very-secret')
   await expect(page.getByText(/looks like it contains a password or key/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
@@ -84,9 +84,8 @@ test('chat: emoji, stickers, reactions, edits, typing and pictures arrive live',
 
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
   await page.getByLabel('Choose files').setInputFiles([{ name: 'screen.png', mimeType: 'image/png', buffer: png }, { name: 'virus.exe', mimeType: 'application/x-msdownload', buffer: Buffer.from('MZ') }])
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('status').filter({ hasText: "Programs can't be sent" })).toBeVisible()
-  await page.getByRole('button', { name: 'Remove virus.exe' }).click()
+  await expect(page.locator('.draft')).toHaveCount(1) // the program never joins the message
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(other.getByRole('img', { name: 'screen.png' })).toBeVisible()
 })

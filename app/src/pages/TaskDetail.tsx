@@ -4,6 +4,7 @@ import { del, patch, post } from '../api'
 import { TaskHelper, useAi, type Help } from '../ai'
 import { DatePicker, Dot, Menu, NumberField, Segmented, Select, useConfirm } from '../controls'
 import { addDays, ago, changed, dueLabel, firstName, fmtDate, hrs, isLead, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { TaskFiles } from '../files/TaskFiles'
 import { Page } from '../Shell'
 import type { Priority, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
 import { Avatar, Empty, ErrorState, Field, Icon, Modal, Pill, Section } from '../ui'
@@ -31,6 +32,7 @@ function TaskPage({ id }: { id: string }) {
   const [help, setHelp] = useState<Help | null>(null)
   const [saved, setSaved] = useState(false)
   const turn = useRef(0)
+  const main = useRef<HTMLDivElement>(null)
   useEffect(() => { if (saved) { const t = setTimeout(() => setSaved(false), 2500); return () => clearTimeout(t) } }, [saved])
 
   const order = useMemo(() => [...(siblings ?? [])].sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || inOrder(a, b)), [siblings])
@@ -54,7 +56,7 @@ function TaskPage({ id }: { id: string }) {
   const start = () => run(async () => { setTimer(await post<Timer>('/timer/start', { taskId: t.id })); reload() }, timer && !running ? `Timer started. The one on “${timer.taskTitle}” was stopped and saved.` : 'Timer started.')
   const stop = () => run(async () => { await post('/timer/stop'); setTimer(null); reload() }, 'Timer stopped and time logged.')
   const remove = async () => {
-    if (await confirm({ title: 'Delete this task?', body: 'Its checklist and comments go too. Hours already logged on it are kept.', confirm: 'Delete', danger: true }))
+    if (await confirm({ title: 'Delete this task?', body: 'Its checklist, comments and files go too. Hours already logged on it are kept.', confirm: 'Delete', danger: true }))
       run(async () => { await del(`/tasks/${t.id}`); nav(`/tasks?project=${t.projectId}`, { replace: true }) }, 'Task deleted.')
   }
 
@@ -79,13 +81,14 @@ function TaskPage({ id }: { id: string }) {
         </span>
       </>}>
       <div className="task-page">
-        <div className="stack task-main">
+        <div className="stack task-main" ref={main}>
           <Section title="Details" white action={can && !editing && <span className="sec-links">{assistant && <button type="button" className="text-btn" onClick={() => setHelp('description')}><Icon name="spark" size={15} />Improve</button>}<button type="button" className="text-btn" onClick={() => setEditing(true)}><Icon name="edit" size={15} />Edit</button></span>}>
             {editing ? <EditText t={t} onClose={() => setEditing(false)} onSave={v => update(v).then(ok => { if (ok) setEditing(false) })} busy={busy} />
               : t.description ? <p className="msg-body flat"><Links text={t.description} /></p>
                 : can ? <button type="button" className="add-text" onClick={() => setEditing(true)}>Add details, links or notes</button> : <p className="muted flat">No details yet.</p>}
           </Section>
           <Checklist d={d} setData={setData} reload={reload} action={assistant && can && <button type="button" className="text-btn" onClick={() => setHelp('steps')}><Icon name="spark" size={15} />Suggest steps</button>} />
+          <TaskFiles taskId={t.id} label={t.title} dropRef={main} />
           <Comments d={d} setData={setData} action={assistant && d.comments.length > 2 && <button type="button" className="text-btn" onClick={() => setHelp('summary')}><Icon name="spark" size={15} />Summarise</button>} />
           <TimeLogged d={d} reload={reload} onLog={() => setLogOpen(true)} />
         </div>

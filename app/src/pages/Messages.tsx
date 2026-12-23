@@ -1,19 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, ApiError, del, get, patch, post } from '../api'
+import { ApiError, del, get, patch, post } from '../api'
 import { Composer, type Outgoing, type Unsent } from '../chat/Composer'
 import { useChatHub, useKeyboardRoom, useMedia } from '../chat/live'
 import { MessageItem, type MessageActions } from '../chat/MessageItem'
 import { answered, callReady, loadMeet, openCallTab, sendTab, takePress, type MeetState } from '../chat/calls'
 import { CallDialog, GroupIcon, VideoIcon } from '../chat/parts'
 import { Scroller } from '../chat/Scroller'
-import { lock } from '../chat/secure'
+import { send as sendFiles } from '../files/store'
 import { dayName, dayOf, follows, when } from '../chat/text'
 import { matches, useConfirm } from '../controls'
 import { firstName, kept, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { ShowMore } from '../lists'
 import { Page } from '../Shell'
-import type { Attachment, Conversation, Member, Message, Reaction } from '../types'
+import type { Conversation, FileNews, Member, Message, Reaction } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Loading, Modal } from '../ui'
 
 const PAGE = 50
@@ -120,7 +120,7 @@ export default function Messages() {
   const { hub, version } = useChatHub({
     onMessage: arrive,
     onDeleted: id => { everywhere(id, x => ({ ...x, deleted: true, body: '', sticker: null, callUrl: null, attachments: [], reactions: [] })); reload() },
-    onChanged: m => everywhere(m.id, x => ({ ...x, body: m.body, editedAt: m.editedAt })),
+    onChanged: m => everywhere(m.id, x => ({ ...x, body: m.body, editedAt: m.editedAt, attachments: m.attachments })),
     onReactions: (id, reactions) => everywhere(id, x => ({ ...x, reactions })),
     onTyping: (chat, who) => { if (chat !== activeId) return; setTyping({ chat, name: firstName(byId(who)?.name) || 'Someone' }); clearTimeout(typingOff.current); typingOff.current = setTimeout(() => setTyping(null), 4000) },
   })
@@ -202,19 +202,19 @@ export default function Messages() {
   }, [threadId, version, setParams, toast])
 
   /* ---------- Actions ---------- */
-  const send = async (out: Outgoing, parentMessageId?: string) => !!await run(async () => {
-    const to = activeId, uploaded: Attachment[] = []
-    try {
-      for (const d of out.files) {
-        const plain = await d.file.arrayBuffer()
-        const q = new URLSearchParams({ name: d.file.name, type: d.file.type || 'application/octet-stream', locked: String(!!d.password), ...(d.days ? { expiresInDays: String(d.days) } : {}) })
-        uploaded.push(await api<Attachment>(`/conversations/${to}/attachments?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([d.password ? await lock(plain, d.password) : plain]) }))
-      }
-      arrive(await post<Message>(`/conversations/${to}/messages`, { body: out.body, sticker: out.sticker, attachmentIds: uploaded.map(a => a.id), parentMessageId }))
-    } catch (e) { uploaded.forEach(a => del(`/attachments/${a.id}`).catch(() => {})); throw e }
-    setMarker(null)
-    return true
-  })
+  const send = async (out: Outgoing, parentMessageId?: string) => {
+    const to = activeId!
+    // With files it goes out by itself once they are up, whatever page is open by then.
+    if (out.files.length) { sendFiles({ chat: to, thread: parentMessageId }, active ? title(active) : 'chat', out.body, out.files); setMarker(null); return true }
+    return !!await run(async () => { arrive(await post<Message>(`/conversations/${to}/messages`, { body: out.body, sticker: out.sticker, attachmentIds: [], parentMessageId })); setMarker(null); return true })
+  }
+  const news = useRef({ sent: arrive, file: (_: FileNews) => {} })
+  useLayoutEffect(() => { news.current = { sent: arrive, file: n => { if (n.messageId) everywhere(n.messageId, x => ({ ...x, attachments: x.attachments.map(f => (f.id === n.file.id ? n.file : f)) })) } } })
+  useEffect(() => {
+    const sent = (e: Event) => news.current.sent((e as CustomEvent<Message>).detail), file = (e: Event) => news.current.file((e as CustomEvent<FileNews>).detail)
+    addEventListener('pt:sent', sent); addEventListener('pt:file', file)
+    return () => { removeEventListener('pt:sent', sent); removeEventListener('pt:file', file) }
+  }, [])
   const actions: MessageActions = {
     react: (m, emoji) => { run(async () => { const reactions = await post<Reaction[]>(`/messages/${m.id}/reactions`, { emoji }); everywhere(m.id, x => ({ ...x, reactions })) }) },
     edit: (m, body) => run(async () => { const n = await patch<Message>(`/messages/${m.id}`, { body }); everywhere(m.id, x => ({ ...x, body: n.body, editedAt: n.editedAt })); return true }),
@@ -263,13 +263,13 @@ export default function Messages() {
                       {marker === m.id && <div className="new-sep"><span>New</span></div>}
                       <MessageItem m={m} on={{ ...actions, thread: openThread }} joined={!newDay && marker !== m.id && follows(m, p)} projectId={active?.projectId} last={i === chat.items.length - 1} /></div> })}
                   </Scroller>}
-              {activeId && <Composer key={'box' + activeId} focus onSend={b => send(b)} onTyping={() => { hub?.invoke('Typing', activeId).catch(() => {}) }} dropRef={pane} placeholder={`Message ${active ? title(active) : ''}`}
+              {activeId && <Composer key={'box' + activeId} place={`chat:${activeId}`} focus onSend={b => send(b)} onTyping={() => { hub?.invoke('Typing', activeId).catch(() => {}) }} dropRef={pane} placeholder={`Message ${active ? title(active) : ''}`}
                 keep={{ get: () => unsent.current.get(activeId), set: x => { unsent.current.set(activeId, x) } }} />}
               <p className="pane-hint">Enter sends, Shift+Enter adds a line. Mention someone with @ and their first name. Drop files anywhere here.</p>
             </>}
           </section>}
 
-          {threadId && activeId && <ThreadPane key={threadId} top={threadTop} replies={threads[threadId]} actions={actions} projectId={active?.projectId} chat={active ? title(active) : ''} onClose={closeThread} onSend={b => send(b, threadId)} me={me?.memberId} />}
+          {threadId && activeId && <ThreadPane key={threadId} top={threadTop} replies={threads[threadId]} place={`chat:${activeId}:${threadId}`} actions={actions} projectId={active?.projectId} chat={active ? title(active) : ''} onClose={closeThread} onSend={b => send(b, threadId)} me={me?.memberId} />}
         </div>
       )}
       {calling && active && <CallDialog title={title(active)} conversationId={active.id} manual={calling.manual} note={calling.note} onStart={() => { void begin(active.id, openCallTab()); if (params.get('call')) setParams({ c: active.id }, { replace: true }) }} onSent={m => { arrive(m); endAsk() }} onClose={endAsk} />}
@@ -345,7 +345,7 @@ function ChatList({ convos, activeId, title, people, onOpen, onDirect, onNew }: 
 /* ---------------- Panes and popups ---------------- */
 const Waiting = () => <div className="msgs-wrap waiting" aria-busy="true" aria-label="Loading">{[52, 34, 66, 40].map((w, i) => <div key={i} className="convo-wait"><i className="sk round" /><span><i className="sk line thin" /><i className="sk line" style={{ width: `${w}%` }} /></span></div>)}</div>
 
-function ThreadPane({ top, replies, actions, projectId, chat, me, onClose, onSend }: { top: Message | null; replies?: Message[]; actions: MessageActions; projectId?: string | null; chat: string; me?: string; onClose: () => void; onSend: (m: Outgoing) => Promise<boolean> }) {
+function ThreadPane({ place, top, replies, actions, projectId, chat, me, onClose, onSend }: { place: string; top: Message | null; replies?: Message[]; actions: MessageActions; projectId?: string | null; chat: string; me?: string; onClose: () => void; onSend: (m: Outgoing) => Promise<boolean> }) {
   const pane = useRef<HTMLElement>(null)
   return (
     <section ref={pane} className="chat-pane thread-side" aria-label="Thread" onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented && pane.current?.contains(e.target as Node)) onClose() }}>
@@ -356,7 +356,7 @@ function ThreadPane({ top, replies, actions, projectId, chat, me, onClose, onSen
         <div className="day-sep left"><span>{replies.length ? `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : 'No replies yet'}</span></div>
         {replies.map((r, i) => <MessageItem key={r.id} m={r} on={actions} joined={follows(r, replies[i - 1])} projectId={projectId} last={i === replies.length - 1} />)}
       </Scroller>}
-      <Composer focus onSend={onSend} dropRef={pane} placeholder="Reply in thread" />
+      <Composer place={place} focus onSend={onSend} dropRef={pane} placeholder="Reply in thread" />
     </section>
   )
 }
@@ -371,6 +371,7 @@ function Details({ c, name, onClose, onDirect }: { c: Conversation; name: string
   const row = (m: Member, action?: ReactNode) => <div key={m.id} className="person-line"><Avatar name={m.name} color={m.avatarColor} size={38} /><span><b>{m.name}{m.id === me?.memberId && ' (you)'}</b><small>{m.status === 'Removed' ? 'Left the team' : m.title || m.role}</small></span>{action}</div>
   return (
     <Modal title={name} size="small" onClose={onClose}>
+      <Link className="btn ghost" to={`/files?chat=${c.id}`}><Icon name="clip" />Files in this chat</Link>
       {c.kind === 'Direct' ? <>{other && row(other)}{other && <Link className="btn ghost" to={`/tasks?assignee=${other.id}`}>See their tasks</Link>}</> : <>
         {c.projectId && <Link className="btn ghost" to={`/tasks?project=${c.projectId}`}><Icon name="folder" />Open the project</Link>}
         <div><h3 className="details-h">{people.length} member{people.length === 1 ? '' : 's'}</h3>

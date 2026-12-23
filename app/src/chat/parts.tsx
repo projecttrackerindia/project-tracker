@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { getBytes, post } from '../api'
+import { post } from '../api'
 import { useAction, useAuth } from '../lib'
 import { answered, loadMeet, type MeetState } from './calls'
-import type { Attachment, Message } from '../types'
-import { Field, Icon, Loading, Modal } from '../ui'
+import type { Message } from '../types'
+import { Field, Loading, Modal } from '../ui'
 import { allStickers, festivalStickers, Sticker, stickerLabel, todaysStickers } from './Stickers'
-import { extOf, IMAGE_TYPES, parseJson, saveFile, size, suggestPassword, TEXT_EXT, unlock } from './secure'
+import { parseJson, saveFile, suggestPassword } from './secure'
 
 /* ---------------- Emoji and stickers ---------------- */
 export const QUICK = ['👍', '❤️', '😂', '🎉', '🙏', '👀']
@@ -66,65 +66,7 @@ export function MessageText({ body }: { body: string }) {
   return <>{body.split(/```([a-z0-9]{0,10})\n?([\s\S]*?)```/g).map((x, i, all) => i % 3 === 1 ? null : i % 3 === 2 ? <Code key={i} text={x.replace(/\n$/, '')} lang={all[i - 1]} /> : x.trim() && <div key={i} className="msg-body">{linked(x.trim())}</div>)}</>
 }
 
-/* ---------------- Files ---------------- */
-function Picture({ a }: { a: Attachment }) {
-  const [src, setSrc] = useState<string | null>(null)
-  useEffect(() => {
-    let url = '', live = true
-    getBytes(`/attachments/${a.id}`).then(b => { if (live) { url = URL.createObjectURL(new Blob([b], { type: IMAGE_TYPES[extOf(a.name)] })); setSrc(url) } }).catch(() => {})
-    return () => { live = false; if (url) URL.revokeObjectURL(url) }
-  }, [a.id, a.name])
-  // One height before and after loading, so the chat never moves when a picture arrives. Tiny pictures aren't blown up.
-  return src ? <img src={src} alt={a.name} onLoad={e => e.currentTarget.classList.toggle('tiny', e.currentTarget.naturalHeight < 120)} /> : <span className="skeleton" />
-}
-
-export function FileCard({ a }: { a: Attachment }) {
-  const [open, setOpen] = useState(false)
-  const { run, busy } = useAction()
-  const ext = extOf(a.name)
-  const picture = !!IMAGE_TYPES[ext] && !a.protected && !a.expired && a.size < 10_485_760
-  const viewable = a.protected || !!IMAGE_TYPES[ext] || (TEXT_EXT.has(ext) && a.size < 512_000)
-  if (a.expired) return <div className="file-card expired"><span className="file-kind">{ext || 'file'}</span><span><b>{a.name}</b><span className="small muted">Expired and erased</span></span></div>
-  return <>
-    {picture ? <button type="button" className="file-picture" onClick={() => setOpen(true)} aria-label={`Open ${a.name}`}><Picture a={a} /></button>
-      : <button type="button" className="file-card" disabled={busy} aria-label={`${a.protected ? 'Unlock' : viewable ? 'Open' : 'Download'} ${a.name}`}
-          onClick={() => viewable ? setOpen(true) : run(async () => saveFile(await getBytes(`/attachments/${a.id}`), a.name))}>
-          <span className={'file-kind' + (a.protected ? ' locked' : '')}>{a.protected ? <Icon name="lock" size={18} /> : ext || 'file'}</span>
-          <span><b>{a.name}</b><span className="small muted">{size(a.size)}{a.protected && ' · Password needed'}{a.expiresAt && ` · until ${new Date(a.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`}</span></span></button>}
-    {open && <FileViewer a={a} onClose={() => setOpen(false)} />}
-  </>
-}
-
-function FileViewer({ a, onClose }: { a: Attachment; onClose: () => void }) {
-  const [data, setData] = useState<ArrayBuffer | null>(null)
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const { run, busy } = useAction()
-  const ext = extOf(a.name)
-  useEffect(() => { if (!a.protected) getBytes(`/attachments/${a.id}`).then(setData).catch(e => setError(e.message)) }, [a])
-  const open = () => run(async () => { const d = await unlock(await getBytes(`/attachments/${a.id}`), password); if (d) { setData(d); setError(''); setPassword('') } else setError('That password doesn’t open this file.') })
-  return (
-    <Modal title={a.name} onClose={onClose} footer={data && <button className="btn" onClick={() => saveFile(data, a.name)}><Icon name="download" />Save</button>}>
-      {!data && a.protected ? <form className="stack" onSubmit={e => { e.preventDefault(); if (password) open() }}>
-        <p className="muted" style={{ margin: 0 }}>This file is locked. Ask the sender for the password. We never receive it, so we can't recover it.</p>
-        <Field label="Password" error={error}>{id => <input id={id} className="input" type="password" autoComplete="off" value={password} onChange={e => setPassword(e.target.value)} />}</Field>
-        <button className="btn" disabled={busy || !password}>{busy ? 'Unlocking…' : 'Unlock'}</button></form>
-        : error ? <p>{error}</p> : !data ? <Loading rows={1} /> : <Preview data={data} ext={ext} name={a.name} />}
-    </Modal>
-  )
-}
-function Preview({ data, ext, name }: { data: ArrayBuffer; ext: string; name: string }) {
-  const [url, setUrl] = useState('')
-  useEffect(() => {
-    if (!IMAGE_TYPES[ext]) return
-    const u = URL.createObjectURL(new Blob([data], { type: IMAGE_TYPES[ext] })); setUrl(u)
-    return () => URL.revokeObjectURL(u)
-  }, [data, ext])
-  if (url) return <img src={url} alt={name} style={{ maxWidth: '100%', borderRadius: 14 }} />
-  if (TEXT_EXT.has(ext) && data.byteLength < 512_000) { const t = new TextDecoder().decode(data); return <Code text={ext === 'json' ? parseJson(t) ?? t : t} lang={ext} /> }
-  return <p className="muted" style={{ margin: 0 }}>Unlocked. Save it to open it.</p>
-}
-
+/* ---------------- Files (cards and viewer are in files/parts.tsx) ---------------- */
 /** Password and expiry for a file about to be sent. */
 export function LockDialog({ name, password, days, onSave, onClose }: { name: string; password: string; days: number; onSave: (password: string, days: number) => void; onClose: () => void }) {
   const [p, setP] = useState(password || suggestPassword)
