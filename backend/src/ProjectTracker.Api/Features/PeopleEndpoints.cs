@@ -5,6 +5,7 @@ using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Domain;
 using ProjectTracker.Api.Security;
 using ProjectTracker.Api.Services;
+using ProjectTracker.Api.Services.Files;
 
 namespace ProjectTracker.Api.Features;
 
@@ -15,7 +16,6 @@ public record SendMessageRequest(string? Body, Guid? ParentMessageId, Guid? Shar
 public record EditMessageRequest(string Body);
 public record ReactionRequest(string Emoji);
 public record ReactionDto(string Emoji, Guid[] MemberIds);
-public record AttachmentDto(Guid Id, string Name, string ContentType, long Size, bool Protected, DateTimeOffset? ExpiresAt, bool Expired);
 public record DirectRequest(Guid MemberId);
 public record ConversationDto(Guid Id, string Kind, Guid? ProjectId, Guid? OtherMemberId, string Title, string? Color,
     IEnumerable<Guid> MemberIds, int Unread, string Preview, DateTimeOffset LastAt);
@@ -270,8 +270,9 @@ public static partial class PeopleEndpoints
             if (req.Sticker is not null && !StickerName().IsMatch(req.Sticker)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["sticker"] = ["That sticker isn't available."] });
             if (fileIds.Length > 10) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachmentIds"] = ["Send up to 10 files at a time."] });
             // Only the sender's own files, uploaded to this conversation and not sent before.
-            var files = await db.Attachments.Where(a => fileIds.Contains(a.Id) && a.ConversationId == id && a.UploaderMemberId == me.Id && a.MessageId == null).ToListAsync(ct);
+            var files = await db.Attachments.Where(a => fileIds.Contains(a.Id) && a.ConversationId == id && a.UploaderMemberId == me.Id && a.MessageId == null && a.State != FileState.Uploading).ToListAsync(ct);
             if (files.Count != fileIds.Length) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachmentIds"] = ["That file isn't available any more. Please add it again."] });
+            if (files.Find(f => f.State == FileState.Blocked) is { } no) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachmentIds"] = [no.CheckMessage] });
             if (req.ParentMessageId is { } pid && !await db.Messages.AnyAsync(m => m.Id == pid && m.ConversationId == id && m.ParentMessageId == null, ct))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["parentMessageId"] = ["You can only reply to a message in this conversation."] });
             if (req.SharedTaskId is { } tid && !await db.Tasks.AnyAsync(t => t.Id == tid, ct)) return Results.NotFound();
@@ -328,14 +329,14 @@ public static partial class PeopleEndpoints
             return Results.Ok(all);
         }).RequireRateLimiting("chat");
 
-        g.MapDelete("/messages/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, IFieldCipher cipher, IBlobStore blobs, IHubContext<ChatHub> hub, CancellationToken ct) =>
+        g.MapDelete("/messages/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, IFieldCipher cipher, FileVault vault, IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
             var m = await db.Messages.FirstOrDefaultAsync(x => x.Id == id && x.AuthorMemberId == me.Id, ct);
             if (m is null) return Results.NotFound();
             // Deleted text and files are erased, not hidden.
             foreach (var a in await db.Attachments.Where(a => a.MessageId == id).ToListAsync(ct))
             {
-                await blobs.DeleteAsync(FileEndpoints.BlobName(a), ct);
+                await vault.DeleteAsync(a, ct);
                 db.Attachments.Remove(a);
             }
             m.Sticker = null; m.CallUrlCipher = null;

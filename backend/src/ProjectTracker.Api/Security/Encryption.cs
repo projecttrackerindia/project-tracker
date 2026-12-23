@@ -115,6 +115,10 @@ public interface IFieldCipher
     Task<byte[]> EncryptBytesAsync(Guid workspaceId, byte[] plaintext, CancellationToken ct = default);
     Task<byte[]> DecryptBytesAsync(Guid workspaceId, byte[] cipher, CancellationToken ct = default);
     Task EnsureWorkspaceKeyAsync(Guid workspaceId, CancellationToken ct = default);
+    /// <summary>The workspace key new files use.</summary>
+    Task<Guid> ActiveKeyIdAsync(Guid workspaceId, CancellationToken ct = default);
+    /// <summary>A key for one file only, made from the workspace key (HKDF-SHA-256). Never stored.</summary>
+    Task<byte[]> FileKeyAsync(Guid workspaceId, Guid keyId, Guid fileId, CancellationToken ct = default);
 }
 
 public sealed class FieldCipher(IServiceScopeFactory scopes, IKeyWrapper wrapper) : IFieldCipher
@@ -175,6 +179,15 @@ public sealed class FieldCipher(IServiceScopeFactory scopes, IKeyWrapper wrapper
         var raw = await wrapper.UnwrapAsync(row.WrappedKey, Aad(row.WorkspaceId, row.Id), ct);
         KeyCache[row.Id] = raw;
         return raw;
+    }
+
+    public async Task<Guid> ActiveKeyIdAsync(Guid workspaceId, CancellationToken ct = default) => (await ActiveKeyAsync(workspaceId, ct)).id;
+
+    public async Task<byte[]> FileKeyAsync(Guid workspaceId, Guid keyId, Guid fileId, CancellationToken ct = default)
+    {
+        var row = await RowAsync(keyId, ct);
+        if (row.WorkspaceId != workspaceId) throw new CryptographicException("Data key belongs to another workspace.");
+        return HKDF.DeriveKey(HashAlgorithmName.SHA256, await KeyAsync(row, ct), 32, fileId.ToByteArray(), "project-tracker file v2"u8.ToArray());
     }
 
     public Task<byte[]> EncryptAsync(Guid workspaceId, string plaintext, CancellationToken ct = default) =>

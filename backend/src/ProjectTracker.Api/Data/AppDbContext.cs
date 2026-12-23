@@ -38,6 +38,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<MessageReaction> MessageReactions => Set<MessageReaction>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
+    public DbSet<FilePart> FileParts => Set<FilePart>();
     public DbSet<MeetConnection> MeetConnections => Set<MeetConnection>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
@@ -90,7 +91,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<Attachment>().HasIndex(x => x.MessageId);
         b.Entity<Attachment>().HasIndex(x => x.ExpiresAt);
         b.Entity<Attachment>().HasIndex(x => x.WorkspaceId);
+        b.Entity<Attachment>().HasIndex(x => x.TaskId);
+        b.Entity<Attachment>().HasIndex(x => new { x.ConversationId, x.CreatedAt });
+        b.Entity<Attachment>().HasIndex(x => x.State).HasFilter("\"State\" in (1, 2)"); // the few that are on their way
         b.Entity<Attachment>().Property(x => x.ContentType).HasMaxLength(100);
+        b.Entity<Attachment>().Property(x => x.State).HasDefaultValue(FileState.Ready).HasSentinel(FileState.Ready);
+        b.Entity<Attachment>().Property(x => x.PartBytes).HasDefaultValue(0);
+        b.Entity<Attachment>().Property(x => x.HasThumb).HasDefaultValue(false);
+        b.Entity<Attachment>().Property(x => x.CheckCode).HasMaxLength(60).HasDefaultValue("");
+        b.Entity<Attachment>().Property(x => x.CheckMessage).HasMaxLength(400).HasDefaultValue("");
+        b.Entity<Attachment>().Property(x => x.RealType).HasMaxLength(100).HasDefaultValue("");
+        b.Entity<Attachment>().Property(x => x.CheckedBy).HasMaxLength(100).HasDefaultValue("");
+        b.Entity<FilePart>().HasKey(x => new { x.AttachmentId, x.Number });
+        b.Entity<FilePart>().HasOne<Attachment>().WithMany().HasForeignKey(x => x.AttachmentId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<Workspace>().Property(x => x.ProgramFiles).HasDefaultValue(ProgramFiles.NotAllowed);
         b.Entity<MeetConnection>().HasKey(x => x.MemberId);
         b.Entity<Notification>().HasIndex(x => new { x.RecipientMemberId, x.CreatedAt });
 

@@ -71,12 +71,36 @@ namespace ProjectTracker.Api.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CheckCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("CheckMessage")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)")
+                        .HasDefaultValue("");
+
+                    b.Property<DateTimeOffset?>("CheckedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CheckedBy")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasDefaultValue("");
+
                     b.Property<string>("ContentType")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<Guid>("ConversationId")
+                    b.Property<Guid?>("ConversationId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("CreatedAt")
@@ -85,6 +109,14 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("HasThumb")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid?>("KeyId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("MessageId")
                         .HasColumnType("uuid");
 
@@ -92,11 +124,31 @@ namespace ProjectTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("bytea");
 
+                    b.Property<int>("PartBytes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<bool>("Protected")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("RealType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasDefaultValue("");
+
                     b.Property<long>("Size")
                         .HasColumnType("bigint");
+
+                    b.Property<int>("State")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<Guid?>("TaskId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UploaderMemberId")
                         .HasColumnType("uuid");
@@ -110,7 +162,14 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasIndex("MessageId");
 
+                    b.HasIndex("State")
+                        .HasFilter("\"State\" in (1, 2)");
+
+                    b.HasIndex("TaskId");
+
                     b.HasIndex("WorkspaceId");
+
+                    b.HasIndex("ConversationId", "CreatedAt");
 
                     b.ToTable("Attachments");
                 });
@@ -343,6 +402,28 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("DataRequests");
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.FilePart", b =>
+                {
+                    b.Property<Guid>("AttachmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("Blob")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Sha256")
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("AttachmentId", "Number");
+
+                    b.ToTable("FileParts");
                 });
 
             modelBuilder.Entity("ProjectTracker.Api.Domain.Holiday", b =>
@@ -1304,6 +1385,11 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<decimal>("OvertimeThresholdHours")
                         .HasColumnType("numeric");
 
+                    b.Property<int>("ProgramFiles")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<DateTimeOffset?>("SuspendedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1355,6 +1441,15 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasOne("ProjectTracker.Api.Domain.Conversation", null)
                         .WithMany("Members")
                         .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.FilePart", b =>
+                {
+                    b.HasOne("ProjectTracker.Api.Domain.Attachment", null)
+                        .WithMany()
+                        .HasForeignKey("AttachmentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

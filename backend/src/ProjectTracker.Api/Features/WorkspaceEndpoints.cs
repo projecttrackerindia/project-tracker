@@ -9,7 +9,7 @@ namespace ProjectTracker.Api.Features;
 public record WorkspaceSettings(string Name, string TimeZone, string HoursVisibility, decimal DailyHours,
     decimal OvertimeThresholdHours, int WorkDays, string TimesheetDueDay, string TimesheetDueTime,
     bool WeeklyReportEnabled, string WeeklyReportDay, string WeeklyReportTime, string WeeklyReportAudience,
-    bool FestivalThemesEnabled, bool AllowThemeOptOut, string[] DisabledFestivals);
+    bool FestivalThemesEnabled, bool AllowThemeOptOut, string[] DisabledFestivals, string? ProgramFiles = null);
 
 public record MemberDto(Guid Id, Guid UserId, string Name, string Email, string Role, string Status, string Title,
     Guid? ReportsToMemberId, Guid? BackupApproverMemberId, Guid? TeamId, Guid? OfficeId, decimal WeeklyHours,
@@ -37,7 +37,7 @@ public static class WorkspaceEndpoints
         w.DailyHours, w.OvertimeThresholdHours, w.WorkDays, w.TimesheetDueDay.ToString(), w.TimesheetDueTime.ToString("HH:mm"),
         w.WeeklyReportEnabled, w.WeeklyReportDay.ToString(), w.WeeklyReportTime.ToString("HH:mm"),
         w.WeeklyReportAudience.ToString(), w.FestivalThemesEnabled, w.AllowThemeOptOut,
-        w.DisabledFestivals.Split(',', StringSplitOptions.RemoveEmptyEntries));
+        w.DisabledFestivals.Split(',', StringSplitOptions.RemoveEmptyEntries), w.ProgramFiles.ToString());
 
     public static void Map(WebApplication app)
     {
@@ -65,7 +65,8 @@ public static class WorkspaceEndpoints
             w.FestivalThemesEnabled = s.FestivalThemesEnabled;
             w.AllowThemeOptOut = s.AllowThemeOptOut;
             w.DisabledFestivals = string.Join(',', (s.DisabledFestivals ?? []).Where(k => FestivalCatalog.Find(k) is not null));
-            audit.Log(me.UserId, "workspace.settings_changed", "Workspace", w.Id, $"hoursVisibility={w.HoursVisibility}");
+            if (Enum.TryParse<ProgramFiles>(s.ProgramFiles, out var pf) && Enum.IsDefined(pf)) w.ProgramFiles = pf;
+            audit.Log(me.UserId, "workspace.settings_changed", "Workspace", w.Id, $"hoursVisibility={w.HoursVisibility}, programFiles={w.ProgramFiles}");
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToSettings(w));
         });

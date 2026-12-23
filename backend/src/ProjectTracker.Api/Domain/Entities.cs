@@ -17,6 +17,10 @@ public enum LeaveType { Leave = 0, Sick = 1, HalfDay = 2, WorkFromHome = 3 }
 public enum LeaveStatus { Pending = 0, Approved = 1, Declined = 2, Cancelled = 3 }
 public enum ConversationKind { Project = 0, Direct = 1 }
 public enum ReportAudience { Everyone = 0, LeadsOnly = 1 }
+/// <summary>Whether programs, installers and scripts that run on a double-click can be shared.</summary>
+public enum ProgramFiles { NotAllowed = 0, LockedZipOnly = 1, Warn = 2 }
+/// <summary>Where a file is on its way from the sender to everyone else. Zero is Ready, so files from before the checks stay readable.</summary>
+public enum FileState { Ready = 0, Uploading = 1, Checking = 2, Careful = 3, Blocked = 4 }
 
 /// <summary>Kinds of email a person can turn off. Codes, invitations, billing and privacy emails are always sent.</summary>
 [Flags] public enum EmailTopic { None = 0, Tasks = 1, Comments = 2, Projects = 4, Digest = 8, Weekly = 16, Time = 32 }
@@ -63,6 +67,7 @@ public class Workspace
     public string BillingGstin { get; set; } = "";
     /// <summary>When an owner or admin agreed to the assistant. Empty means off: nothing is sent to Anthropic.</summary>
     public DateTimeOffset? AiEnabledAt { get; set; }
+    public ProgramFiles ProgramFiles { get; set; } = ProgramFiles.NotAllowed;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -303,14 +308,16 @@ public class MessageReaction : ITenantOwned
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
-/// <summary>A file in a chat. The bytes live in blob storage, encrypted with the workspace key; this row holds the details.</summary>
+/// <summary>A file in a chat or on a task. The bytes live in blob storage, encrypted with the workspace key; this row holds the details.</summary>
 public class Attachment : ITenantOwned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid WorkspaceId { get; set; }
-    public Guid ConversationId { get; set; }
+    /// <summary>Exactly one of these two is set.</summary>
+    public Guid? ConversationId { get; set; }
+    public Guid? TaskId { get; set; }
     public Guid UploaderMemberId { get; set; }
-    /// <summary>Empty until the message is sent. Files never sent are removed after a day.</summary>
+    /// <summary>For a chat: empty until the message is sent. Files never sent are removed after a day.</summary>
     public Guid? MessageId { get; set; }
     public required byte[] NameCipher { get; set; }
     public string ContentType { get; set; } = "application/octet-stream";
@@ -318,7 +325,31 @@ public class Attachment : ITenantOwned
     /// <summary>Locked in the sender's browser with a password we never receive.</summary>
     public bool Protected { get; set; }
     public DateTimeOffset? ExpiresAt { get; set; }
+    public FileState State { get; set; }
+    /// <summary>Size of each stored part (see FileVault). Zero: one sealed blob, from before files were sent in parts.</summary>
+    public int PartBytes { get; set; }
+    /// <summary>The workspace key this file's own key is made from.</summary>
+    public Guid? KeyId { get; set; }
+    public bool HasThumb { get; set; }
+    /// <summary>What the check said. The message is for people; the code is for logs.</summary>
+    public string CheckCode { get; set; } = "";
+    public string CheckMessage { get; set; } = "";
+    public string RealType { get; set; } = "";
+    public string CheckedBy { get; set; } = "";
+    public DateTimeOffset? CheckedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>One stored part of a file.</summary>
+public class FilePart : ITenantOwned
+{
+    public Guid AttachmentId { get; set; }
+    public int Number { get; set; }
+    public Guid WorkspaceId { get; set; }
+    /// <summary>Name of its blob. New each time the part is sent.</summary>
+    public Guid Blob { get; set; }
+    /// <summary>Of the readable bytes. Kept only while the file is being sent, to continue where it stopped.</summary>
+    public byte[]? Sha256 { get; set; }
 }
 
 /// <summary>A person's permission to create Google Meet links. The token can do nothing else.</summary>

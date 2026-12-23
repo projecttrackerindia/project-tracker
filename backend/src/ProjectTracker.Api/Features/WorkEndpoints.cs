@@ -19,7 +19,7 @@ public record TaskRequest(Guid? ProjectId, string? Title, string? Description, s
 public record TaskDto(Guid Id, string Key, Guid ProjectId, string ProjectName, string ProjectColor, string Title,
     string Description, string Status, string Priority, Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate,
     decimal? EstimateHours, decimal LoggedHours, int ChecklistDone, int ChecklistTotal, bool IsLate, int DaysLate,
-    double SortOrder, DateTimeOffset? CompletedAt, Guid CreatedByMemberId, bool CanEdit);
+    double SortOrder, DateTimeOffset? CompletedAt, Guid CreatedByMemberId, bool CanEdit, int FileCount = 0);
 public record TaskBatchItem(string? Title, string? Description, string? Priority, Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate, decimal? EstimateHours, int[]? After);
 public record TaskBatchRequest(Guid? ProjectId, List<TaskBatchItem>? Tasks);
 public record ChecklistRequest(string? Text, bool? Done);
@@ -47,6 +47,8 @@ public static class WorkEndpoints
             .Select(x => new { x.Key, Sum = x.Sum(e => e.Minutes) }).ToDictionaryAsync(x => x.Key, x => x.Sum, ct);
         var steps = await db.ChecklistItems.Where(c => ids.Contains(c.TaskId)).GroupBy(c => c.TaskId)
             .Select(x => new { x.Key, Done = x.Count(c => c.Done), Total = x.Count() }).ToDictionaryAsync(x => x.Key, ct);
+        var files = await db.Attachments.Where(a => a.TaskId != null && ids.Contains(a.TaskId.Value) && a.State != FileState.Uploading && a.State != FileState.Blocked).GroupBy(a => a.TaskId!.Value)
+            .Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         return rows.Select(r =>
         {
             var late = r.t.Status != TaskStatus.Done && r.t.DueDate is { } d && d < today;
@@ -55,7 +57,7 @@ public static class WorkEndpoints
                 brief ? "" : r.t.Description, r.t.Status.ToString(), r.t.Priority.ToString(), r.t.AssigneeMemberId, r.t.StartDate, r.t.DueDate,
                 r.t.EstimateHours, Math.Round(minutes.GetValueOrDefault(r.t.Id) / 60m, 2), step?.Done ?? 0, step?.Total ?? 0, late,
                 late ? today.DayNumber - r.t.DueDate!.Value.DayNumber : 0, r.t.SortOrder, r.t.CompletedAt,
-                r.t.CreatedByMemberId, CanEdit(me, r.t, r.LeadMemberId));
+                r.t.CreatedByMemberId, CanEdit(me, r.t, r.LeadMemberId), files.GetValueOrDefault(r.t.Id));
         }).ToList();
     }
 
@@ -338,7 +340,7 @@ public static class WorkEndpoints
             return Results.Ok((await ToDtosAsync(db, me, db.Tasks.Where(x => x.Id == id), today, ct))[0]);
         });
 
-        g.MapDelete("/tasks/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
+        g.MapDelete("/tasks/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, Audit audit, Services.Files.FileVault vault, CancellationToken ct) =>
         {
             var t = await db.Tasks.Include(x => x.Project).FirstOrDefaultAsync(x => x.Id == id, ct);
             if (t is null) return Results.NotFound();
@@ -349,9 +351,12 @@ public static class WorkEndpoints
             await db.RunningTimers.Where(r => r.TaskId == id).ExecuteDeleteAsync(ct);
             // Logged hours are kept (they were worked); they stay on the project.
             await db.TimeEntries.Where(e => e.TaskId == id).ExecuteUpdateAsync(s => s.SetProperty(e => e.TaskId, (Guid?)null), ct);
+            var files = await db.Attachments.Where(a => a.TaskId == id).ToListAsync(ct);
+            db.Attachments.RemoveRange(files);
             db.Tasks.Remove(t);
             audit.Log(me.UserId, "task.deleted", "Task", id, t.Title);
             await db.SaveChangesAsync(ct);
+            foreach (var f in files) await vault.DeleteAsync(f, ct);
             return Results.NoContent();
         });
 
