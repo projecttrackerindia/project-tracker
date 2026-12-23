@@ -11,17 +11,22 @@ namespace ProjectTracker.Api.Features;
 public record LeaveRequestBody(string Type, DateOnly StartDate, DateOnly EndDate, string? Reason);
 public record LeaveDto(Guid Id, Guid MemberId, string Type, DateOnly StartDate, DateOnly EndDate, string Status,
     Guid? ApproverMemberId, string? Reason, decimal WorkingDays, bool CanDecide);
-public record SendMessageRequest(string? Body, Guid? ParentMessageId, Guid? SharedTaskId, string? Sticker = null, Guid[]? AttachmentIds = null, Guid? ClientId = null);
+public record SendMessageRequest(string? Body, Guid? ParentMessageId, Guid? SharedTaskId, string? Sticker = null, Guid[]? AttachmentIds = null, Guid? ClientId = null,
+    Guid[]? MentionIds = null, bool MentionAll = false, Guid? QuoteOf = null, Guid? ForwardOf = null);
 public record EditMessageRequest(string Body);
 public record ReactionRequest(string Emoji);
 public record ReactionDto(string Emoji, Guid[] MemberIds);
 public record AttachmentDto(Guid Id, string Name, string ContentType, long Size, bool Protected, DateTimeOffset? ExpiresAt, bool Expired);
 public record DirectRequest(Guid MemberId);
 public record ConversationDto(Guid Id, string Kind, Guid? ProjectId, Guid? OtherMemberId, string Title, string? Color,
-    IEnumerable<Guid> MemberIds, int Unread, string Preview, DateTimeOffset LastAt);
+    IEnumerable<Guid> MemberIds, int Unread, string Preview, DateTimeOffset LastAt,
+    string Alerts = "All", DateTimeOffset? MutedUntil = null, IEnumerable<Guid>? AdminIds = null, bool Mentioned = false, int Pins = 0, bool CanManage = false);
+/// <summary>The message being answered, as it is now.</summary>
+public record QuoteDto(Guid Id, Guid AuthorMemberId, string Text, bool Deleted, Guid? ParentMessageId);
 public record MessageDto(Guid Id, Guid ConversationId, Guid AuthorMemberId, string Body, Guid? ParentMessageId,
     object? SharedTask, DateTimeOffset CreatedAt, bool Deleted, int ReplyCount, DateTimeOffset? LastReplyAt, Guid[] Repliers,
-    string? Sticker, string? CallUrl, AttachmentDto[] Attachments, ReactionDto[] Reactions, DateTimeOffset? EditedAt, Guid? ClientId = null);
+    string? Sticker, string? CallUrl, AttachmentDto[] Attachments, ReactionDto[] Reactions, DateTimeOffset? EditedAt, Guid? ClientId = null,
+    Guid[]? MentionIds = null, bool MentionsAll = false, QuoteDto? Quote = null, bool Forwarded = false, bool Pinned = false);
 
 /// <summary>Live chat updates. Clients join only conversations they belong to; sending still goes through the REST API.</summary>
 public sealed partial class ChatHub(AppDbContext db, TenantContext tenant) : Hub
@@ -206,10 +211,15 @@ public static partial class PeopleEndpoints
                   and x."DeletedAt" is null and x."ParentMessageId" is null order by x."CreatedAt" desc limit 1) m where c."MemberId" = {me.Id}
                 """).AsNoTracking().ToDictionaryAsync(m => m.ConversationId, ct);
             var counts = await Unread(db, me.Id).GroupBy(m => m.ConversationId).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            var named = (await Unread(db, me.Id).Where(m => db.MessageMentions.Any(x => x.MessageId == m.Id && x.MemberId == me.Id)).Select(m => m.ConversationId).Distinct().ToListAsync(ct)).ToHashSet();
+            var chatIds = convs.Select(c => c.Id).ToArray();
+            var pins = await db.Messages.Where(m => m.PinnedAt != null && m.DeletedAt == null && chatIds.Contains(m.ConversationId)).GroupBy(m => m.ConversationId).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            var now = DateTimeOffset.UtcNow;
             var list = new List<ConversationDto>();
             foreach (var c in convs)
             {
                 var last = newest.GetValueOrDefault(c.Id);
+                var mine = c.Members.First(m => m.MemberId == me.Id);
                 var unread = counts.GetValueOrDefault(c.Id);
                 var other = c.Kind == ConversationKind.Direct ? c.Members.Select(m => m.MemberId).FirstOrDefault(id => id != me.Id) : (Guid?)null;
                 var preview = last is null ? "" : $"{names.GetValueOrDefault(last.AuthorMemberId, "Someone").Split(' ')[0]}: {await Summary(last, db, cipher, ct)}";
@@ -217,13 +227,19 @@ public static partial class PeopleEndpoints
                     : other is { } o ? names.GetValueOrDefault(o, "") : c.Title;
                 string? color = c.ProjectId is { } pid2 && projects.TryGetValue(pid2, out var p2) ? p2.Color : null;
                 list.Add(new ConversationDto(c.Id, c.Kind.ToString(), c.ProjectId, other, title, color, c.Members.Select(m => m.MemberId),
-                    unread, preview.Length > 80 ? preview[..80] + "…" : preview, last?.CreatedAt ?? c.CreatedAt));
+                    unread, preview.Length > 80 ? preview[..80] + "…" : preview, last?.CreatedAt ?? c.CreatedAt,
+                    ChatRules.Chosen(mine, c).ToString(), mine.MutedUntil > now ? mine.MutedUntil : null, c.Members.Where(m => m.IsAdmin).Select(m => m.MemberId), named.Contains(c.Id), pins.GetValueOrDefault(c.Id), ChatEndpoints.RunsGroup(c, me)));
             }
             return Results.Ok(list.OrderByDescending(x => x.LastAt));
         });
 
-        // Only the number on the Messages menu: asked every minute by every open page.
-        g.MapGet("/conversations/unread", async (CurrentMember me, AppDbContext db, CancellationToken ct) => Results.Ok(new { unread = await Unread(db, me.Id).CountAsync(ct) }));
+        // Only the number on the Messages menu: asked every minute by every open page. Muted chats count only where the person is mentioned.
+        g.MapGet("/conversations/unread", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            return Results.Ok(new { unread = await Unread(db, me.Id).CountAsync(m => db.ConversationMembers.Any(c => c.ConversationId == m.ConversationId && c.MemberId == me.Id && c.Alerts != ChatAlerts.Off && (c.MutedUntil == null || c.MutedUntil <= now))
+                || db.MessageMentions.Any(x => x.MessageId == m.Id && x.MemberId == me.Id), ct) });
+        });
 
         g.MapPost("/conversations/direct", async (DirectRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
@@ -254,12 +270,22 @@ public static partial class PeopleEndpoints
         }
 
         // Fetching says that messages reached this person, not that they were read: see ReceiptEndpoints.
-        g.MapGet("/conversations/{id:guid}/messages", async (Guid id, DateTimeOffset? before, int? take, CurrentMember me, AppDbContext db, IFieldCipher cipher, Receipts receipts, CancellationToken ct) =>
+        g.MapGet("/conversations/{id:guid}/messages", async (Guid id, DateTimeOffset? before, DateTimeOffset? after, Guid? around, int? take, CurrentMember me, AppDbContext db, IFieldCipher cipher, Receipts receipts, CancellationToken ct) =>
         {
             if (!await db.ConversationMembers.AnyAsync(c => c.ConversationId == id && c.MemberId == me.Id, ct)) return Results.NotFound();
             var q = db.Messages.AsNoTracking().Where(m => m.ConversationId == id && m.ParentMessageId == null);
+            var size = Math.Clamp(take ?? 50, 1, 200);
+            // Around one message, as when it was found by searching: half before it, half after. Fewer on a side means that side ends there.
+            if (around is { } mid)
+            {
+                if (await q.Where(m => m.Id == mid).Select(m => (DateTimeOffset?)m.CreatedAt).FirstOrDefaultAsync(ct) is not { } at) return Results.NotFound();
+                var until = await q.Where(m => m.CreatedAt <= at && m.Id != mid).OrderByDescending(m => m.CreatedAt).Take(size / 2).ToListAsync(ct);
+                var since = await q.Where(m => m.CreatedAt >= at && (m.CreatedAt > at || m.Id == mid)).OrderBy(m => m.CreatedAt).Take(size / 2 + 1).ToListAsync(ct);
+                return Results.Ok(await ToDtos([.. until.AsEnumerable().Reverse(), .. since], db, cipher, ct));
+            }
+            if (after is { } later) return Results.Ok(await ToDtos(await q.Where(m => m.CreatedAt > later).OrderBy(m => m.CreatedAt).Take(size).ToListAsync(ct), db, cipher, ct));
             if (before is { } b) q = q.Where(m => m.CreatedAt < b);
-            var msgs = (await q.OrderByDescending(m => m.CreatedAt).Take(Math.Clamp(take ?? 50, 1, 200)).ToListAsync(ct)).OrderBy(m => m.CreatedAt).ToList();
+            var msgs = (await q.OrderByDescending(m => m.CreatedAt).Take(size).ToListAsync(ct)).OrderBy(m => m.CreatedAt).ToList();
             if (before is null) await Receipts.FetchedAsync(db, me.Id, receipts, id, ct);
             return Results.Ok(await ToDtos(msgs, db, cipher, ct));
         });
@@ -271,19 +297,29 @@ public static partial class PeopleEndpoints
                 return Results.NotFound();
             var replies = await db.Messages.AsNoTracking().Where(m => m.ParentMessageId == id).OrderBy(m => m.CreatedAt).ToListAsync(ct);
             var all = await ToDtos([parent, .. replies], db, cipher, ct);
-            return Results.Ok(new { parent = all[0], replies = all.Skip(1) });
+            return Results.Ok(new { parent = all[0], replies = all.Skip(1), people = await ReceiptEndpoints.OthersAsync(db, me, parent.ConversationId, ct, id) });
         });
 
         g.MapPost("/conversations/{id:guid}/messages", async (Guid id, SendMessageRequest req, CurrentMember me, AppDbContext db, IFieldCipher cipher,
-            Notifier notify, IHubContext<ChatHub> hub, CancellationToken ct) =>
+            Notifier notify, IBlobStore blobs, IConfiguration config, IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
             var conv = await db.Conversations.Include(c => c.Members).FirstOrDefaultAsync(c => c.Id == id, ct);
             if (conv is null || conv.Members.All(m => m.MemberId != me.Id)) return Results.NotFound();
             // Sent again because the first answer got lost: it is already here.
             if (req.ClientId is { } once && await db.Messages.AsNoTracking().FirstOrDefaultAsync(m => m.AuthorMemberId == me.Id && m.ClientId == once, ct) is { } had)
                 return had.ConversationId == id ? Results.Ok((await ToDtos([had], db, cipher, ct))[0]) : Refs.Invalid("clientId", "That was used for another message.");
+            // Forwarding copies what the message says now; the sender's page doesn't get to say what that was.
+            Message? source = null;
+            if (req.ForwardOf is { } of)
+            {
+                source = await db.Messages.AsNoTracking().FirstOrDefaultAsync(m => m.Id == of && m.DeletedAt == null && db.ConversationMembers.Any(c => c.ConversationId == m.ConversationId && c.MemberId == me.Id), ct);
+                if (source is null) return Refs.Invalid("forwardOf", "That message isn't available any more.");
+                if (source.CallUrlCipher is not null) return Refs.Invalid("forwardOf", "A call can't be forwarded. Start one in the other chat.");
+                req = req with { Body = await cipher.DecryptAsync(source.WorkspaceId, source.BodyCipher, ct), Sticker = source.Sticker, AttachmentIds = null, SharedTaskId = null, QuoteOf = null, MentionIds = null, MentionAll = false };
+            }
+            if (req.QuoteOf is { } quoted && !await db.Messages.AnyAsync(m => m.Id == quoted && m.ConversationId == id && m.DeletedAt == null, ct)) return Refs.Invalid("quoteOf", "The message you are answering isn't here any more.");
             var fileIds = (req.AttachmentIds ?? []).Distinct().ToArray();
-            if (req.Sticker is null && fileIds.Length == 0 && Validation.Required(req.Body, "body", "Write a message.") is { } bad) return bad;
+            if (source is null && req.Sticker is null && fileIds.Length == 0 && Validation.Required(req.Body, "body", "Write a message.") is { } bad) return bad;
             if (req.Sticker is not null && !StickerName().IsMatch(req.Sticker)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["sticker"] = ["That sticker isn't available."] });
             if (fileIds.Length > 10) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachmentIds"] = ["Send up to 10 files at a time."] });
             // Only the sender's own files, uploaded to this conversation and not sent before.
@@ -298,21 +334,44 @@ public static partial class PeopleEndpoints
             }
 
             var body = Validation.Clean(req.Body ?? "", 4000);
-            var msg = new Message { ConversationId = id, AuthorMemberId = me.Id, ParentMessageId = req.ParentMessageId,
+            var people = await db.Members.AsNoTracking().Include(m => m.User).Where(m => conv.Members.Select(c => c.MemberId).Contains(m.Id)).ToListAsync(ct);
+            var author = people.First(p => p.Id == me.Id).User!.Name;
+            var sees = conv.ProjectId is { } cp ? await ProjectAccess.WhoSeesAsync(db, cp, ct) : null; // still in the chat's list, but the project was closed to them
+            var others = people.Where(p => p.Id != me.Id && p.Status != MemberStatus.Removed && sees?.Contains(p.Id) != false).ToList();
+            if (req.MentionIds?.Any(x => x != me.Id && others.All(o => o.Id != x)) == true) return Refs.Invalid("mentionIds", "Someone you mentioned isn't in this chat.");
+            var named = source is not null ? [] : req.MentionAll ? others.Select(o => o.Id).ToHashSet() : ChatRules.Mentioned(body, [.. others.Select(o => (o.Id, o.User!.Name))], req.MentionIds);
+            if (source is not null)
+            {
+                var quota = config.GetValue("Files:WorkspaceQuotaMb", 5120L) * 1024 * 1024;
+                var more = await db.Attachments.Where(a => a.MessageId == source.Id).SumAsync(a => a.Size, ct);
+                if (more > 0 && await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct) + more > quota) return Refs.Invalid("forwardOf", "Your workspace is out of file space, so the files can't be copied.");
+                files = await ChatEndpoints.CopyFilesAsync(source, id, me, db, blobs, ct);
+                if (body.Length == 0 && source.Sticker is null && files.Count == 0) return Refs.Invalid("forwardOf", "There is nothing left in that message to forward.");
+                db.Attachments.AddRange(files);
+            }
+            var msg = new Message { ConversationId = id, AuthorMemberId = me.Id, ParentMessageId = req.ParentMessageId, QuotedMessageId = req.QuoteOf, Forwarded = source is not null, MentionsAll = req.MentionAll,
                 ClientId = req.ClientId, SharedTaskId = req.SharedTaskId, Sticker = req.Sticker, BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, body, ct) };
             db.Messages.Add(msg);
             foreach (var f in files) f.MessageId = msg.Id;
 
-            // @mentions notify by first name; the message text isn't copied into the notification.
-            var people = await db.Members.AsNoTracking().Include(m => m.User).Where(m => conv.Members.Select(c => c.MemberId).Contains(m.Id)).ToListAsync(ct);
-            var author = people.First(p => p.Id == me.Id).User!.Name;
+            db.MessageMentions.AddRange(named.Select(x => new MessageMention { MessageId = msg.Id, MemberId = x, ConversationId = id }));
+
+            // Each person's own choice for this chat decides who is told. The message text isn't copied into the notification.
             var title = conv.Kind == ConversationKind.Project ? (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? GroupName(conv)) : "a direct message";
-            var sees = conv.ProjectId is { } cp ? await ProjectAccess.WhoSeesAsync(db, cp, ct) : null; // still in the chat's list, but the project was closed to them
-            foreach (var p in people.Where(p => p.Id != me.Id && sees?.Contains(p.Id) != false))
+            var link = $"/messages?c={id}";
+            var level = conv.Members.ToDictionary(c => c.MemberId, c => ChatRules.Level(c, conv, DateTimeOffset.UtcNow));
+            var told = others.Where(p => level[p.Id] == ChatAlerts.All || level[p.Id] == ChatAlerts.Mentions && named.Contains(p.Id)).Select(p => p.Id).ToList();
+            if (conv.Kind == ConversationKind.Direct) foreach (var p in told) await notify.NotifyAsync(p, "message", $"{author} sent you a message", "", link, ct: ct);
+            else
             {
-                if (Mentions(body, p.User!.Name) || conv.Kind == ConversationKind.Direct)
-                    await notify.NotifyAsync(p.Id, conv.Kind == ConversationKind.Direct ? "message" : "mention",
-                        conv.Kind == ConversationKind.Direct ? $"{author} sent you a message" : $"{author} mentioned you in {title}", "", $"/messages?c={id}", ct: ct);
+                foreach (var p in told.Where(named.Contains)) await notify.NotifyAsync(p, "mention", $"{author} mentioned you in {title}", "", link, ct: ct);
+                // One line a chat, brought to the top again: a busy group doesn't bury everything else.
+                var rest = told.Where(p => !named.Contains(p)).ToList();
+                var had1 = rest.Count == 0 ? [] : (await db.Notifications.Where(n => rest.Contains(n.RecipientMemberId) && n.Kind == "message" && n.Link == link && !n.Title.Contains(" started a call")).ToListAsync(ct))
+                    .GroupBy(n => n.RecipientMemberId).ToDictionary(x => x.Key, x => x.MaxBy(n => n.CreatedAt)!);
+                foreach (var p in rest)
+                    if (had1.TryGetValue(p, out var line)) (line.Title, line.ReadAt, line.CreatedAt) = (line.ReadAt is null ? $"New messages in {title}" : $"{author} wrote in {title}", null, DateTimeOffset.UtcNow);
+                    else await notify.NotifyAsync(p, "message", $"{author} wrote in {title}", "", link, ct: ct);
             }
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) when (req.ClientId is not null)
@@ -335,6 +394,16 @@ public static partial class PeopleEndpoints
             if (Validation.Required(req.Body, "body", "Write a message.") is { } bad) return bad;
             m.BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, Validation.Clean(req.Body, 4000), ct);
             m.EditedAt = DateTimeOffset.UtcNow;
+            // Names that are marked follow the new text. Nobody is told again.
+            var people = await db.ConversationMembers.Where(c => c.ConversationId == m.ConversationId && c.MemberId != me.Id).Join(db.Members.Where(x => x.Status != MemberStatus.Removed), c => c.MemberId, x => x.Id, (c, x) => new { x.Id, x.User!.Name }).ToListAsync(ct);
+            var had = await db.MessageMentions.Where(x => x.MessageId == id).ToListAsync(ct);
+            m.MentionsAll = m.MentionsAll && req.Body.Contains("@everyone", StringComparison.OrdinalIgnoreCase);
+            if (!m.MentionsAll)
+            {
+                var named = m.Forwarded ? [] : ChatRules.Mentioned(req.Body, [.. people.Select(p => (p.Id, p.Name))], had.Select(x => x.MemberId).Where(x => people.Any(p => p.Id == x && req.Body.Contains("@" + p.Name, StringComparison.OrdinalIgnoreCase))));
+                db.MessageMentions.RemoveRange(had.Where(x => !named.Contains(x.MemberId)));
+                db.MessageMentions.AddRange(named.Where(x => had.All(h => h.MemberId != x)).Select(x => new MessageMention { MessageId = id, MemberId = x, ConversationId = m.ConversationId }));
+            }
             await db.SaveChangesAsync(ct);
             var dto = (await ToDtos([m], db, cipher, ct))[0];
             // One copy goes to everyone, so a shared task some of them can't see (any more) stays out of it.
@@ -374,7 +443,8 @@ public static partial class PeopleEndpoints
                 await blobs.DeleteAsync(FileEndpoints.BlobName(a), ct);
                 db.Attachments.Remove(a);
             }
-            m.Sticker = null; m.CallUrlCipher = null;
+            m.Sticker = null; m.CallUrlCipher = null; m.SharedTaskId = null; m.MentionsAll = false; m.PinnedAt = null; m.PinnedByMemberId = null; m.QuotedMessageId = null;
+            db.MessageMentions.RemoveRange(await db.MessageMentions.Where(x => x.MessageId == id).ToListAsync(ct));
             db.MessageReactions.RemoveRange(await db.MessageReactions.Where(r => r.MessageId == id).ToListAsync(ct));
             m.BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, "", ct);
             m.DeletedAt = DateTimeOffset.UtcNow;
@@ -422,14 +492,14 @@ public static partial class PeopleEndpoints
         });
     }
 
-    private static async Task<bool> AllSeeAsync(AppDbContext db, Conversation c, Guid project, CancellationToken ct)
+    internal static async Task<bool> AllSeeAsync(AppDbContext db, Conversation c, Guid project, CancellationToken ct)
     {
         var here = await db.Members.Where(m => m.Status != MemberStatus.Removed).Select(m => m.Id).ToListAsync(ct);
         return c.Members.Select(m => m.MemberId).Intersect(here).All((await ProjectAccess.WhoSeesAsync(db, project, ct)).Contains);
     }
 
     /// <summary>A group chat is a chat without a project: it goes by its own title.</summary>
-    internal static string GroupName(Conversation c) => c.Title.Length > 0 ? c.Title : "a project";
+    internal static string GroupName(Conversation c) => c.Title.Length > 0 ? c.Title : c.IsGroup ? "a group chat" : "a project";
 
     internal static async Task<List<MessageDto>> ToDtos(List<Message> msgs, AppDbContext db, IFieldCipher cipher, CancellationToken ct)
     {
@@ -441,6 +511,16 @@ public static partial class PeopleEndpoints
         var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project).Where(t => taskIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
         var reactions = (await db.MessageReactions.AsNoTracking().Where(r => ids.Contains(r.MessageId)).OrderBy(r => r.CreatedAt).ToListAsync(ct)).ToLookup(r => r.MessageId);
         var files = (await db.Attachments.AsNoTracking().Where(a => a.MessageId != null && ids.Contains(a.MessageId.Value)).OrderBy(a => a.CreatedAt).ToListAsync(ct)).ToLookup(a => a.MessageId!.Value);
+        var named = (await db.MessageMentions.AsNoTracking().Where(x => ids.Contains(x.MessageId)).ToListAsync(ct)).ToLookup(x => x.MessageId, x => x.MemberId);
+        var quoteIds = msgs.Where(m => m.QuotedMessageId != null).Select(m => m.QuotedMessageId!.Value).Distinct().ToList();
+        var quotes = new Dictionary<Guid, QuoteDto>();
+        foreach (var q in quoteIds.Count == 0 ? [] : await db.Messages.AsNoTracking().Where(m => quoteIds.Contains(m.Id)).ToListAsync(ct))
+        {
+            var text = q.DeletedAt is null ? await cipher.DecryptAsync(q.WorkspaceId, q.BodyCipher, ct) : "";
+            if (text.Length > 200) text = text[..(char.IsLowSurrogate(text[200]) ? 199 : 200)] + "…";
+            if (text.Length == 0 && q.DeletedAt is null) text = q.Sticker is not null ? "Sticker" : q.CallUrlCipher is not null ? "Call" : "File";
+            quotes[q.Id] = new(q.Id, q.AuthorMemberId, text, q.DeletedAt is not null, q.ParentMessageId);
+        }
         var result = new List<MessageDto>();
         foreach (var m in msgs)
         {
@@ -456,7 +536,8 @@ public static partial class PeopleEndpoints
                 m.CreatedAt, gone, r?.Count ?? 0, r?.Last, r?.Who.ToArray() ?? [],
                 gone ? null : m.Sticker,
                 gone || m.CallUrlCipher is null ? null : await cipher.DecryptAsync(m.WorkspaceId, m.CallUrlCipher, ct),
-                [.. attachments], gone ? [] : Group(reactions[m.Id]), m.EditedAt, m.ClientId));
+                [.. attachments], gone ? [] : Group(reactions[m.Id]), m.EditedAt, m.ClientId,
+                gone || m.MentionsAll ? [] : [.. named[m.Id]], !gone && m.MentionsAll, gone || m.QuotedMessageId is not { } qid ? null : quotes.GetValueOrDefault(qid), !gone && m.Forwarded, m.PinnedAt is not null));
         }
         return result;
     }

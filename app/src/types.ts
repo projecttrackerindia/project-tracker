@@ -66,7 +66,11 @@ export interface Leave {
 export interface Conversation {
   id: string; kind: 'Project' | 'Direct'; projectId: string | null; otherMemberId: string | null; title: string
   color: string | null; memberIds: string[]; unread: number; preview: string; lastAt: string
+  alerts: 'All' | 'Mentions' | 'Off'; mutedUntil: string | null; /** Groups only. */ adminIds: string[]; canManage: boolean
+  /** Something unread names this person. */ mentioned: boolean; pins: number
 }
+/** The message being answered, as it is now. */
+export interface Quote { id: string; authorMemberId: string; text: string; deleted: boolean; parentMessageId: string | null }
 export interface Attachment { id: string; name: string; contentType: string; size: number; protected: boolean; expiresAt: string | null; expired: boolean }
 export interface Reaction { emoji: string; memberIds: string[] }
 export interface Message {
@@ -74,6 +78,7 @@ export interface Message {
   sharedTask: { id: string; key: string; title: string; status: TaskStatus } | null; createdAt: string; deleted: boolean
   replyCount: number; lastReplyAt: string | null; repliers: string[]
   sticker: string | null; callUrl: string | null; attachments: Attachment[]; reactions: Reaction[]; editedAt: string | null; /** Made up by the page that sent it. */ clientId?: string | null
+  mentionIds?: string[]; mentionsAll?: boolean; quote?: Quote | null; forwarded?: boolean; pinned?: boolean
 }
 
 export interface Notification {

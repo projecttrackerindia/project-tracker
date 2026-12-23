@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { todayIso, useFestival, useToast } from '../lib'
+import { EVERYONE, MentionBox } from '../mention'
+import type { Member, Quote } from '../types'
 import { Icon } from '../ui'
+import { QuoteBox } from './Quote'
 import { EmojiStickerPanel, LockDialog, SmileIcon } from './parts'
 import { detect, extOf, findSecret, MAX_FILE, size } from './secure'
 import { MAX_TEXT } from './text'
 
 export interface Draft { key: number; file: File; password: string; days: number }
-export interface Outgoing { body: string; sticker?: string; files: Draft[] }
+export interface Outgoing { body: string; sticker?: string; files: Draft[]; mentionIds?: string[]; mentionAll?: boolean; quote?: Quote }
 let draftKey = 0
 
-export interface Unsent { text: string; files: Draft[] }
+export interface Unsent { text: string; files: Draft[]; ids?: string[] }
 
 /** The message box. `keep` holds what was typed but not sent, so switching chats doesn't lose it. */
-export function Composer({ onSend, onTyping, placeholder, dropRef, keep, focus }: { onSend: (m: Outgoing) => Promise<boolean>; onTyping?: () => void; placeholder: string; dropRef?: RefObject<HTMLElement | null>; keep?: { get: () => Unsent | undefined; set: (x: Unsent) => void }; focus?: boolean }) {
+export function Composer({ onSend, onTyping, placeholder, dropRef, keep, focus, people, everyone, quote, onQuote }: { people: Member[]; /** Offers "everyone" among the mentions, with these words. */ everyone?: string; quote?: Quote; onQuote: (q?: Quote) => void; onSend: (m: Outgoing) => Promise<boolean>; onTyping?: () => void; placeholder: string; dropRef?: RefObject<HTMLElement | null>; keep?: { get: () => Unsent | undefined; set: (x: Unsent) => void }; focus?: boolean }) {
   const [text, setText] = useState(() => keep?.get()?.text ?? '')
   const [files, setFiles] = useState<Draft[]>(() => keep?.get()?.files ?? [])
+  const [ids, setIds] = useState<string[]>(() => keep?.get()?.ids ?? [])
   const store = useRef(keep)
-  useEffect(() => { store.current?.set({ text, files }) }, [text, files])
+  useEffect(() => { store.current?.set({ text, files, ids }) }, [text, files, ids])
   const [busy, setBusy] = useState(false)
   const [panel, setPanel] = useState(false)
   const [locking, setLocking] = useState<Draft | null>(null)
@@ -25,6 +29,9 @@ export function Composer({ onSend, onTyping, placeholder, dropRef, keep, focus }
   // On touch screens this would throw the keyboard over the chat, so only where there is a mouse.
   const wants = useRef(focus)
   useEffect(() => { if (wants.current && !matchMedia('(hover: none)').matches) box.current?.focus({ preventScroll: true }) }, [])
+  // Answering a message: straight on to typing, also on a phone.
+  const answers = useRef(quote?.id)
+  useEffect(() => { if (quote && quote.id !== answers.current) box.current?.focus({ preventScroll: true }); answers.current = quote?.id }, [quote])
   const pick = useRef<HTMLInputElement>(null)
   const typed = useRef(0)
   const toast = useToast()
@@ -58,8 +65,9 @@ export function Composer({ onSend, onTyping, placeholder, dropRef, keep, focus }
     // The box empties at once, so the next message can be typed while this one is on its way. It comes back if sending fails.
     if (!sticker) setText('')
     try {
-      const ok = await onSend(sticker ? { body: '', sticker, files: [] } : { body: words.trim(), files })
-      if (sticker) { if (ok) setPanel(false) } else if (ok) { setFiles([]); setDismissed('') } else setText(t => (t ? `${words}\n${t}` : words))
+      const ok = await onSend(sticker ? { body: '', sticker, files: [], quote } : { body: words.trim(), files, quote, mentionIds: ids.filter(x => x !== EVERYONE), mentionAll: ids.includes(EVERYONE) })
+      if (ok) onQuote()
+      if (sticker) { if (ok) setPanel(false) } else if (ok) { setFiles([]); setIds([]); setDismissed('') } else setText(t => (t ? `${words}\n${t}` : words))
     } finally { setBusy(false) }
   }
   const insert = (e: string) => {
@@ -71,12 +79,13 @@ export function Composer({ onSend, onTyping, placeholder, dropRef, keep, focus }
   const hint = dismissed === text ? null : secret ? 'secret' : found ? 'code' : null
   const close = useCallback(() => setPanel(false), [])
   return (
-    <div className="composer-wrap" onKeyDown={e => { if (e.key === 'Escape' && panel) { e.stopPropagation(); setPanel(false) } }}>
+    <div className="composer-wrap" onKeyDown={e => { if (e.key !== 'Escape' || e.defaultPrevented) return; if (panel) { e.stopPropagation(); setPanel(false) } else if (quote) { e.stopPropagation(); onQuote() } }}>
       {panel && <EmojiStickerPanel today={todayIso()} festival={festival?.key} onEmoji={insert} onSticker={send} onClose={close} />}
       {hint === 'secret' && <div className="hint-bar warn" role="status"><Icon name="lock" size={16} /><span>This looks like it contains {secret}. Everyone in this chat could copy it.</span>
         <button type="button" className="btn small" onClick={() => asFile(found?.content ?? text, found?.ext ?? 'txt', true)}>Lock with a password</button><button type="button" className="btn small ghost" onClick={() => setDismissed(text)}>Send anyway</button></div>}
       {hint === 'code' && found && <div className="hint-bar" role="status"><Icon name="list" size={16} /><span>This looks like {found.label}.</span>
         <button type="button" className="btn small" onClick={() => asFile(found.content, found.ext)}>Send as .{found.ext} file</button><button type="button" className="btn small ghost" onClick={() => setDismissed(text)}>Keep as text</button></div>}
+      {quote && <div className="quote-bar"><QuoteBox q={quote} /><button type="button" className="icon-btn plain" aria-label="Don't quote" title="Don't quote" onClick={() => onQuote()}><Icon name="x" size={16} /></button></div>}
       {files.length > 0 && <div className="drafts">{files.map(d => <div key={d.key} className="draft">
         <span className={'file-kind' + (d.password ? ' locked' : '')}>{d.password ? <Icon name="lock" size={16} /> : extOf(d.file.name) || 'file'}</span>
         <span className="draft-name"><b>{d.file.name}</b><span className="small muted">{size(d.file.size)}{d.password && ' · locked'}{d.days > 0 && ` · erased after ${d.days} day${d.days > 1 ? 's' : ''}`}</span></span>
@@ -85,8 +94,8 @@ export function Composer({ onSend, onTyping, placeholder, dropRef, keep, focus }
       <form className="composer" onMouseDown={e => { if ((e.target as HTMLElement).closest('button') && document.activeElement === box.current) e.preventDefault() /* keeps a phone's keyboard open */ }} onSubmit={e => { e.preventDefault(); send() }}>
         <input ref={pick} type="file" multiple hidden onChange={e => { add([...(e.target.files ?? [])]); e.target.value = '' }} aria-label="Choose files" />
         <button type="button" className="icon-btn plain" aria-label="Attach files" title="Attach files" onClick={() => pick.current?.click()}><Icon name="plus" /></button>
-        <textarea ref={box} value={text} placeholder={placeholder} aria-label={placeholder} rows={1}
-          onChange={e => { setText(e.target.value.slice(0, MAX_TEXT)); if (Date.now() - typed.current > 2500) { typed.current = Date.now(); onTyping?.() } }}
+        <MentionBox boxRef={box} value={text} mentionIds={ids} people={people} everyone={everyone} placeholder={placeholder} aria-label={placeholder} rows={1}
+          onChange={(t, who) => { setText(t.slice(0, MAX_TEXT)); setIds(who); if (Date.now() - typed.current > 2500) { typed.current = Date.now(); onTyping?.() } }}
           onPaste={e => {
             const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); add(f); return }
             const t = e.clipboardData.getData('text')

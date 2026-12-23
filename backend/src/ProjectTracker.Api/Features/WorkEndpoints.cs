@@ -23,7 +23,7 @@ public record TaskDto(Guid Id, string Key, Guid ProjectId, string ProjectName, s
 public record TaskBatchItem(string? Title, string? Description, string? Priority, Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate, decimal? EstimateHours, int[]? After);
 public record TaskBatchRequest(Guid? ProjectId, List<TaskBatchItem>? Tasks);
 public record ChecklistRequest(string? Text, bool? Done);
-public record CommentRequest(string Body);
+public record CommentRequest(string Body, Guid[]? MentionIds = null);
 public record CommentDto(Guid Id, Guid AuthorMemberId, string Body, DateTimeOffset CreatedAt);
 public record TimeLogDto(Guid Id, Guid MemberId, DateOnly Date, decimal Hours, string Note, string Source);
 public record DependencyDto(Guid TaskId, string Key, string Title, string Status, string Direction);
@@ -450,7 +450,9 @@ public static class WorkEndpoints
             var author = people.First(p => p.Id == me.Id).User!.Name;
             // Nobody hears about a task in a project they can't open.
             var sees = await ProjectAccess.WhoSeesAsync(db, t.ProjectId, ct);
-            var mentioned = people.Where(p => p.Id != me.Id && sees.Contains(p.Id) && PeopleEndpoints.Mentions(body, p.User!.Name)).Select(p => p.Id).ToList();
+            var others = people.Where(p => p.Id != me.Id && sees.Contains(p.Id)).Select(p => (p.Id, p.User!.Name)).ToList();
+            if (req.MentionIds?.Any(x => x != me.Id && others.All(o => o.Id != x)) == true) return Refs.Invalid("mentionIds", "Someone you mentioned can't open this task.");
+            var mentioned = ChatRules.Mentioned(body, others, req.MentionIds);
             foreach (var who in mentioned)
                 await notify.NotifyAsync(who, "mention", $"{author} mentioned you in {t.Title}", "", $"/tasks/{t.Id}", mail: n => MailGroups.CommentMail(t, [new(t.Id, author, n.Id, true)], notify.App), ct: ct);
             foreach (var who in new[] { t.AssigneeMemberId, t.CreatedByMemberId }.OfType<Guid>().Distinct().Where(x => x != me.Id && sees.Contains(x) && !mentioned.Contains(x)))

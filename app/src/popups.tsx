@@ -12,20 +12,20 @@ const LogTimeModal = lazy(() => import('./pages/TaskDetail').then(m => ({ defaul
 const RequestModal = lazy(() => import('./pages/Leave').then(m => ({ default: m.RequestModal })))
 
 /* ---------------- Create anything, from any page ---------------- */
-interface Create { task: (start?: Partial<Task>) => void; project: () => void; time: (taskId?: string) => void; leave: (day?: string) => void }
+interface Create { /** `made` hears about each task that is created. */ task: (start?: Partial<Task>, made?: (t: Task) => void) => void; project: () => void; time: (taskId?: string) => void; leave: (day?: string) => void }
 const Ctx = createContext<Create>(null!)
 /** Opens the create popups over the current page: create.task({ projectId, dueDate }), create.project(), create.time(), create.leave(). */
 export const useCreate = () => useContext(Ctx)
-type Open = { kind: 'task'; start: Partial<Task> } | { kind: 'project' } | { kind: 'time'; taskId?: string } | { kind: 'leave'; day?: string }
+type Open = { kind: 'task'; start: Partial<Task>; made?: (t: Task) => void } | { kind: 'project' } | { kind: 'time'; taskId?: string } | { kind: 'leave'; day?: string }
 export function CreateProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState<Open | null>(null)
   const value = useMemo<Create>(() => ({
-    task: start => setOpen({ kind: 'task', start: start ?? {} }), project: () => setOpen({ kind: 'project' }),
+    task: (start, made) => setOpen({ kind: 'task', start: start ?? {}, made: typeof made === 'function' ? made : undefined }), project: () => setOpen({ kind: 'project' }),
     time: taskId => setOpen({ kind: 'time', taskId }), leave: day => setOpen({ kind: 'leave', day }),
   }), [])
   const close = () => setOpen(null)
   return <Ctx.Provider value={value}>{children}
-    {open?.kind === 'task' && <NewTaskModal start={open.start} onClose={close} onNeedProject={() => setOpen({ kind: 'project' })} />}
+    {open?.kind === 'task' && <NewTaskModal start={open.start} made={open.made} onClose={close} onNeedProject={() => setOpen({ kind: 'project' })} />}
     {open?.kind === 'project' && <NewProjectModal onClose={close} />}
     <Suspense fallback={null}>
       {open?.kind === 'time' && <LogTimeModal taskId={open.taskId} onClose={close} onSaved={changed} />}
@@ -78,7 +78,7 @@ export function TaskForm({ initial, projects, onSubmit, id = 'task-form' }: { in
   )
 }
 
-export function NewTaskModal({ start, onClose, onNeedProject }: { start: Partial<Task>; onClose: () => void; onNeedProject: () => void }) {
+export function NewTaskModal({ start, made, onClose, onNeedProject }: { start: Partial<Task>; made?: (t: Task) => void; onClose: () => void; onNeedProject: () => void }) {
   const { data: projects, loading } = useData<Project[]>('/projects')
   const { me } = useAuth()
   const { run, busy } = useAction()
@@ -99,7 +99,7 @@ export function NewTaskModal({ start, onClose, onNeedProject }: { start: Partial
       {start.status && start.status !== 'ToDo' && <p className="muted flat">It goes straight to <b>{STATUS_LABEL[start.status]}</b>.</p>}
       <TaskForm key={round} initial={last} projects={projects} onSubmit={v => run(async () => {
         const t = await post<Task>('/tasks', { ...v, status: start.status })
-        changed(); toast('Task created.', false, { label: 'Open', to: `/tasks/${t.id}` })
+        made?.(t); changed(); toast('Task created.', false, { label: 'Open', to: `/tasks/${t.id}` })
         if (more) { setLast({ projectId: v.projectId, assigneeMemberId: v.assigneeMemberId, startDate: v.startDate, dueDate: v.dueDate }); setRound(r => r + 1) } else onClose()
       })} />
     </Modal>

@@ -199,6 +199,55 @@ button.person-line { cursor: pointer; } .person-line.at { background: var(--sand
 html.kb #root:has(.msgr.fit) > .main { padding-bottom: 0; } html.kb .tabbar { display: none; }
 @media (max-width: 1040px) and (min-width: 761px) and (pointer: coarse) { body:has(.msgr .composer textarea:focus) .tabbar { display: none; } #root:has(.msgr .composer textarea:focus) > .main { padding-bottom: 12px; } }
 
+/* Mentions: a list right above the box, and names as chips */
+.mention-wrap { position: relative; flex: 1; min-width: 0; display: flex; } .mention-wrap > textarea { flex: 1; min-width: 0; }
+.mention-list { position: absolute; z-index: 30; left: -46px; bottom: calc(100% + 12px); width: min(340px, calc(100vw - 32px)); max-height: 264px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: 20px; background: #fff; border: 1px solid var(--line); box-shadow: 0 16px 44px rgba(17,17,17,.18); }
+.mention-list.below { bottom: auto; top: calc(100% + 8px); }
+.field .mention-list, .mention-list.flat { left: 0; }
+.mention-list button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 5px 10px; border: 0; border-radius: 13px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.mention-list [aria-selected='true'] { background: var(--sand); }
+.mention-list button > span:last-child { min-width: 0; } .mention-list b, .mention-list small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mention-list b { font-size: 14.5px; font-weight: 600; } .mention-list small { font-size: 12.5px; color: var(--muted); }
+.mention-all { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--lavender); }
+.at { padding: 1px 4px; margin: 0 -1px; border-radius: 6px; background: #ece5ff; color: #4a2aa8; font-weight: 600; } .at.me { background: #ffe6a3; color: #5a3d00; }
+.msgs .msg.tome { box-shadow: inset 3px 0 #f0b429; }
+
+/* Answers, forwarded and pinned messages */
+.quote-box { display: block; min-width: 0; max-width: min(560px, 100%); margin: 3px 0 5px; padding: 6px 12px; border: 0; border-left: 3px solid #b9a5f2; border-radius: 4px 12px 12px 4px; background: #f3f2ee; color: var(--ink); text-align: left; font-size: 13.5px; line-height: 1.4; }
+button.quote-box { cursor: pointer; } button.quote-box:hover { background: #ebeae4; }
+.quote-box b { display: block; font-size: 13px; } .quote-box span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: #55554f; }
+.quote-bar { display: flex; align-items: center; gap: 6px; } .quote-bar .quote-box { flex: 1; max-width: none; margin: 4px 0 0; } .quote-bar .quote-box span { -webkit-line-clamp: 1; }
+.msg-note { display: flex; gap: 12px; font-size: 12px; line-height: 18px; color: var(--muted); } .msg-note span { display: inline-flex; align-items: center; gap: 4px; }
+.pin-bar { flex: none; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--line); background: #fbfbf9; }
+.pin-top { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px; border: 0; border-radius: 12px; background: none; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; } .pin-top:hover:enabled { background: var(--sand); } .pin-top svg { flex: none; }
+.pin-top > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pin-bar .btn { flex: none; }
+.pin-list h3 { margin: 8px 10px 4px; font-size: 14px; letter-spacing: 0; } .pin-list .person-line { padding: 4px 8px; }
+.pin-one { flex: 1; min-width: 0; padding: 6px 4px; border: 0; background: none; color: var(--ink); text-align: left; cursor: pointer; } .pin-one time { font-weight: 400; font-size: 12px; color: var(--muted); }
+.msgs-in .found > .msg { animation: found 2.6s ease-out; } @keyframes found { 0%, 60% { background: #fff0c2; } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .msgs-in .found > .msg { animation: none; background: #fff0c2; } }
+
+/* Pulling a message to the right answers it */
+@media (hover: none) { .msgs .msg { touch-action: pan-y; } }
+.msgs .msg.pulled { transform: translateX(var(--pull)); }
+.msgs .msg.pulled::before { content: ''; position: absolute; left: -44px; top: 50%; width: 32px; height: 32px; margin-top: -16px; border-radius: 50%; background: #e6e6e0 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-6 -6 36 36' fill='none' stroke='%23111' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 6 4 11.5 9.5 17M4.5 11.500H14a6 6 0 0 1 6 6v1'/%3E%3C/svg%3E"); opacity: .5; } .msgs .msg.pulled.far::before { opacity: 1; background-color: var(--mint); }
+
+/* Finding messages, muted chats, unsent text */
+.find-filters { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 12px 4px; } .find-filters .chip { flex: none; min-height: 36px; } .find-filters .select-btn { flex: 1; min-width: 0; height: 36px; background: #fff; }
+.hits { transition: opacity .15s; } .hits.busy { opacity: .6; }
+.chat-list .convo.hit { align-items: flex-start; }
+.convo-text > .hit-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; min-height: 0; font-size: 13.5px; line-height: 1.4; }
+.hit mark { padding: 0 1px; border-radius: 3px; background: #ffe08a; color: var(--ink); }
+.convo-text .draft-word { flex: none; font-size: inherit; font-weight: 600; color: #a32f15; } .chat-list .convo.on .draft-word { color: #ffb09c; }
+.convo-mute { flex: none; display: inline-flex; color: var(--muted); } .convo.on .convo-mute { color: #b9b9b9; }
+.convo-text .count.soft { background: #d9d9d3; } .convo-text .count.at-you { background: #ffd34d; }
+
+/* Making and changing a group */
+.picked { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 36px; max-height: 84px; overflow-y: auto; } .picked .chip { display: inline-flex; align-items: center; gap: 6px; }
+.pick-dot { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid #b9b9b2; border-radius: 50%; } .pick-dot.on { border-color: var(--ink); background: var(--ink); color: #fff; }
+.rename { display: flex; gap: 8px; align-items: center; } .rename .input { flex: 1; min-width: 0; }
+.two-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mute-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; } .alert-box .segmented { width: 100%; } .alert-box .segmented > button { flex: 1; }
+.btn.danger-text { color: #b3261e; }
+
 /* ---------- The assistant ---------- */
 .ai-tabs { align-self: flex-start; display: inline-flex; gap: 4px; max-width: 100%; padding: 5px; border-radius: 20px; background: var(--sand); }
 .ai-tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 18px; border: 0; border-radius: 15px; background: none; color: #4d4d4d; font-size: 15px; font-weight: 500; white-space: nowrap; cursor: pointer; }
