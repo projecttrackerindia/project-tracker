@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
 import { getToken } from '../api'
 import type { Message, Reaction } from '../types'
+import type { Mark } from './receipts'
 
-export interface HubEvents { onMessage: (m: Message) => void; onDeleted: (id: string) => void; onChanged: (m: Message) => void; onReactions: (id: string, r: Reaction[]) => void; onTyping: (conversationId: string, memberId: string) => void }
+export interface HubEvents { onMessage: (m: Message) => void; onDeleted: (id: string) => void; onChanged: (m: Message) => void; onReactions: (id: string, r: Reaction[]) => void; onTyping: (conversationId: string, memberId: string) => void; onReceipts: (conversationId: string, people: Mark[]) => void }
 
 /** One live connection for the whole app: the call ring keeps it open on every page, and Messages joins its chats on it. */
 let shared: { c: HubConnection; version: number; up: boolean; users: Set<() => void>; stop: () => void } | null = null
@@ -49,6 +50,7 @@ export function useChatHub(events: HubEvents) {
       ['changed', (m: Message) => handlers.current.onChanged(m)],
       ['reactions', (x: { id: string; reactions: Reaction[] }) => handlers.current.onReactions(x.id, x.reactions)],
       ['typing', (x: { conversationId: string; memberId: string }) => handlers.current.onTyping(x.conversationId, x.memberId)],
+      ['receipts', (x: { conversationId: string; people: Mark[] }) => handlers.current.onReceipts(x.conversationId, x.people)],
       ['deleted', (x: { id: string }) => handlers.current.onDeleted(x.id)],
     ]
     on.forEach(([k, f]) => hub.on(k, f as (...a: unknown[]) => void))

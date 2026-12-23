@@ -7,16 +7,19 @@ import { useAi } from '../ai'
 import { Checkbox, Menu, NumberField, Segmented, Select, TimePicker, useConfirm, type Option } from '../controls'
 import { HeaderLookSelect } from '../daily'
 import { Page } from '../Shell'
-import { ago, changed, firstName, fmtDate, isAdmin, prefetch, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { ago, changed, firstName, askWho, can, fmtDate, isAdmin, isGuest, prefetch, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { useShown } from '../lists'
 import { managerOptions, peopleOptions, PersonCell, SaveBar, SearchBox, SetRow, Table, useDraft, useParam, usePhone } from '../settings-ui'
 import { NotificationSettings, WorkHoursRow } from '../notify-settings'
 import type { Me, Member, Office, Role, Team, WorkspaceSettings } from '../types'
+import { above, AccessCard, roleOptions } from '../access'
+import type { Permission } from '../lib'
 import Billing from './Billing'
 import { EmailSettings } from './Emails'
+import Roles from './Roles'
 import { Avatar, Bar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
-interface Item { key: string; label: string; icon: string; about: string; admin?: boolean; to?: string }
+interface Item { key: string; label: string; icon: string; about: string; /** Shown to people whose role includes this. */ needs?: Permission | 'admin' | 'staff'; to?: string }
 const GROUPS: [string, Item[]][] = [
   ['You', [
     { key: 'profile', label: 'Your profile', icon: 'user', about: 'Your name, mobile number and reminders.' },
@@ -24,15 +27,16 @@ const GROUPS: [string, Item[]][] = [
     { key: 'privacy', label: 'Privacy & your data', icon: 'lock', about: 'What we keep, and how to download or delete it.' },
   ]],
   ['Workspace', [
-    { key: 'workspace', label: 'General', icon: 'settings', about: 'Name, work days and who can see hours.', admin: true },
-    { key: 'team', label: 'Team & hours', icon: 'org', about: "Everyone in the workspace, their role and weekly hours." },
-    { key: 'offices', label: 'Teams & offices', icon: 'home', about: "Groups of people, and the offices that decide local holidays.", admin: true },
-    { key: 'report', label: 'Weekly report & reminders', icon: 'chart', about: 'When the report and timesheet reminders go out.', admin: true },
-    { key: 'assistant', label: 'AI agents', icon: 'spark', about: 'Turn it on or off, and see what it is sent.', admin: true },
-    { key: 'billing', label: 'Plan & billing', icon: 'folder', about: 'Your plan, seats and payments.', admin: true },
+    { key: 'workspace', label: 'General', icon: 'settings', about: 'Name, work days and who can see hours.', needs: 'workspace.settings' },
+    { key: 'team', label: 'Team & hours', icon: 'org', about: "Everyone in the workspace, their role and weekly hours.", needs: 'staff' },
+    { key: 'roles', label: 'Roles & permissions', icon: 'shield', about: 'What each role can do, and who can see projects.', needs: 'admin' },
+    { key: 'offices', label: 'Teams & offices', icon: 'home', about: "Groups of people, and the offices that decide local holidays.", needs: 'places.manage' },
+    { key: 'report', label: 'Weekly report & reminders', icon: 'chart', about: 'When the report and timesheet reminders go out.', needs: 'workspace.settings' },
+    { key: 'assistant', label: 'AI agents', icon: 'spark', about: 'Turn it on or off, and see what it is sent.', needs: 'workspace.settings' },
+    { key: 'billing', label: 'Plan & billing', icon: 'folder', about: 'Your plan, seats and payments.', needs: 'billing.manage' },
   ]],
   ['People', [
-    { key: 'org', label: 'Org chart', icon: 'org', about: 'Who reports to whom.', to: '/org' },
+    { key: 'org', label: 'Org chart', icon: 'org', about: 'Who reports to whom.', to: '/org', needs: 'staff' },
     { key: 'holidays', label: 'Holidays & festivals', icon: 'sun', about: 'Days off and festival themes.', to: '/holidays' },
   ]],
 ]
@@ -40,7 +44,6 @@ const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
 const dayOptions = DAYS.map(d => ({ value: d, label: d }))
 const STATES: [string, string][] = [['AN', 'Andaman & Nicobar'], ['AP', 'Andhra Pradesh'], ['AR', 'Arunachal Pradesh'], ['AS', 'Assam'], ['BR', 'Bihar'], ['CH', 'Chandigarh'], ['CT', 'Chhattisgarh'], ['DL', 'Delhi'], ['GA', 'Goa'], ['GJ', 'Gujarat'], ['HR', 'Haryana'], ['HP', 'Himachal Pradesh'], ['JK', 'Jammu & Kashmir'], ['JH', 'Jharkhand'], ['KA', 'Karnataka'], ['KL', 'Kerala'], ['LA', 'Ladakh'], ['MP', 'Madhya Pradesh'], ['MH', 'Maharashtra'], ['MN', 'Manipur'], ['ML', 'Meghalaya'], ['MZ', 'Mizoram'], ['NL', 'Nagaland'], ['OD', 'Odisha'], ['PY', 'Puducherry'], ['PB', 'Punjab'], ['RJ', 'Rajasthan'], ['SK', 'Sikkim'], ['TN', 'Tamil Nadu'], ['TS', 'Telangana'], ['TR', 'Tripura'], ['UP', 'Uttar Pradesh'], ['UK', 'Uttarakhand'], ['WB', 'West Bengal']]
 const stateName = (code: string) => STATES.find(s => s[0] === code)?.[1] ?? code
-const ROLES: Option[] = [{ value: 'Member', label: 'Member', hint: 'Works on tasks and logs time' }, { value: 'Lead', label: 'Lead', hint: 'Also creates projects and approves their team' }, { value: 'Admin', label: 'Admin', hint: 'Also manages settings and people' }]
 
 /** Desktop: menu on the left, section on the right. Phones: the menu is its own page and each section leads back to it. */
 export default function Settings() {
@@ -48,22 +51,23 @@ export default function Settings() {
   const { me } = useAuth()
   const { status: ai } = useAi()
   const small = usePhone()
-  const admin = isAdmin(me)
-  const groups = GROUPS.map(([name, items]) => [name, items.filter(i => (admin || !i.admin) && (i.key !== 'assistant' || ai?.available))] as const)
+  const open = (i?: Item) => !i?.needs || (i.needs === 'admin' ? isAdmin(me) : i.needs === 'staff' ? !isGuest(me) : can(me, i.needs))
+  const groups = GROUPS.map(([name, items]) => [name, items.filter(i => open(i) && (i.key !== 'assistant' || ai?.available))] as const)
   // Everything the sections show, fetched once on the way in, so moving between them is instant.
-  useEffect(() => { prefetch(['/workspace', '/teams', '/offices', '/me/emails', ...(admin ? ['/billing'] : [])]) }, [admin])
+  const admin = isAdmin(me), guest = isGuest(me)
+  useEffect(() => { prefetch(['/workspace', '/me/emails', ...(guest ? [] : ['/teams', '/offices']), ...(admin ? ['/billing', '/roles'] : [])]) }, [admin, guest])
   const section = param ?? ''
   const item = GROUPS.flatMap(g => g[1]).find(i => i.key === section && !i.to)
   const body: Record<string, ReactNode> = {
-    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />,
+    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, roles: <Roles />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />,
   }
   const menu = groups.map(([name, items]) => <div key={name} className="set-group"><h2>{name}</h2>
     {items.map(i => <NavLink key={i.key} to={i.to ?? `/settings/${i.key}`} className={!small && i.key === section ? 'on' : ''} aria-current={!small && i.key === section ? 'page' : undefined}>
       <Icon name={i.icon} size={18} /><span className="set-name">{i.label}{small && <small>{i.about}</small>}</span>{small && <Icon name="right" size={16} />}</NavLink>)}</div>)
-  if (!section && !small) return <Navigate to={`/settings/${admin ? 'workspace' : 'profile'}`} replace />
+  if (!section && !small) return <Navigate to={`/settings/${can(me, 'workspace.settings') ? 'workspace' : 'profile'}`} replace />
   if (!section) return <Page back={{ to: '/', label: 'Home' }} title="Settings" subtitle={me?.workspaceName}><nav aria-label="Settings sections" className="set-list">{menu}</nav></Page>
   const content = !item ? <Empty title="There's no such setting" action={<Link to="/settings" className="btn">All settings</Link>}>The link may be old.</Empty>
-    : item.admin && !admin ? <Empty title="Only admins can change this">Ask the owner of your workspace if something needs to change.</Empty> : body[section]
+    : !open(item) ? <Empty title="This isn't part of your role">{askWho(me, 'if something needs to change')}</Empty> : body[section]
   return (
     <Page back={small ? { to: '/settings', label: 'Settings' } : { to: '/', label: 'Home' }} title={small ? item?.label ?? 'Settings' : 'Settings'} subtitle={small ? item?.about : me?.workspaceName}>
       <div className="set-page">
@@ -116,6 +120,7 @@ const SEE = [
   ['Everyone', 'Everyone sees everyone', 'Fully open. Good for small teams that like it that way.'],
 ] as const
 function WorkspaceSection() {
+  const { me } = useAuth()
   const { form: f, set, bar } = useWorkspace()
   const tz = useMemo(() => zoneOptions(f?.timeZone ?? ''), [f?.timeZone])
   if (!f) return <Loading rows={3} />
@@ -130,10 +135,10 @@ function WorkspaceSection() {
       <SetRow label="Hours in a work day">{id => <NumberField id={id} value={String(f.dailyHours)} onChange={v => set({ dailyHours: v as unknown as number })} min={1} max={16} step={0.5} suffix="hours" />}</SetRow>
       <SetRow label="Overtime above (hours a week)" hint="Shown in coral on reports.">{id => <NumberField id={id} value={String(f.overtimeThresholdHours)} onChange={v => set({ overtimeThresholdHours: v as unknown as number })} min={20} max={80} suffix="hours" />}</SetRow>
     </div></Section>
-    <Section title="Who can see hours" white>
+    {isAdmin(me) && <Section title="Who can see hours" white>
       <div className="s-choices" role="radiogroup" aria-label="Who can see hours">{SEE.map(([v, t, d]) => <label key={v} className={f.hoursVisibility === v ? 'on' : ''}>
         <input type="radio" name="vis" checked={f.hoursVisibility === v} onChange={() => set({ hoursVisibility: v })} /><span><b>{t}</b><small>{d}</small></span></label>)}</div>
-    </Section>
+    </Section>}
     <Section title="Festival themes" white><div className="set-rows">
       <SwitchRow title="Show festival themes" desc="The header changes on Diwali, Onam, Pongal and more, based on each office's state. Status colours never change." checked={f.festivalThemesEnabled} onChange={v => set({ festivalThemesEnabled: v })} />
       <SwitchRow title="Let people turn themes off for themselves" checked={f.allowThemeOptOut} onChange={v => set({ allowThemeOptOut: v })} />
@@ -192,7 +197,7 @@ function AssistantSection() {
 /* ---------------- People ---------------- */
 function TeamSection() {
   const { me } = useAuth()
-  const admin = isAdmin(me)
+  const admin = can(me, 'people.manage'), invites = can(me, 'people.invite')
   const { members, byId, reload } = useDirectory()
   const { data: teams } = useData<Team[]>('/teams')
   const { data: offices } = useData<Office[]>('/offices')
@@ -214,22 +219,22 @@ function TeamSection() {
     if (await confirm({ title: `Remove ${m.name}?`, body: 'They lose access right away. Their hours and tasks stay, and the people who report to them move up to the next manager.', confirm: 'Remove', danger: true }))
       run(async () => { await del(`/members/${m.id}`); setEdit(null); reload() }, 'Removed.')
   }
-  const canRemove = (m: Member) => m.id !== me?.memberId && m.role !== 'Owner'
+  const canRemove = (m: Member) => m.id !== me?.memberId && !above(m.role, me?.role)
   return <>
-    <Section title={`${members.length} ${members.length === 1 ? 'person' : 'people'}`} white action={admin && <button className="btn small" onClick={() => setInviteOpen(true)}><Icon name="plus" size={14} />Invite</button>}>
+    <Section title={`${members.length} ${members.length === 1 ? 'person' : 'people'}`} white action={invites && <button className="btn small" onClick={() => setInviteOpen(true)}><Icon name="plus" size={14} />Invite</button>}>
       <div className="s-tools"><SearchBox label="Search people" placeholder="Search by name, email or team" value={q} onChange={setQ} />
         {(waiting > 0 || show) && <Segmented label="Show" value={show === 'invited' ? 'invited' : 'all'} onChange={v => setShow(v === 'all' ? '' : v)} options={[{ value: 'all', label: 'Everyone' }, { value: 'invited', label: `Invited (${waiting})` }]} />}</div>
       {shown.length === 0 ? <Empty title={show === 'invited' && !s ? 'No one is waiting to join' : 'Nobody matches'} action={<button className="btn ghost small" onClick={() => { if (q) setQ(''); else setShow('') }}>{q ? 'Clear search' : 'Show everyone'}</button>} /> :
         <Table label="People" cols={[{ label: 'Person', width: '32%' }, { label: 'Role', width: '17%' }, { label: 'Reports to', width: '18%' }, { label: 'Team', width: '13%' }, { label: 'Hours a week', width: '11%', num: true }, { label: '', width: '110px' }]}
           rows={some.map(m => ({ key: m.id, cells: [
             <PersonCell name={m.name} color={m.avatarColor} sub={m.title ? `${m.title} · ${m.email}` : m.email} tag={m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}><Link to={`/tasks?assignee=${m.id}`} title={`${m.name}'s tasks`} className="s-cut">{m.name}</Link></PersonCell>,
-            admin && m.role !== 'Owner' ? <Select small label={`Role of ${m.name}`} value={m.role} disabled={busy || m.id === me?.memberId} onChange={r => setRole(m, r)} options={ROLES} className="fit" /> : m.role,
+            admin && m.role !== 'Owner' && !above(m.role, me?.role) ? <Select small label={`Role of ${m.name}`} value={m.role} disabled={busy || m.id === me?.memberId} onChange={r => setRole(m, r)} options={roleOptions(me?.role)} className="fit" /> : m.role,
             byId(m.reportsToMemberId) ? <Link className="s-quiet s-cut" to={`/org?person=${m.reportsToMemberId}`}>{byId(m.reportsToMemberId)!.name}</Link> : <span className="muted">No one</span>,
             teamName(m) ?? <span className="muted">None</span>, m.weeklyHours,
-            <>{admin && <button className="btn ghost small" aria-label={`Edit ${m.name}`} onClick={() => setEdit(m)}>Edit</button>}
+            <>{admin && !above(m.role, me?.role) && <button className="btn ghost small" aria-label={`Edit ${m.name}`} onClick={() => setEdit(m)}>Edit</button>}
               <Menu button={<Icon name="more" />} label={`More for ${m.name}`} className="round-btn" items={[
                 { label: 'See tasks', icon: 'list', to: `/tasks?assignee=${m.id}` }, { label: 'See in org chart', icon: 'org', to: `/org?person=${m.id}` },
-                admin && m.status === 'Invited' && { label: 'Copy invite link', icon: 'send', onClick: () => copy(m) },
+                invites && m.status === 'Invited' && { label: 'Copy invite link', icon: 'send', onClick: () => copy(m) },
                 admin && canRemove(m) && { label: 'Remove', icon: 'trash', danger: true, onClick: () => remove(m) }]} /></>] }))} />}
       {more}
     </Section>
@@ -280,7 +285,7 @@ function InviteModal({ teams, offices, onClose, onDone }: { teams: Team[]; offic
       <button className="btn" disabled={busy || !list.length || !!problem} onClick={send}>Send {list.length || ''} invite{list.length === 1 ? '' : 's'}</button></>}>
       <Field label="Emails" error={problem || undefined} hint={already ? `${already === 1 ? 'One is' : `${already} are`} already here and will be skipped.` : 'Paste a whole list if you like. Separate with commas or new lines.'}>{id => <EmailsInput id={id} value={emails} onChange={setEmails} text={text} setText={setText} known={known} />}</Field>
       <div className="form-grid two">
-        <Field label="Role">{id => <Select id={id} value={v.role} onChange={role => setV({ ...v, role })} options={me?.role === 'Owner' ? ROLES : ROLES.slice(0, 2)} />}</Field>
+        <Field label="Role">{id => <Select id={id} value={v.role} onChange={role => setV({ ...v, role })} options={roleOptions(me?.role)} />}</Field>
         <Field label="Reports to">{id => <Select id={id} value={v.manager} onChange={manager => setV({ ...v, manager })} options={peopleOptions(members, 'No one')} />}</Field>
         <Field label="Team">{id => <Select id={id} value={v.team} onChange={team => setV({ ...v, team })} options={teamOptions(teams, 'None')} />}</Field>
         <Field label="Office">{id => <Select id={id} value={v.office} onChange={office => setV({ ...v, office })} options={officeOptions(offices, 'None')} />}</Field>
@@ -297,6 +302,7 @@ function EditMemberModal({ member, teams, offices, onClose, onDone, onRemove }: 
   const [v, setV] = useState({ role: member.role, title: member.title, reportsTo: member.reportsToMemberId ?? '', backup: member.backupApproverMemberId ?? '', team: member.teamId ?? '', office: member.officeId ?? '', hours: String(member.weeklyHours) })
   const { run, busy } = useAction()
   const owner = member.role === 'Owner'
+  const { me } = useAuth()
   return (
     <Modal title={member.name} guard onClose={onClose} footer={<>
       {onRemove && <button className="btn ghost remove" onClick={onRemove}>Remove</button>}
@@ -307,13 +313,14 @@ function EditMemberModal({ member, teams, offices, onClose, onDone, onRemove }: 
       }, 'Saved.')}>Save</button></>}>
       <div className="form-grid two">
         <Field label="Job title">{id => <input id={id} className="input" value={v.title} onChange={e => setV({ ...v, title: e.target.value })} maxLength={80} placeholder="e.g. Designer" />}</Field>
-        <Field label="Role">{id => <Select id={id} value={v.role} disabled={owner} onChange={role => setV({ ...v, role: role as Role })} options={owner ? [{ value: 'Owner', label: 'Owner' }] : ROLES} />}</Field>
+        <Field label="Role">{id => <Select id={id} value={v.role} disabled={owner} onChange={role => setV({ ...v, role: role as Role })} options={owner ? [{ value: 'Owner', label: 'Owner' }] : roleOptions(me?.role)} />}</Field>
         <Field label="Reports to" hint="Their timesheets and leave go to this person.">{id => <Select id={id} value={v.reportsTo} onChange={reportsTo => setV({ ...v, reportsTo })} options={managerOptions(members, member)} />}</Field>
         <Field label="Backup approver" hint="Approves for their team while they are away.">{id => <Select id={id} value={v.backup} onChange={backup => setV({ ...v, backup })} options={peopleOptions(members.filter(m => m.id !== member.id), 'None')} />}</Field>
         <Field label="Team">{id => <Select id={id} value={v.team} onChange={team => setV({ ...v, team })} options={teamOptions(teams, 'None')} />}</Field>
         <Field label="Office" hint="Decides local holidays and festivals.">{id => <Select id={id} value={v.office} onChange={office => setV({ ...v, office })} options={officeOptions(offices, 'None')} />}</Field>
         <Field label="Hours a week" hint="Part-time? Lower this and their target follows.">{id => <NumberField id={id} value={v.hours} onChange={hours => setV({ ...v, hours })} max={80} />}</Field>
       </div>
+      <AccessCard id={member.id} />
     </Modal>
   )
 }

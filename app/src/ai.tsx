@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Link } from 'react-router-dom'
 import { api, ApiError, patch, post } from './api'
 import { Checkbox, DatePicker, NumberField, Select } from './controls'
-import { changed, STATUS_LABEL, todayIso, useAction, useData, useToast } from './lib'
+import { can, changed, STATUS_LABEL, todayIso, useAction, useAuth, useData, useToast } from './lib'
 import { useMemberOptions } from './popups'
 import type { AiStatus, Project, Task, TaskDraft, TaskDrafts, TaskLink, WeekLine, WeekSummary } from './types'
 import { Field, Icon, Modal, Section } from './ui'
@@ -14,7 +14,9 @@ const AiCtx = createContext<AiState>({ status: null, on: false, reload: () => {}
 export const useAi = () => useContext(AiCtx)
 export function AiProvider({ children }: { children: ReactNode }) {
   const { data, reload } = useData<AiStatus>('/ai/status')
-  const value = useMemo(() => ({ status: data, on: !!data?.available && data.enabled, reload }), [data, reload])
+  const { me } = useAuth()
+  const allowed = can(me, 'ai.use')
+  const value = useMemo(() => ({ status: data, on: allowed && !!data?.available && data.enabled, reload }), [allowed, data, reload])
   return <AiCtx.Provider value={value}>{children}</AiCtx.Provider>
 }
 

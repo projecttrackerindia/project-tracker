@@ -3,6 +3,7 @@ import { ApiError, put } from './api'
 import { Checkbox, Segmented, TimePicker } from './controls'
 import { useAction, useData, useToast } from './lib'
 import { play, setHere, soundFor, test, turnOff, turnOn, useHere, usePermission, type Kind } from './notify'
+import { ReceiptsSwitch } from './chat/receipts'
 import { setWorkHours, ShareSwitch, useWorkHours } from './presence'
 import { SetRow } from './settings-ui'
 import { Icon, Loading, Section, SwitchRow } from './ui'
@@ -64,8 +65,9 @@ export function NotificationSettings() {
       <SwitchRow title="Let direct messages and mentions through" desc="Also while you are in focus or on leave." checked={data.mentionsThrough} onChange={mentionsThrough => save({ mentionsThrough })} />
     </div></Section>
 
-    <Section title="Your availability" white>
+    <Section title="What others see" white>
       <ShareSwitch>{(share, set) => <SwitchRow title="Show others when I'm available" desc="Off: nobody sees a status for you. Set a status or focus time in your menu, top right." checked={share} onChange={set} />}</ShareSwitch>
+      <ReceiptsSwitch />
       <p className="small muted s-flat">Only use of this app counts. We never look at your screen, keys or computer, keep no history, and your manager sees the same as everyone else.</p>
     </Section>
   </>

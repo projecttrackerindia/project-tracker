@@ -205,6 +205,8 @@ PlatformEndpoints.Map(app);
 AiEndpoints.Map(app);
 EmailEndpoints.Map(app);
 PresenceEndpoints.Map(app);
+ReceiptEndpoints.Map(app);
+RoleEndpoints.Map(app);
 
 app.Run();
 

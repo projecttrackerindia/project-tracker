@@ -38,6 +38,8 @@ public sealed class SpaceFacts
     public required WorkHours Hours { get; init; }
     /// <summary>Active people and their office.</summary>
     public required Dictionary<Guid, Guid?> Members { get; init; }
+    /// <summary>People from outside, who are told only about those they work with.</summary>
+    public HashSet<Guid> Guests { get; init; } = [];
     public required ILookup<Guid, LeaveRequest> Leave { get; init; }
     public required List<Holiday> Holidays { get; init; }
     public required Dictionary<Guid, PresenceChoice> Choices { get; init; }
@@ -138,6 +140,8 @@ public sealed class Presence(IServiceScopeFactory scopes, IHubContext<ChatHub> h
         public readonly Dictionary<Guid, PresenceRules.Live> People = [];
         public Dictionary<Guid, PresenceDto>? Sent;
         public SpaceFacts? Facts;
+        /// <summary>Whom each guest may hear about. Used only by the round that sends.</summary>
+        public readonly Dictionary<Guid, (HashSet<Guid> People, DateTimeOffset At)> Known = [];
         public DateTimeOffset FactsAt, LookedAt, UsedAt;
         public volatile bool Stale = true, Changed = true;
     }
@@ -229,6 +233,7 @@ public sealed class Presence(IServiceScopeFactory scopes, IHubContext<ChatHub> h
         return new SpaceFacts
         {
             Workspace = w, Hours = await db.Set<WorkHours>().AsNoTracking().FirstOrDefaultAsync(ct) ?? new WorkHours(),
+            Guests = [.. await db.Members.Where(m => m.Status == MemberStatus.Active && m.Role == MemberRole.Guest).Select(m => m.Id).ToListAsync(ct)],
             Members = await db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Active).ToDictionaryAsync(m => m.Id, m => m.OfficeId, ct),
             Leave = (await db.LeaveRequests.AsNoTracking().Where(l => l.Status == LeaveStatus.Approved && l.EndDate >= today && l.StartDate <= today.AddDays(120)).ToListAsync(ct)).ToLookup(l => l.MemberId),
             Holidays = await db.Holidays.AsNoTracking().Where(h => h.IsDayOff && h.Date >= today && h.Date <= today.AddDays(150)).ToListAsync(ct),
@@ -266,9 +271,36 @@ public sealed class Presence(IServiceScopeFactory scopes, IHubContext<ChatHub> h
         var before = space.Sent; space.Sent = all;
         // Compared with what a page fetches on opening, the first round has nothing new; it still goes out once, in case it was asked earlier.
         var diff = all.Values.Where(p => before is null || before.GetValueOrDefault(p.Id) != p).ToList();
-        if (diff.Count > 0) await hub.Clients.Group(Room(ws)).SendAsync("presence", diff, ct);
+        if (diff.Count > 0)
+        {
+            await hub.Clients.Group(Room(ws)).SendAsync("presence", diff, ct);
+            await TellGuestsAsync(ws, space, facts, diff, ct);
+        }
         var back = diff.Where(p => p.State == "available" && facts.Watched.Contains(p.Id)).Select(p => p.Id).ToList();
         await RememberAsync(ws, space, facts, all, back, ct);
+    }
+
+    /// <summary>Guests get the same news, but only about people on their projects and in their chats.</summary>
+    private async Task TellGuestsAsync(Guid ws, Space space, SpaceFacts facts, List<PresenceDto> diff, CancellationToken ct)
+    {
+        List<Guid> here;
+        lock (space.Gate) here = [.. space.People.Keys.Where(facts.Guests.Contains)];
+        if (here.Count == 0) return;
+        using var scope = scopes.CreateScope();
+        var tenant = scope.ServiceProvider.GetRequiredService<TenantContext>(); tenant.Set(ws);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        foreach (var id in here)
+        {
+            if (!space.Known.TryGetValue(id, out var known) || Now - known.At > TimeSpan.FromMinutes(1))
+            {
+                if (await db.Members.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id, ct) is not { } m) continue;
+                await Viewer.HideAsync(db, tenant, m, ct);
+                known = (await Viewer.KnownPeopleAsync(db, new Security.CurrentMember { Member = m, Workspace = facts.Workspace }, ct) ?? [], Now);
+                space.Known[id] = known;
+            }
+            var theirs = diff.Where(p => known.People.Contains(p.Id)).ToList();
+            if (theirs.Count > 0) await hub.Clients.Group(AlertWorker.Room(id)).SendAsync("presence", theirs, ct);
+        }
     }
 
     /// <summary>Writes today's date for people who are here (once a day, never while hidden), and tells those who asked.</summary>

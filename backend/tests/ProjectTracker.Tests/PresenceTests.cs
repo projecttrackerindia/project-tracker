@@ -205,7 +205,8 @@ public sealed class PresenceApiTests(ApiFactory factory) : IClassFixture<ApiFact
         Assert.DoesNotContain("salary", alert.GetRawText());
         async Task<int> Unread() => (await m.Client.GetFromJsonAsync<JsonElement>("/api/notifications")).GetProperty("unread").GetInt32();
         Assert.Equal(1, await Unread());
-        await m.Client.GetAsync($"/api/conversations/{chat}/messages"); // reading the chat clears the bell too
+        await m.Client.GetAsync($"/api/conversations/{chat}/messages"); Assert.Equal(1, await Unread()); // fetching isn't reading
+        await m.Client.PostAsJsonAsync($"/api/conversations/{chat}/read", new { }); // reading the chat clears the bell too
         Assert.Equal(0, await Unread());
 
         // Tasks are switched off on the bell: listed, already read, no alert.

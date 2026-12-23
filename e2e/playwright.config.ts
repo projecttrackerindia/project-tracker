@@ -13,7 +13,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'report' }]],
   use: {
-    baseURL: process.env.APP_URL ?? 'http://localhost:5174',
+    baseURL: process.env.APP_URL ?? 'http://localhost:5174', // servers on other ports: set API_URL, APP_URL and E2E_DATABASE
     trace: 'retain-on-failure',
     contextOptions: { reducedMotion: 'reduce' }, // colours are checked on the finished page, not halfway through a fade
     actionTimeout: 15_000,
@@ -25,7 +25,7 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } }, testIgnore: /phone\.spec/ },
     { name: 'phone', use: { ...devices['Pixel 7'], browserName: 'chromium' }, testMatch: /phone\.spec/ },
   ],
-  webServer: [
+  webServer: process.env.APP_URL ? undefined : [
     { command: 'node tests/fake-claude.mjs', url: 'http://localhost:5082/', reuseExistingServer: !process.env.CI },
     { command: 'node tests/fake-google.mjs', url: 'http://localhost:5083/', reuseExistingServer: !process.env.CI },
     {

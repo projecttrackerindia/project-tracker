@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { AGENTS, agentsFor, AiOff, Gallery, HoursHelper, RiskScout, TaskPick, WeekWriter, type AgentKey } from '../agents'
 import { AiNote, AiTag, CopyButton, DraftPreview, Linked, TaskLinks, Thinking, Trouble, useAi, useSuggestion } from '../ai'
 import { DatePicker, Select } from '../controls'
-import { isLead, todayIso, useAuth, useData } from '../lib'
+import { askWho, can, todayIso, useAuth, useData } from '../lib'
 import { projectOptions, useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { AiAnswer, DayPlan, Project, TaskDrafts } from '../types'
@@ -118,7 +118,7 @@ function Drafts({ notes, projectId }: { notes: boolean; projectId: string }) {
   const create = useCreate()
   const below = useRef<HTMLDivElement>(null)
   if (!projects) return <Loading rows={2} />
-  if (!projects.length) return <Empty title="Create a project first" action={isLead(me) ? <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button> : undefined}>{isLead(me) ? 'Tasks live inside projects.' : 'Ask a lead or admin to add you to a project.'}</Empty>
+  if (!projects.length) return <Empty title="Create a project first" action={can(me, 'projects.create') ? <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button> : undefined}>{can(me, 'projects.create') ? 'Tasks live inside projects.' : askWho(me, 'to add you to a project')}</Empty>
   const project = projects.find(p => p.id === pick) ?? (pick ? undefined : projects.length === 1 ? projects[0] : undefined)
   const words = text ?? (notes ? '' : project?.goal ?? '')
   const by = finish ?? project?.endDate ?? ''

@@ -26,13 +26,25 @@ public sealed partial class ChatHub
         var presence = Context.GetHttpContext()!.RequestServices.GetRequiredService<IPresence>();
         // Someone removed from the workspace stops seeing it at once.
         if (!await presence.HereAsync(ws, who, Context.ConnectionId, device, active, Context.ConnectionAborted)) { Context.Abort(); return; }
+        // Guests hear only about people they work with: Presence sends those to them one by one. Looked at again each minute, in case the role changed.
+        var guest = (await presence.FactsAsync(ws, Context.ConnectionAborted)).Guests.Contains(who);
+        if (!Context.Items.TryGetValue("guest", out var was) || (bool)was! != guest)
+        {
+            Context.Items["guest"] = guest;
+            if (guest) await Groups.RemoveFromGroupAsync(Context.ConnectionId, Presence.Room(ws)); else await Groups.AddToGroupAsync(Context.ConnectionId, Presence.Room(ws));
+        }
         if (!Context.Items.TryAdd("here", (ws, who))) return;
-        await Groups.AddToGroupAsync(Context.ConnectionId, Presence.Room(ws));
         await Groups.AddToGroupAsync(Context.ConnectionId, AlertWorker.Room(who));
+        // The app is open here now, so whatever was waiting has reached this person.
+        tenant.Set(ws);
+        if (await db.Members.AsNoTracking().FirstOrDefaultAsync(m => m.Id == who && m.Status == MemberStatus.Active) is not { } me) return;
+        await Viewer.HideAsync(db, tenant, me, Context.ConnectionAborted);
+        await Receipts.FetchedAsync(db, who, Context.GetHttpContext()!.RequestServices.GetRequiredService<Receipts>(), null, Context.ConnectionAborted);
     }
 
     public override Task OnDisconnectedAsync(Exception? exception)
     {
+        LiveChats.Closed(Context.ConnectionId);
         if (Context.Items.TryGetValue("here", out var h) && h is ValueTuple<Guid, Guid> x)
             Context.GetHttpContext()?.RequestServices.GetRequiredService<IPresence>().Gone(x.Item1, x.Item2, Context.ConnectionId);
         return base.OnDisconnectedAsync(exception);
@@ -67,6 +79,7 @@ public static class PresenceEndpoints
         g.MapGet("/presence", async (CurrentMember me, AppDbContext db, IPresence presence, TimeProvider clock, CancellationToken ct) =>
         {
             var people = await presence.AllAsync(me.WorkspaceId, ct);
+            if (await Viewer.KnownPeopleAsync(db, me, ct) is { } known) people.RemoveAll(p => !known.Contains(p.Id));
             var f = await presence.FactsAsync(me.WorkspaceId, ct);
             return Results.Ok(new
             {
@@ -116,6 +129,7 @@ public static class PresenceEndpoints
         g.MapPut("/presence/{id:guid}/watch", async (Guid id, PresenceOnRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             if (id == me.Id || !await db.Members.AnyAsync(m => m.Id == id && m.Status == MemberStatus.Active, ct)) return Results.NotFound();
+            if (await Viewer.KnownPeopleAsync(db, me, ct) is { } known && !known.Contains(id)) return Results.NotFound();
             var had = await db.Set<ReturnWatch>().FindAsync([me.Id, id], ct);
             if (req.On && had is null) db.Add(new ReturnWatch { WatcherMemberId = me.Id, TargetMemberId = id });
             if (!req.On && had is not null) db.Remove(had);
@@ -125,7 +139,7 @@ public static class PresenceEndpoints
 
         g.MapPut("/work-hours", async (WorkHoursRequest req, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Forbid();
+            if (me.Refuse(Perm.Settings) is { } no) return no;
             if (req.Start == req.End) return Refs.Invalid("end", "The day can't start and end at the same time.");
             var h = await MineAsync(db, me.WorkspaceId, () => new WorkHours { WorkspaceId = me.WorkspaceId }, ct);
             h.Start = req.Start; h.End = req.End;

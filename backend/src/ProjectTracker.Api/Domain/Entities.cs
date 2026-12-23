@@ -6,7 +6,8 @@ public interface ITenantOwned
     Guid WorkspaceId { get; set; }
 }
 
-public enum MemberRole { Member = 0, Lead = 1, Admin = 2, Owner = 3 }
+/// <summary>Stored as numbers and compared by rank (role >= Lead), so Guest sits below Member.</summary>
+public enum MemberRole { Guest = -1, Member = 0, Lead = 1, Admin = 2, Owner = 3 }
 public enum MemberStatus { Invited = 0, Active = 1, Removed = 2 }
 public enum HoursVisibility { AdminsOnly = 0, ManagersSeeTeam = 1, Everyone = 2 }
 public enum TaskStatus { ToDo = 0, InProgress = 1, InReview = 2, Done = 3 }
@@ -16,6 +17,8 @@ public enum TimesheetStatus { Draft = 0, Submitted = 1, Approved = 2, Returned =
 public enum LeaveType { Leave = 0, Sick = 1, HalfDay = 2, WorkFromHome = 3 }
 public enum LeaveStatus { Pending = 0, Approved = 1, Declined = 2, Cancelled = 3 }
 public enum ConversationKind { Project = 0, Direct = 1 }
+/// <summary>Everyone in the workspace, or only its team: members, lead, managers above any of them, owners and admins.</summary>
+public enum ProjectVisibility { Everyone = 0, Team = 1 }
 public enum ReportAudience { Everyone = 0, LeadsOnly = 1 }
 
 /// <summary>Kinds of email a person can turn off. Codes, invitations, billing and privacy emails are always sent.</summary>
@@ -63,6 +66,10 @@ public class Workspace
     public string BillingGstin { get; set; } = "";
     /// <summary>When an owner or admin agreed to the assistant. Empty means off: nothing is sent to Anthropic.</summary>
     public DateTimeOffset? AiEnabledAt { get; set; }
+    /// <summary>Only what differs from the defaults in Services/Permissions.cs, as JSON. Empty means all defaults.</summary>
+    public string RolePermissions { get; set; } = "";
+    /// <summary>What a new project starts with.</summary>
+    public ProjectVisibility DefaultProjectVisibility { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -108,6 +115,10 @@ public class Member : ITenantOwned
     public DateTimeOffset? InvitedAt { get; set; }
     public Guid? InvitedByMemberId { get; set; }
     public DateTimeOffset? InviteRemindedAt { get; set; }
+    /// <summary>Doesn't tell others when they have read a message, and isn't told by others either.</summary>
+    public bool ReceiptsOff { get; set; }
+    /// <summary>For the signed-in person only: managers who are away today and named them as backup approver.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped, System.Text.Json.Serialization.JsonIgnore] public List<Guid> StandsInFor { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -136,6 +147,7 @@ public class Project : ITenantOwned
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
     public decimal? HoursBudget { get; set; }
+    public ProjectVisibility Visibility { get; set; }
     public int NextTaskNumber { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -272,7 +284,12 @@ public class ConversationMember : ITenantOwned
     public Guid ConversationId { get; set; }
     public Guid MemberId { get; set; }
     public Guid WorkspaceId { get; set; }
+    /// <summary>What comes after this is unread. Private to the person, who can set it back ("Mark as unread").</summary>
     public DateTimeOffset LastReadAt { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Everything up to here has reached one of their devices. Only moves forward.</summary>
+    public DateTimeOffset? LastDeliveredAt { get; set; }
+    /// <summary>Everything up to here was on their screen: what others see as "Seen". Only moves forward, and not while they keep it to themselves.</summary>
+    public DateTimeOffset? LastSeenAt { get; set; }
 }
 
 public class Message : ITenantOwned
@@ -290,6 +307,8 @@ public class Message : ITenantOwned
     /// <summary>Encrypted Google Meet link when this message is a call.</summary>
     public byte[]? CallUrlCipher { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Made up by the sender's page, so sending the same message again after a lost answer can't double it.</summary>
+    public Guid? ClientId { get; set; }
     public DateTimeOffset? EditedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
 }

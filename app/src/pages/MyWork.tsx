@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { patch, post } from '../api'
 import { MonthGrid, Popover } from '../controls'
 import { days, h, num, SHEET_LABEL, SHEET_TONE, useDailyTarget, useSendTimesheet } from '../hours'
-import { addDays, ago, dueLabel, firstName, fmtDay, parseDate, shortDay, todayIso, useAction, useAuth, useData, useToast } from '../lib'
+import { addDays, ago, can, dueLabel, firstName, fmtDay, parseDate, shortDay, todayIso, useAction, useAuth, useData, useToast } from '../lib'
 import { useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { MyWork as MyWorkData, Task, Timer } from '../types'
@@ -34,7 +34,7 @@ export default function MyWork() {
   }, [open, done, d])
 
   const actions = <><button className="btn light" onClick={() => create.time()}><Icon name="clock" />Log time</button>
-    <button className="btn on-dark-ghost" onClick={() => create.task({ assigneeMemberId: me?.memberId })}><Icon name="plus" />New task</button></>
+    {can(me, 'tasks.create') && <button className="btn on-dark-ghost" onClick={() => create.task({ assigneeMemberId: me?.memberId })}><Icon name="plus" />New task</button>}</>
   if (!d || !open) return <Page title={error ? 'My work' : undefined} actions={actions}>{error ? <ErrorState error={error} retry={reload} /> : <div className="tm-cols top" role="group" aria-busy="true" aria-label="Loading"><div className="skeleton" style={{ height: 460 }} /><div className="skeleton" style={{ height: 460 }} /></div>}</Page>
 
   const tick = (t: Task) => {
@@ -60,7 +60,7 @@ export default function MyWork() {
         <div className="stack tm-side">
           <Section title="My tasks" action={<Link to="/tasks?mine=1" className="btn ghost small">Open as a list</Link>}>
             {groups.length === 0 && <div className="tm-calm"><span className="tile-icon mint"><Icon name="check" /></span><b>You're clear</b><span className="muted">When someone gives you a task, it shows up here. You can also add your own.</span>
-              <button className="btn small" onClick={() => create.task({ assigneeMemberId: me?.memberId })}><Icon name="plus" size={16} />Add a task</button></div>}
+              {can(me, 'tasks.create') && <button className="btn small" onClick={() => create.task({ assigneeMemberId: me?.memberId })}><Icon name="plus" size={16} />Add a task</button>}</div>}
             {groups.map(([name, list]) => <div key={name} className="tm-group"><h3>{name}<span>{list.length}</span></h3>
               <div className="tm-list">{list.map(t => <TaskLine key={t.id} t={t} done={!!done[t.id]} running={timer?.taskId === t.id} onTick={() => tick(t)} onDue={x => move(t, x)} onStart={() => start(t)} />)}</div></div>)}
           </Section>

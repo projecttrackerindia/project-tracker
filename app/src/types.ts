@@ -1,10 +1,12 @@
-export type Role = 'Member' | 'Lead' | 'Admin' | 'Owner'
+export type Role = 'Guest' | 'Member' | 'Lead' | 'Admin' | 'Owner'
 export type TaskStatus = 'ToDo' | 'InProgress' | 'InReview' | 'Done'
 export type Priority = 'Low' | 'Normal' | 'High'
 
 export interface Me {
   userId: string; memberId: string; name: string; email: string; role: Role; workspaceId: string
   workspaceName: string; avatarColor: string; themeOptOut: boolean; isPlatformAdmin: boolean
+  /** What the role allows in this workspace (names in the server's Permissions.cs). */ can: string[]
+  /** Someone reports to them, or they stand in for a manager today. */ managesPeople: boolean; /** Who can allow more. */ ask: string | null
 }
 export interface WorkspaceChoice { id: string; name: string; role: Role }
 export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[]; /** Set once: what to congratulate this person on. */ welcome?: 'created' | 'joined' | null }
@@ -15,10 +17,12 @@ export interface Member {
   officeId: string | null; weeklyHours: number; avatarColor: string; phone: string | null; whatsAppOptIn: boolean
 }
 
+export type Visibility = 'Everyone' | 'Team'
 export interface Project {
   id: string; name: string; key: string; goal: string; color: string; leadMemberId: string | null; memberIds: string[]
   startDate: string | null; endDate: string | null; hoursBudget: number | null; loggedHours: number; openTasks: number
   doneTasks: number; progress: number; health: 'Late' | 'AtRisk' | 'OnTrack'; budgetWarning: boolean
+  /** Team: only its team, the managers above them, owners and admins. */ visibility: Visibility
 }
 
 export interface Task {
@@ -34,7 +38,7 @@ export interface TimeLog { id: string; memberId: string; date: string; hours: nu
 export interface Dependency { taskId: string; key: string; title: string; status: TaskStatus; direction: 'NeedsFirst' | 'WaitingOnThis' }
 export interface TaskDetail {
   task: Task; createdByMemberId: string; checklist: ChecklistItem[]; comments: Comment[]; timeLog: TimeLog[]
-  dependencies: Dependency[]; canEdit: boolean
+  dependencies: Dependency[]; canEdit: boolean; canDelete: boolean; canAssign: boolean; /** Unfinished tasks it waits for in projects this person can't see. */ hiddenBlockers: number
 }
 
 export interface Timer { taskId: string; taskTitle: string; projectName: string; startedAt: string }
@@ -68,7 +72,7 @@ export interface Message {
   id: string; conversationId: string; authorMemberId: string; body: string; parentMessageId: string | null
   sharedTask: { id: string; key: string; title: string; status: TaskStatus } | null; createdAt: string; deleted: boolean
   replyCount: number; lastReplyAt: string | null; repliers: string[]
-  sticker: string | null; callUrl: string | null; attachments: Attachment[]; reactions: Reaction[]; editedAt: string | null
+  sticker: string | null; callUrl: string | null; attachments: Attachment[]; reactions: Reaction[]; editedAt: string | null; /** Made up by the page that sent it. */ clientId?: string | null
 }
 
 export interface Notification {
@@ -86,6 +90,7 @@ export interface WorkspaceSettings {
   overtimeThresholdHours: number; workDays: number; timesheetDueDay: string; timesheetDueTime: string
   weeklyReportEnabled: boolean; weeklyReportDay: string; weeklyReportTime: string; weeklyReportAudience: string
   festivalThemesEnabled: boolean; allowThemeOptOut: boolean; disabledFestivals: string[]
+  /** Read only here; set under Roles & permissions. */ newProjects: Visibility
 }
 
 export interface Dashboard {

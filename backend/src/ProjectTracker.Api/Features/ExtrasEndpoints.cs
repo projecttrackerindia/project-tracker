@@ -19,7 +19,7 @@ public static class ExtrasEndpoints
         var g = app.MapGroup("/api").RequireAuthorization("member");
 
         // Every word has to match. What starts with the words comes first, open work before finished work. The totals are for "See all".
-        g.MapGet("/search", async (string q, AppDbContext db, CancellationToken ct) =>
+        g.MapGet("/search", async (string q, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             q = string.Join(' ', TaskLists.Words(q));
             if (q.Length < 2) return Results.Ok(new { tasks = Array.Empty<object>(), projects = Array.Empty<object>(), people = Array.Empty<object>(), totals = new { tasks = 0, projects = 0, people = 0 } });
@@ -27,11 +27,14 @@ public static class ExtrasEndpoints
             var tasks = TaskLists.Search(db.Tasks.AsNoTracking().Where(t => t.Project!.ArchivedAt == null), q);
             var projects = db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null);
             var people = db.Members.AsNoTracking().Where(m => m.Status != MemberStatus.Removed);
+            // Guests find only people they work with, by name.
+            var known = (await Viewer.KnownPeopleAsync(db, me, ct))?.ToList();
+            if (known is not null) people = people.Where(m => known.Contains(m.Id));
             foreach (var w in TaskLists.Words(q))
             {
                 var like = TaskLists.Like(w);
                 projects = projects.Where(p => EF.Functions.ILike(p.Name, like) || EF.Functions.ILike(p.Key, like));
-                people = people.Where(m => EF.Functions.ILike(m.User!.Name, like) || EF.Functions.ILike(m.User.Email, like) || EF.Functions.ILike(m.Title, like));
+                people = known is not null ? people.Where(m => EF.Functions.ILike(m.User!.Name, like)) : people.Where(m => EF.Functions.ILike(m.User!.Name, like) || EF.Functions.ILike(m.User.Email, like) || EF.Functions.ILike(m.Title, like));
             }
             var foundTasks = await tasks.OrderByDescending(t => t.Project!.Key + "-" + t.Number.ToString() == q.ToUpper()).ThenBy(t => t.Status == TaskStatus.Done)
                 .ThenByDescending(t => EF.Functions.ILike(t.Title, starts)).ThenByDescending(t => EF.Functions.ILike(t.Title, word)).ThenByDescending(t => t.UpdatedAt).Take(8)
@@ -54,8 +57,8 @@ public static class ExtrasEndpoints
         // A ready-made project so a new workspace never starts on a blank screen. Clearly named so it's easy to delete.
         g.MapPost("/sample-project", async (CurrentMember me, AppDbContext db, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
-            if (!me.IsLeadOrAbove) return Results.Forbid();
-            if (await db.Projects.AnyAsync(p => p.Key == "DEMO", ct)) return Results.Conflict(new { message = "The sample project already exists." });
+            if (me.Refuse(Perm.CreateProjects) is { } no) return no;
+            if (await db.Projects.IgnoreQueryFilters(AppDbContext.AlsoHidden).AnyAsync(p => p.Key == "DEMO", ct)) return Results.Conflict(new { message = "The sample project already exists." });
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
             var today = WorkCalendar.Today(ws, clock);
             var p = new Project
@@ -94,6 +97,7 @@ public static class ExtrasEndpoints
         // Hours as CSV (opens in Excel and Google Sheets). Privacy rules decide whose rows are included.
         g.MapGet("/time/export.csv", async (DateOnly from, DateOnly to, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
         {
+            if (me.Refuse(Perm.Export) is { } no) return no;
             if (to < from || to.DayNumber - from.DayNumber > 366) return Results.ValidationProblem(new Dictionary<string, string[]> { ["to"] = ["Pick a range of up to one year."] });
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
             var members = await db.Members.AsNoTracking().Include(m => m.User).ToListAsync(ct);
@@ -103,7 +107,7 @@ public static class ExtrasEndpoints
             var rows = await db.TimeEntries.AsNoTracking().Where(e => e.Date >= from && e.Date <= to && ids.Contains(e.MemberId))
                 .OrderBy(e => e.Date).Select(e => new
                 {
-                    e.Date, e.MemberId, e.Minutes, e.Note, e.Source,
+                    e.Date, e.MemberId, e.Minutes, e.Note, e.Source, e.ProjectId,
                     Project = db.Projects.Where(p => p.Id == e.ProjectId).Select(p => p.Name).FirstOrDefault(),
                     Task = db.Tasks.Where(t => t.Id == e.TaskId).Select(t => t.Project!.Key + "-" + t.Number + " " + t.Title).FirstOrDefault(),
                 }).ToListAsync(ct);
@@ -111,8 +115,9 @@ public static class ExtrasEndpoints
             foreach (var r in rows)
             {
                 var m = visible[r.MemberId];
-                sb.AppendJoin(',', Csv.Cell(r.Date.ToString("yyyy-MM-dd")), Csv.Cell(m.User!.Name), Csv.Cell(m.User.Email), Csv.Cell(r.Project),
-                    Csv.Cell(r.Task), (r.Minutes / 60m).ToString("0.##", CultureInfo.InvariantCulture), r.Source.ToString(), Csv.Cell(r.Note)).Append("\r\n");
+                var closed = r.ProjectId is { } rp && db.HiddenProjects.Contains(rp); // the hours count, the work stays private
+                sb.AppendJoin(',', Csv.Cell(r.Date.ToString("yyyy-MM-dd")), Csv.Cell(m.User!.Name), Csv.Cell(m.User.Email), Csv.Cell(closed ? "Private project" : r.Project),
+                    Csv.Cell(r.Task), (r.Minutes / 60m).ToString("0.##", CultureInfo.InvariantCulture), r.Source.ToString(), Csv.Cell(closed && r.MemberId != me.Id ? "" : r.Note)).Append("\r\n");
             }
             audit.Log(me.UserId, "time.exported", "Workspace", ws.Id, $"{from}..{to}");
             await db.SaveChangesAsync(ct);
@@ -123,10 +128,12 @@ public static class ExtrasEndpoints
         // Columns: Title, Assignee email, Due date (YYYY-MM-DD or DD/MM/YYYY), Estimate hours, Priority.
         g.MapPost("/projects/{id:guid}/import", async (Guid id, ImportRequest req, CurrentMember me, AppDbContext db, Notifier notify, Audit audit, CancellationToken ct) =>
         {
-            if (!me.IsLeadOrAbove) return Results.Forbid();
             if ((req.Csv ?? "").Length > 1_000_000) return Results.Problem("The file is too big. Import up to 2,000 rows at a time.", statusCode: 413);
             var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.ArchivedAt == null, ct);
             if (project is null) return Results.NotFound();
+            if (!me.CanIn(project.LeadMemberId, Perm.CreateTasks)) return Perm.Denied(Perm.CreateTasks);
+            if (!me.CanIn(project.LeadMemberId, Perm.EditTasks)) return Perm.Denied(Perm.EditTasks); // it fills other people's lists
+            var mayAssign = me.CanIn(project.LeadMemberId, Perm.Assign);
             var byEmail = await db.Members.Where(m => m.Status != MemberStatus.Removed).Select(m => new { m.Id, m.User!.Email })
                 .ToDictionaryAsync(x => x.Email, x => x.Id, StringComparer.OrdinalIgnoreCase, ct);
             var lines = Csv.Parse(req.Csv ?? "").ToList();
@@ -142,7 +149,13 @@ public static class ExtrasEndpoints
                 var email = cells.ElementAtOrDefault(1)?.Trim();
                 if (!string.IsNullOrEmpty(email))
                 {
-                    if (byEmail.TryGetValue(email, out var mid)) assignee = mid; else errors.Add($"Row {row}: no one in the team has the email {email}. Added without an assignee.");
+                    if (byEmail.TryGetValue(email, out var mid))
+                    {
+                        if (mid != me.Id && !mayAssign) errors.Add($"Row {row}: your role can't give tasks to others. Added without an assignee.");
+                        else if (await WorkEndpoints.JoinAsync(db, me, project, mid, ct) is not null) errors.Add($"Row {row}: {email} isn't on this project's team. Added without an assignee.");
+                        else assignee = mid;
+                    }
+                    else errors.Add($"Row {row}: no one in the team has the email {email}. Added without an assignee.");
                 }
                 DateOnly? due = null;
                 var dueText = cells.ElementAtOrDefault(2)?.Trim();

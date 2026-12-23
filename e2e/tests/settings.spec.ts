@@ -130,9 +130,9 @@ test('members cannot open admin-only settings', async ({ page }) => {
   await expect(page.getByLabel('Mobile number')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Teams & offices' })).toHaveCount(0)
   await page.goto('/settings/offices')
-  await expect(page.getByText('Only admins can change this')).toBeVisible()
+  await expect(page.getByRole('heading', { name: "This isn't part of your role" })).toBeVisible()
   await page.goto('/projects/new')
-  await expect(page.getByText('Only leads and admins can create projects')).toBeVisible()
+  await expect(page.getByText("Your role can't create projects")).toBeVisible()
 })
 
 test('a festival brings its animated scene, which can be paused and stays paused', async ({ page }) => {

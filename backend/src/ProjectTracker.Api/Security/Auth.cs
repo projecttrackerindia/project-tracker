@@ -140,6 +140,13 @@ public sealed class CurrentMember
     public Guid WorkspaceId => Member?.WorkspaceId ?? throw new UnauthorizedAccessException();
     public bool IsAdmin => Member?.Role is MemberRole.Admin or MemberRole.Owner;
     public bool IsLeadOrAbove => Member?.Role >= MemberRole.Lead;
+    public bool IsGuest => Member?.Role == MemberRole.Guest;
+    /// <summary>The workspace's settings as they were when the request came in.</summary>
+    public Workspace? Workspace { get; set; }
+    /// <summary>One of the switches in Settings, Roles and permissions. See Services/Permissions.cs.</summary>
+    public bool Can(string permission) => Member is { } m && Workspace is { } w && Services.Perm.Has(w, m.Role, permission);
+    /// <summary>The same inside one project: its lead can always do the project's own things.</summary>
+    public bool CanIn(Guid? projectLeadId, string permission) => Can(permission) || !IsGuest && Member is { } m && projectLeadId == m.Id;
 }
 
 /// <summary>The people who run the product itself, by email address: Platform:Admins, comma-separated.</summary>
@@ -152,7 +159,7 @@ public sealed class PlatformAdmins(IConfiguration config)
 
 public sealed class CurrentMemberMiddleware(RequestDelegate next)
 {
-    public async Task InvokeAsync(HttpContext ctx, TenantContext tenant, CurrentMember current, AppDbContext db)
+    public async Task InvokeAsync(HttpContext ctx, TenantContext tenant, CurrentMember current, AppDbContext db, TimeProvider clock)
     {
         var principal = ctx.User;
         if (principal.Identity?.IsAuthenticated == true
@@ -162,9 +169,9 @@ public sealed class CurrentMemberMiddleware(RequestDelegate next)
         {
             tenant.Set(ws);
             var row = await db.Members.AsNoTracking().Where(m => m.Id == mid && m.UserId == uid)
-                .Select(m => new { Member = m, Suspended = db.Workspaces.Any(w => w.Id == m.WorkspaceId && w.SuspendedAt != null) }).FirstOrDefaultAsync();
+                .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { Member = m, Workspace = w }).FirstOrDefaultAsync();
             var member = row?.Member;
-            if (row is { Suspended: true } && !ctx.Request.Path.StartsWithSegments("/api/auth") && !ctx.Request.Path.StartsWithSegments("/api/platform"))
+            if (row is { Workspace.SuspendedAt: not null } && !ctx.Request.Path.StartsWithSegments("/api/auth") && !ctx.Request.Path.StartsWithSegments("/api/platform"))
             {
                 await Results.Problem("This workspace is paused. Write to support@projecttracker.in and we will help.", statusCode: 403, title: "WORKSPACE_PAUSED").ExecuteAsync(ctx);
                 return;
@@ -174,6 +181,8 @@ public sealed class CurrentMemberMiddleware(RequestDelegate next)
             {
                 current.Member = member;
                 current.UserId = uid;
+                current.Workspace = row!.Workspace;
+                await Services.Viewer.LoadAsync(db, tenant, member, row.Workspace, clock, ctx.RequestAborted);
             }
         }
         await next(ctx);

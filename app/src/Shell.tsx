@@ -5,7 +5,7 @@ import { get } from './api'
 import { useAi } from './ai'
 import { Menu, Popover } from './controls'
 import { DailyArt, useLookName } from './daily'
-import { firstName, isAdmin, isLead, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
+import { can, firstName, isGuest, runsTeam, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
 import { Bell } from './notify'
 import { useCreate } from './popups'
 import { Face, MyStatus, PresenceDot } from './presence'
@@ -40,7 +40,9 @@ const needs = (to: string, lead: boolean): string[] => {
     default: return []
   }
 }
-const useAhead = () => { const lead = isLead(useAuth().me); return (to: string) => { const go = () => prefetch(needs(to, lead)); return { onPointerEnter: go, onFocus: go } } }
+const useAhead = () => { const lead = runsTeam(useAuth().me); return (to: string) => { const go = () => prefetch(needs(to, lead)); return { onPointerEnter: go, onFocus: go } } }
+/** The menu for this person: no Report where the role doesn't include it. */
+const useTabs = () => { const { me } = useAuth(); return TABS.filter(t => t.to !== '/report' || can(me, 'report.see')) }
 
 /** Inside one project (its list or board) the menu shows Projects, where its back link leads. */
 const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
@@ -143,11 +145,11 @@ function Announcement() {
 /** Places that aren't in the main menu, in one order everywhere (your menu, and "More" on phones). */
 function usePlaces() {
   const { me } = useAuth()
-  const { status: ai } = useAi()
+  const { status: ai, on: aiOn } = useAi()
   return [
-    ...(ai?.available ? [{ to: '/assistant', label: 'AI agents', icon: 'spark' }] : []),
+    ...(ai?.available && (aiOn || can(me, 'workspace.settings')) ? [{ to: '/assistant', label: 'AI agents', icon: 'spark' }] : []),
     { to: '/leave', label: 'Leave & time off', icon: 'leave' }, { to: '/holidays', label: 'Holidays & festivals', icon: 'sun' },
-    { to: '/org', label: 'Org chart', icon: 'org' }, { to: '/notifications', label: 'Notifications', icon: 'bell' },
+    ...(isGuest(me) ? [] : [{ to: '/org', label: 'Org chart', icon: 'org' }]), { to: '/notifications', label: 'Notifications', icon: 'bell' },
     { to: '/settings', label: 'Settings', icon: 'settings' }, { to: '/help', label: 'Help & support', icon: 'help' },
     ...(me?.isPlatformAdmin ? [{ to: '/admin', label: 'Owner admin panel', icon: 'shield' }] : []),
   ]
@@ -189,12 +191,12 @@ function useNewItems() {
   const loc = useLocation()
   const project = new URLSearchParams(loc.search).get('project') ?? undefined
   return [
-    { label: 'Task', icon: 'check', onClick: () => create.task({ projectId: project }) },
-    isLead(me) && { label: 'Project', icon: 'folder', onClick: create.project },
+    can(me, 'tasks.create') && { label: 'Task', icon: 'check', onClick: () => create.task({ projectId: project }) },
+    can(me, 'projects.create') && { label: 'Project', icon: 'folder', onClick: create.project },
     { label: 'Log time', icon: 'clock', onClick: () => create.time() },
     { label: 'Time off', icon: 'leave', onClick: () => create.leave() },
-    ai && isLead(me) && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan${project ? `&project=${project}` : ''}` },
-    ai && { label: 'Tasks from notes', icon: 'spark', to: `/assistant?do=notes${project ? `&project=${project}` : ''}` },
+    ai && can(me, 'tasks.create') && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan${project ? `&project=${project}` : ''}` },
+    ai && can(me, 'tasks.create') && { label: 'Tasks from notes', icon: 'spark', to: `/assistant?do=notes${project ? `&project=${project}` : ''}` },
   ]
 }
 
@@ -208,7 +210,7 @@ function TabBar({ chats }: { chats: number }) {
   const tab = (to: string) => { const t = TABS.find(x => x.to === to)!; return (
     <Link key={to} to={to} {...ahead(to)} onClick={() => { if (pathname === to) window.scrollTo(0, 0) }} className={lit(at, t) ? 'on' : ''} aria-current={lit(at, t) ? 'page' : undefined}><Icon name={t.icon} size={20} />{t.label}
       {to === '/messages' && chats > 0 && <span className="count" aria-label={`${chats} unread`}>{chats > 99 ? '99+' : chats}</span>}</Link>) }
-  const rest = TABS.filter(t => !['/', '/tasks', '/messages'].includes(t.to))
+  const rest = useTabs().filter(t => !['/', '/tasks', '/messages'].includes(t.to))
   return (
     <nav className="tabbar" aria-label="Main">
       {tab('/')}{tab('/tasks')}
@@ -222,8 +224,6 @@ function TabBar({ chats }: { chats: number }) {
   )
 }
 
-// Brings the live connection with it, so it loads after the page itself.
-const CallRing = lazy(() => import('./chat/CallRing'))
 // Loaded only on festival days, so it costs nothing the rest of the year.
 const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
 
@@ -261,6 +261,7 @@ function useSteadyScroll() {
     if (scrollY !== y) window.scrollTo(0, y)
   }, [loc, how, project])
 }
+// Presence, alerts, the call ring and receipts. Brings the live connection with it, so it loads after the page itself.
 const LiveApp = lazy(() => import('./live-app'))
 
 /* ---------------- The frame around every page ---------------- */
@@ -269,6 +270,7 @@ const FrameCtx = createContext<Frame | null>(null)
 
 /** Header, menu and phone bar. It stays in place while pages change inside it, so moving around never blinks or jumps. */
 export function Layout() {
+  const tabs = useTabs()
   const festival = useFestival()
   const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
   const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
@@ -295,12 +297,12 @@ export function Layout() {
         <div className="hdr-in">
           <div className="hdr-row">
             <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-            <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} {...ahead(t.to)} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
+            <nav className="nav" aria-label="Main">{tabs.map(t => <NavLink key={t.to} to={t.to} end={t.end} {...ahead(t.to)} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
               {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
             <div className="hdr-right">
               <Search />
               <Menu button={<><Icon name="plus" size={16} /><span>New</span></>} label="Create" className="new-btn" items={useNewItems()} />
-              {ai?.available && (aiOn || isAdmin(me)) && <Link to="/assistant" className={'icon-btn ai-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="AI agents" title="AI agents"><Icon name="spark" /><span>AI</span></Link>}
+              {ai?.available && (aiOn || can(me, 'workspace.settings')) && <Link to="/assistant" className={'icon-btn ai-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="AI agents" title="AI agents"><Icon name="spark" /><span>AI</span></Link>}
               <Bell unread={unread.notes} />
               <MeMenu />
             </div>

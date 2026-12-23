@@ -26,12 +26,12 @@ public static class AiEndpoints
 
         // What would help this person now, by simple rules. It asks nothing of the model and doesn't count as a request.
         g.MapGet("/suggestions", async (CurrentMember me, AiMeter meter, AiAssistant ai, CancellationToken ct) =>
-            await meter.StatusAsync(me.WorkspaceId, ct) is { Available: true, Enabled: true, Paused: false } ? Results.Ok(await ai.HintsAsync(ct)) : Results.Ok(Array.Empty<AiHint>()));
+            me.Can(Perm.UseAi) && await meter.StatusAsync(me.WorkspaceId, ct) is { Available: true, Enabled: true, Paused: false } ? Results.Ok(await ai.HintsAsync(ct)) : Results.Ok(Array.Empty<AiHint>()));
 
         // Off until an owner or admin has read what is sent and agreed to it.
         g.MapPut("/enabled", async (AiSwitch req, CurrentMember me, AppDbContext db, AiMeter meter, AiOptions options, Audit audit, CancellationToken ct) =>
         {
-            if (!me.IsAdmin) return Results.Problem("Only an owner or admin can change this.", statusCode: 403);
+            if (me.Refuse(Perm.Settings) is { } no) return no;
             if (req.Enabled && !options.Configured) return Results.Problem("The assistant isn't set up yet.", statusCode: 409, title: "AI_NOT_SET_UP");
             if (req.Enabled && !req.Understood) return Refs.Invalid("understood", "Please confirm that you have read what is sent.");
             var w = await db.Workspaces.FirstAsync(x => x.Id == me.WorkspaceId, ct);
@@ -46,6 +46,7 @@ public static class AiEndpoints
 
         var ask = g.MapGroup("").RequireRateLimiting("ai").AddEndpointFilter(async (ctx, next) =>
         {
+            if (ctx.HttpContext.RequestServices.GetRequiredService<CurrentMember>().Refuse(Perm.UseAi) is { } no) return no;
             try { return await next(ctx); }
             catch (AiException ex) { return Results.Problem(ex.Message, statusCode: ex.Status, title: ex.Code); }
         });
@@ -69,6 +70,7 @@ public static class AiEndpoints
 
         ask.MapPost("/week", async (DateOnly? weekStart, CurrentMember me, AiAssistant ai, AiFacts facts, CancellationToken ct) =>
         {
+            if (me.Refuse(Perm.SeeReport) is { } no) return no;
             if (!me.IsLeadOrAbove) return Results.Problem("The weekly summary is for leads and admins.", statusCode: 403);
             var today = await facts.TodayAsync(ct);
             var week = WorkCalendar.WeekStart(weekStart is { } w && w <= today && w >= today.AddYears(-2) ? w : today);

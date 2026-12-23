@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, patch, post } from '../api'
 import { useAi } from '../ai'
 import { DatePicker, Dot, Menu, MonthGrid, Popover, Select, useConfirm, type Option } from '../controls'
-import { addDays, changed, dueLabel, fmtDate, hrs, isAdmin, isLead, parseDate, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { addDays, changed, dueLabel, fmtDate, hrs, askWho, can, canIn, parseDate, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { EditProjectModal, projectOptions, useCreate, useMemberOptions } from '../popups'
 import { ShowMore } from '../lists'
 import { Page } from '../Shell'
@@ -16,7 +16,7 @@ import { Avatar, Empty, ErrorState, Icon, Modal, Pill } from '../ui'
 export const STATUSES: TaskStatus[] = ['ToDo', 'InProgress', 'InReview', 'Done']
 export const STATUS_OPTIONS: Option[] = STATUSES.map(s => ({ value: s, label: STATUS_LABEL[s], icon: <span aria-hidden="true" className={`st-dot ${s}`} /> }))
 
-export const mayManage = (p: Project, me: Me | null) => isAdmin(me) || p.leadMemberId === me?.memberId
+export const mayManage = (p: Project, me: Me | null) => canIn(me, p, 'projects.edit')
 
 /** People to pick from: you first, "No one yet" on top. */
 export function useAssignees() {
@@ -157,8 +157,8 @@ export function ProjectMenu({ project: p, here, className = 'round-btn' }: { pro
       { label: 'Calendar', icon: 'calendar', to: `/calendar?project=${p.id}` },
       { label: 'Project chat', icon: 'chat', to: `/messages?p=${p.id}` },
       assistant && { label: 'Risk scout', hint: 'AI looks for late and stuck work', icon: 'spark', to: `/assistant?do=risks&project=${p.id}` },
-      assistant && isLead(me) && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan&project=${p.id}` },
-      isLead(me) && { label: 'Import tasks', icon: 'upload', onClick: () => setOpen('import') },
+      assistant && canIn(me, p, 'tasks.create') && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan&project=${p.id}` },
+      canIn(me, p, 'tasks.create') && canIn(me, p, 'tasks.edit') && { label: 'Import tasks', icon: 'upload', onClick: () => setOpen('import') },
       mayManage(p, me) && { label: 'Edit project', icon: 'edit', onClick: () => setOpen('edit') },
       mayManage(p, me) && { label: 'Archive', icon: 'archive', onClick: archive },
     ]} />
@@ -216,12 +216,12 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
     subtitle: id ? <span className="goal">{missing ? '\u00a0' : project ? project.goal || 'No goal written yet' : '\u00a0'}</span>
       : tasks ? `${tasks.open.toLocaleString('en-IN')} open · ${tasks.late.toLocaleString('en-IN')} late` : '\u00a0',
     actions: missing ? undefined : <>
-      <button type="button" className="btn light" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />New task</button>
-      {project && <Link to={`/messages?p=${project.id}&call=1`} onClick={callFromLink} className="btn on-dark-ghost">Call team</Link>}
+      {canIn(me, project, 'tasks.create') && <button type="button" className="btn light" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />New task</button>}
+      {project && can(me, 'calls.start') && <Link to={`/messages?p=${project.id}&call=1`} onClick={callFromLink} className="btn on-dark-ghost">Call team</Link>}
       {project && ai && <span className="hide-phone"><Menu label="AI for this project" className="btn on-dark-ghost" button={<><Icon name="spark" />AI</>} items={[
         { label: 'Risk scout', hint: 'Late, stuck and ownerless work', icon: 'alert', to: `/assistant?do=risks&project=${project.id}` },
-        isLead(me) && { label: 'Plan tasks', hint: 'From a goal', icon: 'folder', to: `/assistant?do=plan&project=${project.id}` },
-        { label: 'Tasks from notes', hint: 'Paste meeting notes', icon: 'list', to: `/assistant?do=notes&project=${project.id}` }]} /></span>}
+        canIn(me, project, 'tasks.create') && { label: 'Plan tasks', hint: 'From a goal', icon: 'folder', to: `/assistant?do=plan&project=${project.id}` },
+        canIn(me, project, 'tasks.create') && { label: 'Tasks from notes', hint: 'Paste meeting notes', icon: 'list', to: `/assistant?do=notes&project=${project.id}` }]} /></span>}
       {project && <ProjectMenu project={project} here={view} className="icon-btn big" />}</>,
   }
   return { id, project, missing, header }
@@ -277,10 +277,10 @@ export default function Tasks() {
         {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} assignee={params.get('mine') ? me?.memberId : params.get('assignee') ?? undefined}
           onAdded={t => { put(t); setFresh(t.id); reloadProjects() }} />}
         {!tasks ? (error ? <ErrorState error={error} retry={reload} /> : <ListWait />) : groups.length === 0 ? (
-          projects?.length === 0 ? <Empty title="Start with a project" action={isLead(me) && <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button>}>
-            {isLead(me) ? 'Tasks live inside projects. Create the first one, then add its tasks.' : 'There are no projects yet. Ask a lead or admin to create one.'}</Empty>
+          projects?.length === 0 ? <Empty title="Start with a project" action={can(me, 'projects.create') && <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button>}>
+            {can(me, 'projects.create') ? 'Tasks live inside projects. Create the first one, then add its tasks.' : `There are no projects for you yet. ${askWho(me, 'to add you to one')}`}</Empty>
             : on.length ? <Empty title="No tasks match" action={<button type="button" className="btn" onClick={() => set(Object.fromEntries(on.map(k => [k, null])))}>Clear filters</button>}>Nothing here with these filters on.</Empty>
-              : <Empty title="No tasks yet" action={<div className="chips"><button type="button" className="btn" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />Add a task</button>
+              : <Empty title="No tasks yet" action={<div className="chips">{canIn(me, project, 'tasks.create') && <button type="button" className="btn" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />Add a task</button>}
                 {assistant && project && <Link to={`/assistant?do=plan&project=${project.id}`} className="btn ghost">Plan with AI</Link>}</div>}>
                 Tasks are the pieces of work in a project. Give each one an owner and a due date.</Empty>
         ) : groups.map(g => {

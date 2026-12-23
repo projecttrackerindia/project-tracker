@@ -254,6 +254,8 @@ public static class LiveServices
         s.AddSingleton<IPresence>(x => x.GetRequiredService<Presence>());
         s.AddHostedService(x => x.GetRequiredService<Presence>());
         s.AddSingleton<AlertQueue>();
+        s.AddSingleton<Receipts>();
+        s.AddHostedService(x => x.GetRequiredService<Receipts>());
         s.AddSingleton<WebPush>();
         s.AddHostedService<AlertWorker>();
         s.AddHttpClient("push", c => c.Timeout = TimeSpan.FromSeconds(10)).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });

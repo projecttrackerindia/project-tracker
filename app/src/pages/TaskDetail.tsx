@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { del, patch, post } from '../api'
 import { TaskHelper, useAi, type Help } from '../ai'
 import { DatePicker, Dot, Menu, NumberField, Segmented, Select, useConfirm } from '../controls'
-import { addDays, ago, changed, dueLabel, firstName, fmtDate, hrs, isLead, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { addDays, ago, changed, dueLabel, firstName, fmtDate, hrs, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { Page } from '../Shell'
 import { Face } from '../presence'
 import type { Priority, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
@@ -72,7 +72,7 @@ function TaskPage({ id }: { id: string }) {
           can && !mine && { label: 'Assign to me', icon: 'user', onClick: () => update({ assigneeMemberId: me?.memberId }, { assigneeMemberId: me?.memberId ?? null }) },
           { label: 'See it on the board', icon: 'board', to: `/board?project=${t.projectId}` },
           { label: 'Project chat', icon: 'chat', to: `/messages?p=${t.projectId}` },
-          (isLead(me) || d.createdByMemberId === me?.memberId) && { label: 'Delete task', icon: 'trash', danger: true, onClick: remove },
+          d.canDelete && { label: 'Delete task', icon: 'trash', danger: true, onClick: remove },
         ]} />
         <span className="step-links hide-phone">
           {before ? <Link to={`/tasks/${before.id}`} className="icon-btn big" aria-label="Previous task" title={`Previous: ${before.title}`}><Icon name="left" /></Link> : <span className="icon-btn big off" aria-hidden="true"><Icon name="left" /></span>}
@@ -96,7 +96,7 @@ function TaskPage({ id }: { id: string }) {
             <div className="spread"><h2>Properties</h2><span className={'saved' + (saved ? ' on' : '')} role="status">{saved && <><Icon name="check" size={14} />Saved</>}</span></div>
             <dl>
               <Prop name="Status">{id => can ? <Select id={id} small value={t.status} onChange={v => setStatus(v as TaskStatus)} options={STATUS_OPTIONS} /> : <><span className={`st-dot ${t.status}`} />{STATUS_LABEL[t.status]}</>}</Prop>
-              <Prop name="Assignee">{id => can ? <Select id={id} small value={t.assigneeMemberId ?? ''} options={people} onChange={v => update(v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })} />
+              <Prop name="Assignee">{id => can ? <Select id={id} small value={t.assigneeMemberId ?? ''} options={d.canAssign ? people : people.filter(o => (!o.value && mine) || o.value === me?.memberId || o.value === (t.assigneeMemberId ?? ''))} onChange={v => update(v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })} />
                 : who ? <><Face id={who.id} name={who.name} color={who.avatarColor} size={24} />{who.name}</> : 'No one yet'}</Prop>
               <Prop name="Priority" plain>{() => can ? <Segmented<Priority> label="Priority" value={t.priority} onChange={priority => update({ priority }, { priority })} options={[{ value: 'Low', label: 'Low' }, { value: 'Normal', label: 'Normal' }, { value: 'High', label: 'High' }]} /> : t.priority}</Prop>
               <Prop name="Start date">{id => can ? <DatePicker id={id} small value={t.startDate ?? ''} onChange={s => { const late = s && t.dueDate && t.dueDate < s ? { dueDate: s } : {}; update(s ? { startDate: s, ...late } : { clearStartDate: true }, { startDate: s || null, ...late }) }} /> : fmtDate(t.startDate)}</Prop>
@@ -211,18 +211,20 @@ function TimeLogged({ d, reload, onLog }: { d: Detail; reload: () => void; onLog
   const confirm = useConfirm()
   const [all, setAll] = useState(false)
   const list = all ? d.timeLog : d.timeLog.slice(0, 5)
+  const others = Math.round((d.task.loggedHours - d.timeLog.reduce((a, l) => a + l.hours, 0)) * 10) / 10 // hours this person may only see as a total
   const remove = async (l: Detail['timeLog'][0]) => {
     if (await confirm({ title: `Remove ${hrs(l.hours)} on ${fmtDate(l.date)}?`, body: 'It leaves your timesheet for that week too.', confirm: 'Remove', danger: true })) run(async () => { await del(`/time/${l.id}`); reload() }, 'Time removed.')
   }
   return (
     <Section title="Time logged" white action={<button type="button" className="text-btn" onClick={onLog}><Icon name="plus" size={15} />Add time</button>}>
-      {d.timeLog.length === 0 ? <p className="muted flat">No time yet.</p> : <ul className="log">{list.map(l => { const m = byId(l.memberId); return (
+      {d.timeLog.length === 0 ? <p className="muted flat">{others > 0 ? `${hrs(others)} logged by others. Who worked when is only for them and their managers.` : 'No time yet.'}</p> : <ul className="log">{list.map(l => { const m = byId(l.memberId); return (
         <li key={l.id}><Avatar name={m?.name} color={m?.avatarColor} size={28} />
           <span className="log-what"><b>{firstName(m?.name) || 'Someone'}</b> <span className="small muted">{fmtDate(l.date)}{l.source === 'Timer' ? ' · timer' : ''}</span>{l.note && <span className="small log-note">{l.note}</span>}</span>
           <b className="log-h">{hrs(l.hours)}</b>
           {l.memberId === me?.memberId ? <button type="button" className="tiny-btn" aria-label={`Remove ${hrs(l.hours)} on ${fmtDate(l.date)}`} title="Remove" onClick={() => remove(l)}><Icon name="x" size={15} /></button> : <span className="tiny-gap" />}
         </li>) })}</ul>}
       {d.timeLog.length > 5 && <button type="button" className="text-btn start" onClick={() => setAll(a => !a)}>{all ? 'Show fewer' : `Show all ${d.timeLog.length}`}</button>}
+      {d.timeLog.length > 0 && others > 0 && <p className="small muted flat">And {hrs(others)} by others.</p>}
     </Section>
   )
 }
@@ -231,10 +233,11 @@ function DependsOn({ d, siblings, reload }: { d: Detail; siblings: Task[]; reloa
   const { run } = useAction()
   const linked = new Set(d.dependencies.map(x => x.taskId))
   const options = siblings.filter(x => x.id !== d.task.id && x.status !== 'Done' && !linked.has(x.id)).map(x => ({ value: x.id, label: x.title, hint: x.key }))
-  if (!d.dependencies.length && !d.canEdit) return null
+  if (!d.dependencies.length && !d.canEdit && !d.hiddenBlockers) return null
   return (
     <Section title="Depends on">
-      {d.dependencies.length === 0 && <p className="muted small flat">Add a task here if this one can't start until that one is done.</p>}
+      {d.hiddenBlockers > 0 && <p className="small flat">Also waits for {d.hiddenBlockers === 1 ? 'a task' : `${d.hiddenBlockers} tasks`} in a project you can't see.</p>}
+      {d.dependencies.length === 0 && !d.hiddenBlockers && <p className="muted small flat">Add a task here if this one can't start until that one is done.</p>}
       {d.dependencies.map(x => (
         <div key={x.taskId + x.direction} className="dep">
           <Link to={`/tasks/${x.taskId}`}><span className="small muted">{x.direction === 'NeedsFirst' ? 'Needs first' : 'Waiting on this'} · {x.key}</span><span>{x.title}</span></Link>

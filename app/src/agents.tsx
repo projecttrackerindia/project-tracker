@@ -4,7 +4,7 @@ import { patch, post, put } from './api'
 import { AiTag, TaskHelper, Thinking, Trouble, useAi, useSuggestion, WeekPanel, type Help } from './ai'
 import { Checkbox, DatePicker, Dot, NumberField, Segmented, Select, useConfirm } from './controls'
 import { h, useWeekParam, weekLabel } from './hours'
-import { changed, firstName, fmtDate, fmtDay, isAdmin, isLead, todayIso, useAction, useAuth, useData, useDirectory } from './lib'
+import { can as allowed, changed, firstName, fmtDate, fmtDay, isLead, todayIso, useAction, useAuth, useData, useDirectory } from './lib'
 import { projectOptions, useMemberOptions } from './popups'
 import type { AiHint, HoursDraft, HoursLine, Me, Project, RiskItem, RiskReport, SplitPart, Task } from './types'
 import { Avatar, Empty, Field, Icon, Loading, Pill, Section } from './ui'
@@ -23,7 +23,7 @@ export const AGENTS: Agent[] = [
   { key: 'ask', name: 'Ask', what: 'Answers questions about the work, with links to the tasks it used.', needs: 'A question', act: 'Ask a question' },
   { key: 'week', name: 'Weekly writer', what: 'Writes the week in a few lines: what moved, what is stuck, what comes next.', needs: 'A week of work', act: 'Write a summary', leads: true },
 ]
-export const agentsFor = (me: Me | null) => AGENTS.filter(a => !a.leads || isLead(me))
+export const agentsFor = (me: Me | null) => AGENTS.filter(a => (!a.leads || (isLead(me) && allowed(me, 'report.see'))) && (!['plan', 'notes'].includes(a.key) || allowed(me, 'tasks.create')))
 
 const MARKS: Record<AgentKey, [string, ReactNode]> = {
   day: ['#FFE58A', <><path d="M8 33h32" /><path d="M14 33a10 10 0 0 1 20 0" fill="#FFB020" /><path d="M24 11v5M9.5 18.5l3.4 3.4M38.5 18.5l-3.4 3.4M16 39h16" /></>],
@@ -66,7 +66,7 @@ export function AiOff() {
   const { run, busy } = useAction()
   const nav = useNavigate()
   const can = members.filter(m => m.status === 'Active' && (m.role === 'Owner' || m.role === 'Admin'))
-  if (isAdmin(me)) return <Section title="Turn on AI for your workspace" white>
+  if (allowed(me, 'workspace.settings')) return <Section title="Turn on AI for your workspace" white>
     <p className="ai-lead">The agents only suggest. A person checks everything before it is saved, and nobody is scored or compared. Please read what happens to your data first.</p>
     <AiNotice />
     <div className="ai-turn-on"><button type="button" className="btn" disabled={busy} onClick={() => run(async () => { await put('/ai/enabled', { enabled: true, understood: true }); reload() }, 'AI is on for your workspace.')}>Turn on</button>
@@ -87,7 +87,7 @@ export function AiForYou() {
   const { status, on } = useAi()
   const { data, error } = useData<AiHint[]>(on && !status?.paused ? '/ai/suggestions' : null)
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('pt:ai-later') === '1' } catch { return false } })
-  if (status?.available && !on && isAdmin(me) && !hidden) return <section className="ai-meet" aria-label="AI agents"><AgentMark agent="risks" size={44} /><span><b>AI agents can plan projects, spot risks and draft timesheets</b><small>They are off. You decide after reading what is sent.</small></span>
+  if (status?.available && !on && allowed(me, 'workspace.settings') && !hidden) return <section className="ai-meet" aria-label="AI agents"><AgentMark agent="risks" size={44} /><span><b>AI agents can plan projects, spot risks and draft timesheets</b><small>They are off. You decide after reading what is sent.</small></span>
     <span className="chips"><Link to="/assistant" className="btn small">See what they do</Link><button type="button" className="btn small ghost" onClick={() => { setHidden(true); try { localStorage.setItem('pt:ai-later', '1') } catch { /* hidden for this visit only */ } }}>Not now</button></span></section>
   if (!on || status?.paused || (error && !data) || data?.length === 0) return null
   return <Section title="What can AI do for you now" action={<Link to="/assistant" className="btn ghost small">All AI agents</Link>}>
@@ -111,7 +111,7 @@ export function RiskScout({ projectId, setProject }: { projectId: string; setPro
         <Field label="Project">{id => <Select id={id} value={projectId} options={[{ value: '', label: 'All projects', icon: <Dot color="#D8D8D3" /> }, ...projectOptions(projects)]} onChange={v => { stop(); setData(null); setProject(v) }} />}</Field>
         <button type="button" className="btn" disabled={busy} onClick={go}>{data ? 'Look again' : 'Look for risks'}</button>
       </div>
-      <p className="small muted ai-lead">It looks at {isLead(me) ? 'open tasks' : 'the open tasks you can change'}: due dates, owners, how much is due in the next 7 days, and work that hasn't moved for 5 days.</p>
+      <p className="small muted ai-lead">It looks at {allowed(me, 'tasks.edit') ? 'open tasks' : 'the open tasks you can change'}: due dates, owners, how much is due in the next 7 days, and work that hasn't moved for 5 days.</p>
     </Section>
     <div className="ai-out">
       {error && !busy && <Trouble text={error} retry={go} />}

@@ -4,9 +4,10 @@ import { post, put } from '../api'
 import { matches, Select } from '../controls'
 import { useShown } from '../lists'
 import { Page } from '../Shell'
-import { isAdmin, useAction, useAuth, useData, useDirectory } from '../lib'
+import { can, isGuest, useAction, useAuth, useData, useDirectory } from '../lib'
 import { below, managerOptions, peopleOptions, useParam } from '../settings-ui'
 import { Face, PresenceLine } from '../presence'
+import { above, AccessCard, ROLE_MEANS } from '../access'
 import type { Member, Office, Team } from '../types'
 import { Avatar, Empty, Field, Icon, Loading, Modal, Pill } from '../ui'
 
@@ -19,7 +20,7 @@ export function OrgChart() {
   const [open, setOpen] = useState<string | null>(null)
   const pane = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; left: number; moved: boolean } | null>(null)
-  const admin = isAdmin(me)
+  const admin = can(me, 'people.manage')
 
   const kids = useMemo(() => { const map = new Map<string, Member[]>(); for (const m of members) if (m.reportsToMemberId) map.set(m.reportsToMemberId, [...(map.get(m.reportsToMemberId) ?? []), m]); return map }, [members])
   const tops = members.filter(m => !m.reportsToMemberId || !byId(m.reportsToMemberId))
@@ -65,6 +66,7 @@ export function OrgChart() {
     onMouseMove: (e: Drag) => { const d = drag.current; if (!d || !(e.buttons & 1)) return; if (Math.abs(e.clientX - d.x) > 5) d.moved = true; if (d.moved) pane.current!.scrollLeft = d.left - (e.clientX - d.x) },
   }
   const person = byId(open)
+  if (isGuest(me)) return <Page back={{ to: '/', label: 'Home' }} title="Org chart"><Empty title="The org chart is for the company's own people">As a guest you see the projects you were added to, and the people on them.</Empty></Page>
   return (
     <Page back={admin ? { to: '/settings', label: 'Settings' } : { to: '/', label: 'Home' }} title="Org chart" subtitle="Timesheets and leave go to each person's manager, then their backup if the manager is away.">
       {!ready ? <Loading rows={3} /> : <>
@@ -105,17 +107,18 @@ function PersonModal({ m, team, onClose, onOpen, onSaved }: { m: Member; team?: 
   </Modal>
   return <Modal title={m.name} size="small" onClose={onClose} footer={<>
     <Link to={`/tasks?assignee=${m.id}`} className="btn ghost">See tasks</Link>
-    {isAdmin(me) ? <button className="btn" onClick={() => setMoving(true)}>Change manager</button>
+    {can(me, 'people.manage') && !above(m.role, me?.role) ? <button className="btn" onClick={() => setMoving(true)}>Change manager</button>
       : m.id !== me?.memberId && <button className="btn" disabled={busy} onClick={() => run(async () => { const c = await post<{ id: string }>('/conversations/direct', { memberId: m.id }); nav(`/messages?c=${c.id}`) })}>Message</button>}</>}>
     <div className="profile-head"><Face id={m.id} quiet name={m.name} color={m.avatarColor} size={60} /><span className="s-cut"><b className="s-cut">{m.title || m.role}</b><span className="small muted s-cut"><PresenceLine id={m.id} /></span><a className="small s-cut" href={`mailto:${m.email}`}>{m.email}</a></span>{m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}</div>
     <dl className="facts">
       <dt>Reports to</dt><dd>{who(boss)}</dd>
       {reports.length > 0 && <><dt>Reports</dt><dd className="org-links">{reports.map(r => <span key={r.id}>{who(r)}</span>)}</dd></>}
       <dt>Backup</dt><dd>{who(second)}</dd>
-      <dt>Role</dt><dd>{m.role}</dd>
+      <dt>Role</dt><dd>{m.role}<small className="muted role-means">{ROLE_MEANS[m.role]}</small></dd>
       <dt>Team</dt><dd>{team ?? <span className="muted">None</span>}</dd>
       <dt>Office</dt><dd>{offices?.find(o => o.id === m.officeId)?.city ?? <span className="muted">None</span>}</dd>
       <dt>Hours a week</dt><dd>{m.weeklyHours}</dd>
     </dl>
+    {(m.id === me?.memberId || can(me, 'people.manage') || below(members, me?.memberId ?? '').has(m.id)) && <AccessCard id={m.id} />}
   </Modal>
 }
