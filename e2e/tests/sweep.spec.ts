@@ -5,7 +5,7 @@ import { Api, seedTeam, signInUI, uniqueEmail } from './helpers'
 
 // Visits every screen as an admin with data, and as a brand-new empty workspace, at desktop and phone sizes.
 // Fails on console errors, sideways scrolling, or serious accessibility problems; saves a screenshot of each.
-const ROUTES = ['/', '/welcome', '/my-work', '/tasks', '/board', '/tasks/new', '/projects/new', '/time', '/time?tab=team', '/time/review',
+const ROUTES = ['/', '/welcome', '/my-work', '/projects', '/tasks', '/tasks?mine=1', '/board', '/calendar', '/calendar?view=week', '/calendar?view=agenda', '/tasks/new', '/projects/new', '/time', '/time?tab=team', '/time/review',
   '/messages', '/report', '/notifications', '/leave', '/org', '/holidays', '/settings', '/settings/team', '/settings/offices',
   '/settings/report', '/settings/profile', '/settings/privacy', '/assistant', '/assistant?do=ask', '/assistant?do=plan', '/assistant?do=notes', '/help', '/legal/privacy', '/legal/terms', '/does-not-exist']
 
@@ -43,10 +43,20 @@ async function visit(page: Page, who: string, route: string, size: string) {
     return spills || sliver
   }).slice(0, 4).map(el => `${el.tagName.toLowerCase()}.${el.className} “${el.textContent!.trim().slice(0, 40)}”`))
   for (const d of squeezed) findings.push({ route, size, kind: 'text', detail: d })
+  const old = await page.evaluate(() => [...document.querySelectorAll('select, details, input[type=date], input[type=time], input[type=number], input[type=month]')].map(e => e.outerHTML.slice(0, 90)))
+  for (const d of old.slice(0, 3)) findings.push({ route, size, kind: 'browser control', detail: d })
+  const shift = await page.evaluate(() => (window as unknown as { __cls?: number }).__cls ?? 0)
+  if (shift > 0.1) findings.push({ route, size, kind: 'jumps', detail: `things moved while loading (score ${shift.toFixed(2)})` })
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
   for (const v of axe.violations.filter(v => v.impact === 'serious' || v.impact === 'critical'))
     findings.push({ route, size, kind: `a11y:${v.id}`, detail: `${v.help} — ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}` })
 }
+
+/** Adds up how much a page moves by itself while it loads. */
+const watchShift = (page: Page) => page.addInitScript(() => {
+  const w = window as unknown as { __cls: number }; w.__cls = 0
+  new PerformanceObserver(l => { for (const e of l.getEntries() as unknown as { value: number; hadRecentInput: boolean }[]) if (!e.hadRecentInput) w.__cls += e.value }).observe({ type: 'layout-shift', buffered: true })
+})
 
 test.describe.configure({ mode: 'serial' })
 
@@ -61,10 +71,11 @@ test('sweep: admin with data', async ({ page, browser }) => {
   await t.lead.call('POST', '/projects', { name: 'International partner onboarding and compliance', goal: 'Launch with ten partners', color: '#8DE5BE', leadMemberId: t.lead.me.memberId, memberIds: [], createChat: true })
   const chat = (await t.lead.call<any[]>('GET', '/conversations'))[0]
   for (let i = 1; i <= 12; i++) await t.lead.call('POST', `/conversations/${chat.id}/messages`, { body: `Update ${i}: the settlement file from the partner has arrived and I am checking it now.` })
+  await watchShift(page)
   await signInUI(page, t.emails.lead)
   for (const r of ROUTES) await visit(page, 'lead', r, 'desktop')
   const phone = await (await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, storageState: await page.context().storageState() })).newPage()
-  await phone.goto('/'); await phone.locator('header.hdr').waitFor()
+  await watchShift(phone); await phone.goto('/'); await phone.locator('header.hdr').waitFor()
   for (const r of [...ROUTES, `/tasks/${t.task.id}`, `/messages?c=${chat.id}`, `/tasks?project=${t.project.id}`]) await visit(phone, 'lead', r, 'phone')
   const guest = await (await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })).newPage()
   for (const r of ['/sign-in', '/sign-up']) await visit(guest, 'guest', r, 'phone')
@@ -75,8 +86,9 @@ test('sweep: brand-new empty workspace', async ({ page }) => {
   test.setTimeout(300_000)
   const email = uniqueEmail('empty')
   await Api.signUp(email, 'Empty Owner', 'Empty Co')
+  await watchShift(page)
   await signInUI(page, email)
-  for (const r of ['/', '/my-work', '/tasks', '/board', '/time', '/messages', '/report', '/notifications', '/leave', '/org']) await visit(page, 'empty', r, 'desktop')
+  for (const r of ['/', '/my-work', '/projects', '/tasks', '/board', '/calendar', '/time', '/messages', '/report', '/notifications', '/leave', '/org']) await visit(page, 'empty', r, 'desktop')
 })
 
 test.afterAll(() => {

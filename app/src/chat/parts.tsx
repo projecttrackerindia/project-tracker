@@ -15,6 +15,11 @@ const EMOJI: [string, string][] = [
   ['Celebrate', '🎉 🎊 🥳 🎂 🎁 🏆 🥇 🎈 🪔 🎆 🎇 ✨ 🌙 🎄 🪁 🥁 🌸 🌺 🌼 🇮🇳'],
   ['Food and breaks', '☕ 🍵 🥤 🍰 🍪 🍫 🍕 🍔 🌮 🍛 🍚 🥘 🍎 🥭 🍌 🌴 🏖️ 🏏 ⚽ 🎬 🎧 ☀️ 🌧️ 🌈'],
 ]
+export const EmojiGrid = ({ onPick }: { onPick: (e: string) => void }) => <>{EMOJI.map(([title, set]) => <div key={title}><h3>{title}</h3><div className="emoji-grid">{set.split(' ').map(e => <button key={e} type="button" aria-label={e} onClick={() => onPick(e)}>{e}</button>)}</div></div>)}</>
+export const SmileIcon = ({ s = 20 }: { s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8.5 14q3.5 4 7 0M9 9.5h.01M15 9.5h.01" /></svg>
+/** A chat with several people that isn't tied to a project. */
+export const GroupIcon = ({ s = 20 }: { s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5" /><path d="M2.5 19.5c1-3.6 3.5-5.3 6.500-5.300s5.500 1.700 6.500 5.300M15.500 5.300a3.500 3.500 0 0 1 0 6.400M17.500 14.600c2 .7 3.300 2.300 4 4.900" /></svg>
+
 export function EmojiStickerPanel({ today, festival, onEmoji, onSticker, onClose }: { today: string; festival?: string | null; onEmoji: (e: string) => void; onSticker: (s: string) => void; onClose: () => void }) {
   const [tab, setTab] = useState<'emoji' | 'today' | 'all' | 'fest'>('emoji')
   const ref = useRef<HTMLDivElement>(null)
@@ -30,7 +35,7 @@ export function EmojiStickerPanel({ today, festival, onEmoji, onSticker, onClose
       <div className="chips">{([['emoji', 'Emoji'], ['today', "Today's stickers"], ['fest', 'Festivals'], ['all', 'All stickers']] as const).map(([k, l]) =>
         <button key={k} type="button" className={'chip' + (tab === k ? ' on' : '')} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</div>
       <div className="emoji-scroll" tabIndex={0} role="region" aria-label="Choices">
-        {tab === 'emoji' ? EMOJI.map(([title, set]) => <div key={title}><h3>{title}</h3><div className="emoji-grid">{set.split(' ').map(e => <button key={e} type="button" aria-label={e} onClick={() => onEmoji(e)}>{e}</button>)}</div></div>)
+        {tab === 'emoji' ? <EmojiGrid onPick={onEmoji} />
           : <><p className="small muted" style={{ margin: '4px 0 8px' }}>{tab === 'today' ? 'A new set every day, the same for your whole team.' : tab === 'fest' ? 'One for every festival. Point at one to see it move.' : 'Tap one to send it.'}</p>
             <div className={'sticker-grid' + (tab === 'fest' ? ' fest' : '')}>{list.map(s => <button key={s} type="button" aria-label={`Send sticker: ${stickerLabel(s)}`} onClick={() => onSticker(s)}><Sticker name={s} size={96} /></button>)}</div></>}
       </div>
@@ -67,7 +72,8 @@ function Picture({ a }: { a: Attachment }) {
     getBytes(`/attachments/${a.id}`).then(b => { if (live) { url = URL.createObjectURL(new Blob([b], { type: IMAGE_TYPES[extOf(a.name)] })); setSrc(url) } }).catch(() => {})
     return () => { live = false; if (url) URL.revokeObjectURL(url) }
   }, [a.id, a.name])
-  return src ? <img src={src} alt={a.name} /> : <span className="skeleton" style={{ width: 200, height: 130, minHeight: 0, display: 'block' }} />
+  // One height before and after loading, so the chat never moves when a picture arrives. Tiny pictures aren't blown up.
+  return src ? <img src={src} alt={a.name} onLoad={e => e.currentTarget.classList.toggle('tiny', e.currentTarget.naturalHeight < 120)} /> : <span className="skeleton" />
 }
 
 export function FileCard({ a }: { a: Attachment }) {
@@ -158,7 +164,7 @@ export function CallDialog({ title, conversationId, onStarted, onClose }: { titl
     <Modal title={`Call ${title}`} onClose={onClose}>
       {!state ? <Loading rows={1} /> : <>
         {state.connected && <><button className="btn" disabled={busy} onClick={() => start()}><VideoIcon />{busy ? 'Starting…' : 'Start Google Meet'}</button>
-          <button className="link-btn small" onClick={() => run(async () => { await del('/meet'); setState({ ...state, connected: false }) }, 'Google disconnected.')}>Disconnect my Google account</button></>}
+          <button className="btn small ghost" onClick={() => run(async () => { await del('/meet'); setState({ ...state, connected: false }) }, 'Google disconnected.')}>Disconnect my Google account</button></>}
         {state.configured && !state.connected && <div className="card sand stack"><b>One-tap calls</b><span className="small muted">Connect Google once and the app makes the Meet link for you. It can only create meeting links: not read your mail, calendar or contacts.</span><button className="btn small" disabled={busy} onClick={connect}>Connect Google</button></div>}
         {!state.connected && <ol className="call-steps">
           <li><span>Open a new meeting in Google Meet.</span><a className="btn small ghost" href="https://meet.google.com/new" target="_blank" rel="noopener noreferrer"><VideoIcon s={16} />New meeting</a></li>

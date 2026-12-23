@@ -1,203 +1,363 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { api, patch, post, put } from '../api'
+import { api, patch, post } from '../api'
 import { useAi } from '../ai'
+import { DatePicker, Dot, Menu, MonthGrid, Popover, Select, useConfirm, type Option } from '../controls'
+import { addDays, changed, dueLabel, fmtDate, hrs, isAdmin, isLead, parseDate, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { EditProjectModal, projectOptions, useCreate, useMemberOptions } from '../popups'
 import { Page } from '../Shell'
-import { dueLabel, hrs, isAdmin, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory } from '../lib'
-import type { Project, Task, TaskStatus } from '../types'
-import { Avatar, Empty, ErrorState, Field, Icon, Loading, Modal, Pill } from '../ui'
+import type { Me, Project, Task, TaskStatus } from '../types'
+import { Avatar, Empty, ErrorState, Icon, Modal, Pill } from '../ui'
 
-const STATUSES: TaskStatus[] = ['ToDo', 'InProgress', 'InReview', 'Done']
-const STATUS_TONE: Record<TaskStatus, string> = { ToDo: 'sand', InProgress: 'lavender', InReview: 'yellow', Done: 'mint' }
+/* ---------------- Shared by the list, the board, projects and the task page ---------------- */
+export const STATUSES: TaskStatus[] = ['ToDo', 'InProgress', 'InReview', 'Done']
+export const STATUS_OPTIONS: Option[] = STATUSES.map(s => ({ value: s, label: STATUS_LABEL[s], icon: <span aria-hidden="true" className={`st-dot ${s}`} /> }))
 
-export function useTaskFilters() {
+export const mayManage = (p: Project, me: Me | null) => isAdmin(me) || p.leadMemberId === me?.memberId
+
+/** People to pick from: you first, "No one yet" on top. */
+export function useAssignees() {
+  const { me } = useAuth()
+  const all = useMemberOptions()
+  return useMemo<Option[]>(() => [
+    { value: '', label: 'No one yet', icon: <span className="no-one" aria-hidden="true"><Icon name="user" size={13} /></span> },
+    ...all.filter(o => o.value === me?.memberId).map(o => ({ ...o, label: `${o.label} (you)` })), ...all.filter(o => o.value !== me?.memberId)], [all, me])
+}
+
+/** Soonest first, undated last; finished work with the newest on top. */
+export const inOrder = (a: Task, b: Task) => a.status === 'Done' && b.status === 'Done'
+  ? (b.completedAt ?? '').localeCompare(a.completedAt ?? '')
+  : (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.sortOrder - b.sortOrder
+
+export function useTaskFilters(view: 'list' | 'board' = 'list') {
   const [params, setParams] = useSearchParams()
-  const set = (k: string, v: string | null) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }) }
-  const query = new URLSearchParams()
-  if (params.get('project')) query.set('projectId', params.get('project')!)
-  if (params.get('assignee')) query.set('assigneeId', params.get('assignee')!)
-  if (params.get('mine')) query.set('mine', 'true')
-  if (params.get('overdue')) query.set('overdue', 'true')
-  if (params.get('dueThisWeek')) query.set('dueThisWeek', 'true')
-  if (params.get('status')) query.set('status', params.get('status')!)
-  return { params, set, query: query.toString() }
+  const set = (x: Record<string, string | null>) => { const p = new URLSearchParams(params); for (const [k, v] of Object.entries(x)) if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }) }
+  const q = new URLSearchParams()
+  const on = ['mine', 'assignee', 'overdue', 'dueThisWeek', ...(view === 'list' ? ['status'] : [])].filter(k => params.get(k))
+  if (params.get('project')) q.set('projectId', params.get('project')!)
+  if (params.get('mine')) q.set('mine', 'true'); else if (params.get('assignee')) q.set('assigneeId', params.get('assignee')!)
+  if (params.get('overdue')) q.set('overdue', 'true')
+  if (params.get('dueThisWeek')) q.set('dueThisWeek', 'true')
+  if (view === 'list' && params.get('status')) q.set('status', params.get('status')!)
+  return { params, set, on, query: q.toString() }
 }
 
 export function FilterBar({ projects, view }: { projects: Project[]; view: 'list' | 'board' }) {
-  const { params, set } = useTaskFilters()
-  const { byId } = useDirectory()
-  const { me } = useAuth()
-  const assignee = byId(params.get('assignee'))
-  const keep = params.toString()
+  const { params, set, on } = useTaskFilters(view)
+  const people = useMemberOptions('Everyone')
+  const keep = params.toString(), project = params.get('project')
+  const flip = (k: string, off?: string) => <T,>(label: T) => (
+    <button type="button" className={'chip' + (params.get(k) ? ' on' : '')} aria-pressed={!!params.get(k)} onClick={() => set({ [k]: params.get(k) ? null : '1', ...(off ? { [off]: null } : {}) })}>{label as ReactNode}</button>)
+  // On phones it joins the row of filters, so it doesn't take a line of its own.
+  const group = (where: string) => view === 'list' && <Select small className={`group-by ${where}`} label="Group by" align="end" value={params.get('by') ?? 'status'} onChange={v => set({ by: v === 'status' ? null : v })}
+    options={[{ value: 'status', label: 'By status' }, { value: 'due', label: 'By due date' }, { value: 'person', label: 'By person' }, { value: 'project', label: 'By project' }]} />
   return (
-    <div className="spread">
-      <div className="chips" style={{ alignItems: 'center' }}>
-        <select className="select" style={{ width: 220, height: 40 }} aria-label="Project" value={params.get('project') ?? ''} onChange={e => set('project', e.target.value || null)}>
-          <option value="">All projects</option>
-          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <button className={'chip' + (params.get('mine') ? ' on' : '')} aria-pressed={!!params.get('mine')} onClick={() => set('mine', params.get('mine') ? null : '1')}>Only my tasks</button>
-        <button className={'chip' + (params.get('overdue') ? ' on' : '')} aria-pressed={!!params.get('overdue')} onClick={() => set('overdue', params.get('overdue') ? null : '1')}>Late</button>
-        <button className={'chip' + (params.get('dueThisWeek') ? ' on' : '')} aria-pressed={!!params.get('dueThisWeek')} onClick={() => set('dueThisWeek', params.get('dueThisWeek') ? null : '1')}>Due this week</button>
-        {view === 'list' && STATUSES.map(s => <button key={s} className={'chip' + (params.get('status') === s ? ' on' : '')} onClick={() => set('status', params.get('status') === s ? null : s)}>{STATUS_LABEL[s]}</button>)}
-        {assignee && <button className="chip on" onClick={() => set('assignee', null)}>{assignee.name} ✕</button>}
-      </div>
-      <div className="chips">
-        <Link to={`/tasks?${keep}`} className={'chip' + (view === 'list' ? ' on' : '')} style={{ textDecoration: 'none' }}><Icon name="list" size={14} /> List</Link>
-        <Link to={`/board?${keep}`} className={'chip' + (view === 'board' ? ' on' : '')} style={{ textDecoration: 'none' }}><Icon name="board" size={14} /> Board</Link>
-        {isLead(me) && params.get('project') && <ImportButton projectId={params.get('project')!} />}
+    <div className="work-bar">
+      <nav className="views" aria-label="Views">
+        <Link to={`/tasks?${keep}`} aria-current={view === 'list' ? 'page' : undefined}><Icon name="list" size={15} />List</Link>
+        <Link to={`/board?${keep}`} aria-current={view === 'board' ? 'page' : undefined}><Icon name="board" size={15} />Board</Link>
+        <Link to={`/calendar${project ? `?project=${project}` : ''}`}><Icon name="calendar" size={15} />Calendar</Link>
+      </nav>
+      {group('hide-phone')}
+      <div className="filters" role="group" aria-label="Filters">
+        <Select small label="Project" placeholder="Project" className={project ? 'on' : ''} value={project ?? ''} onChange={v => set({ project: v })} options={[{ value: '', label: 'All projects' }, ...projectOptions(projects)]} />
+        <Select small label="Person" className={params.get('assignee') && !params.get('mine') ? 'on' : ''} value={params.get('mine') ? '' : params.get('assignee') ?? ''} onChange={v => set({ assignee: v, mine: null })} options={people} />
+        {view === 'list' && <Select small label="Status" className={params.get('status') ? 'on' : ''} value={params.get('status') ?? ''} onChange={v => set({ status: v })} options={[{ value: '', label: 'Any status' }, ...STATUS_OPTIONS]} />}
+        {flip('mine', 'assignee')('Only mine')}{flip('overdue', 'dueThisWeek')('Late')}{flip('dueThisWeek', 'overdue')('Due this week')}
+        {on.length > 0 && <button type="button" className="clear-btn" onClick={() => set(Object.fromEntries(on.map(k => [k, null])))}><Icon name="x" size={14} />Clear</button>}
+        {group('phone-only')}
       </div>
     </div>
   )
 }
 
-function ImportButton({ projectId }: { projectId: string }) {
-  const [open, setOpen] = useState(false)
-  const [csv, setCsv] = useState('')
-  const [result, setResult] = useState<{ added: number; errors: string[] } | null>(null)
-  const { run, busy } = useAction()
+/* ---------------- A project at a glance ---------------- */
+export function healthOf(p: Project): { text: string; tone: string } {
+  if (p.openTasks + p.doneTasks === 0) return p.health === 'Late' ? { text: 'Late', tone: 'coral' } : { text: 'No tasks yet', tone: 'sand' }
+  if (p.openTasks === 0) return { text: 'All done', tone: 'mint' }
+  return p.health === 'Late' ? { text: 'Late', tone: 'coral' } : p.health === 'AtRisk' ? { text: 'At risk', tone: 'yellow' } : { text: 'On track', tone: 'mint' }
+}
+/** Share of the project's time that has passed, 0 to 100, or null without both dates. */
+function timePassed(p: Project) {
+  if (!p.startDate || !p.endDate) return null
+  const a = parseDate(p.startDate).getTime(), b = parseDate(p.endDate).getTime() + 86400000
+  return Math.round(Math.max(0, Math.min(1, (Date.now() - a) / (b - a))) * 100)
+}
+/** One line for the project: filled = work done, the mark = today. */
+export function Timeline({ p }: { p: Project }) {
+  const gone = timePassed(p), tone = p.openTasks === 0 ? 'mint' : p.health === 'Late' ? 'coral' : p.health === 'AtRisk' ? 'yellow' : 'mint'
+  const words = `${p.progress}% of the work is done${gone === null ? '' : `, ${gone}% of the time has passed`}`
+  return (
+    <div className="tline" title={words}>
+      <div className="tline-bar" role="img" aria-label={words}><span className={tone} style={{ width: `${p.progress}%` }} />{gone !== null && <i style={{ left: `${gone}%` }} />}</div>
+      <div className="tline-text"><span>{p.startDate ? fmtDate(p.startDate) : 'No start'}</span><b>{p.progress}% done</b><span>{p.endDate ? fmtDate(p.endDate) : 'No finish'}</span></div>
+    </div>
+  )
+}
+export function Hours({ p }: { p: Project }) {
+  const part = p.hoursBudget ? Math.min(100, (p.loggedHours / p.hoursBudget) * 100) : 0
+  return (
+    <div className="tline">
+      <div className="tline-bar" aria-hidden="true"><span className={p.hoursBudget && p.loggedHours > p.hoursBudget ? 'coral' : p.budgetWarning ? 'yellow' : 'lavender'} style={{ width: `${part}%` }} /></div>
+      <div className="tline-text"><span><b>{hrs(p.loggedHours)}</b> logged</span><span>{p.hoursBudget ? `of ${hrs(p.hoursBudget)}` : 'No budget'}</span></div>
+    </div>
+  )
+}
+export function Team({ p, max = 5 }: { p: Project; max?: number }) {
+  const { byId } = useDirectory()
+  const team = [...new Set([...(p.leadMemberId ? [p.leadMemberId] : []), ...p.memberIds])].map(byId).filter(m => m && m.status !== 'Removed')
+  return <span className="avatars" role="img" aria-label={`Team: ${team.map(m => m!.name).join(', ') || 'no one yet'}`}>
+    {team.slice(0, team.length > max ? max - 1 : max).map(m => <Avatar key={m!.id} name={m!.name} color={m!.avatarColor} size={30} />)}
+    {team.length > max && <span className="avatar more" title={team.slice(max - 1).map(m => m!.name).join(', ')}>+{team.length - max + 1}</span>}</span>
+}
+
+/** Dates, work, hours and people of one project, the same above its list and its board. */
+export function ProjectStrip({ project: p }: { project?: Project }) {
+  const { byId } = useDirectory()
+  if (!p) return <div className="strip skeleton" aria-busy="true" aria-label="Loading" />
+  const health = healthOf(p)
+  return (
+    <section className="strip" aria-label="Project summary">
+      <div><span className="strip-label">Health</span><span className="strip-line"><Pill tone={health.tone === 'sand' ? 'outline' : health.tone}>{health.text}</Pill><span className="small">{p.openTasks} open · {p.doneTasks} done</span></span></div>
+      <div><span className="strip-label">Dates and work</span><Timeline p={p} /></div>
+      <div><span className="strip-label">Hours</span><Hours p={p} /></div>
+      <div><span className="strip-label">Team{byId(p.leadMemberId) && ` · led by ${byId(p.leadMemberId)!.name}`}</span><Team p={p} max={6} /></div>
+    </section>
+  )
+}
+
+/** Everything one can do with a project. `here` leaves out the view one is already on. */
+export function ProjectMenu({ project: p, here, className = 'round-btn' }: { project: Project; here?: 'list' | 'board'; className?: string }) {
+  const { me } = useAuth()
+  const { on: assistant } = useAi()
+  const { run } = useAction()
+  const confirm = useConfirm()
+  const nav = useNavigate()
+  const [open, setOpen] = useState<'edit' | 'import' | null>(null)
+  const archive = async () => {
+    if (!await confirm({ title: `Archive “${p.name}”?`, body: 'It leaves your lists, but its tasks and hours are kept. You can bring it back from Projects, under Archived.', confirm: 'Archive' })) return
+    run(async () => { await post(`/projects/${p.id}/archive`); if (here) nav('/projects'); changed() }, 'Project archived.')
+  }
   return <>
-    <button className="chip" onClick={() => { setOpen(true); setResult(null) }}><Icon name="upload" size={14} /> Import</button>
-    {open && <Modal title="Import tasks from a spreadsheet" onClose={() => setOpen(false)}
-      footer={<><button className="btn ghost" onClick={() => setOpen(false)}>Close</button>
-        <button className="btn" disabled={busy || !csv} onClick={() => run(async () => setResult(await api<{ added: number; errors: string[] }>(`/projects/${projectId}/import`, { method: 'POST', json: { csv } })))}>Import</button></>}>
-      <p className="muted" style={{ margin: 0 }}>In Excel or Google Sheets, use these columns: <b>Title, Assignee email, Due date, Estimate hours, Priority</b>. Then choose File → Download → CSV and pick the file here.</p>
-      <input type="file" accept=".csv,text/csv" aria-label="CSV file" onChange={async e => { const f = e.target.files?.[0]; if (f) setCsv(await f.text()) }} />
-      {csv && <p className="small muted" style={{ margin: 0 }}>{csv.split(/\r?\n/).filter(Boolean).length} rows ready.</p>}
-      {result && <div className="card mint"><b>{result.added} tasks added.</b>{result.errors.map((e, i) => <div key={i} className="small">{e}</div>)}</div>}
-    </Modal>}
+    <Menu className={className} button={<Icon name="more" />} label={here ? 'More for this project' : `More for ${p.name}`} items={[
+      here !== 'list' && { label: here ? 'Task list' : 'Open tasks', icon: 'list', to: `/tasks?project=${p.id}` },
+      here !== 'board' && { label: 'Board', icon: 'board', to: `/board?project=${p.id}` },
+      { label: 'Calendar', icon: 'calendar', to: `/calendar?project=${p.id}` },
+      { label: 'Project chat', icon: 'chat', to: `/messages?p=${p.id}` },
+      assistant && isLead(me) && { label: 'Plan with the assistant', icon: 'spark', to: `/assistant?do=plan&project=${p.id}` },
+      isLead(me) && { label: 'Import tasks', icon: 'upload', onClick: () => setOpen('import') },
+      mayManage(p, me) && { label: 'Edit project', icon: 'edit', onClick: () => setOpen('edit') },
+      mayManage(p, me) && { label: 'Archive', icon: 'archive', onClick: archive },
+    ]} />
+    {open === 'edit' && <EditProjectModal project={p} onClose={() => setOpen(null)} />}
+    {open === 'import' && <ImportModal project={p} onClose={() => setOpen(null)} />}
   </>
 }
 
+function ImportModal({ project, onClose }: { project: Project; onClose: () => void }) {
+  const [file, setFile] = useState<{ name: string; csv: string; rows: number } | null>(null)
+  const [over, setOver] = useState(false)
+  const [result, setResult] = useState<{ added: number; errors: string[] } | null>(null)
+  const { run, busy } = useAction()
+  const toast = useToast()
+  const take = async (f?: File) => {
+    if (!f) return
+    if (!/\.csv$/i.test(f.name) && f.type !== 'text/csv') return toast('Choose a CSV file. In Excel or Google Sheets, save or download the sheet as CSV first.', true)
+    const csv = await f.text(), lines = csv.split(/\r?\n/).filter(l => l.replace(/[,\s"]/g, ''))
+    setResult(null); setFile({ name: f.name, csv, rows: lines.length - (/^\uFEFF?"?title\b/i.test(lines[0] ?? '') ? 1 : 0) })
+  }
+  const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]) }
+  const sample = () => {
+    const url = URL.createObjectURL(new Blob(['Title,Assignee email,Due date,Estimate hours,Priority\nWrite release notes,,31/12/2026,3,Normal\n'], { type: 'text/csv' }))
+    Object.assign(document.createElement('a'), { href: url, download: 'tasks-sample.csv' }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  return (
+    <Modal title="Import tasks" onClose={onClose} footer={result
+      ? <><button type="button" className="btn ghost" onClick={() => { setFile(null); setResult(null) }}>Import another file</button><button type="button" className="btn" onClick={onClose}>Done</button></>
+      : <><button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn" disabled={busy || !file?.rows} onClick={() => run(async () => { setResult(await api<{ added: number; errors: string[] }>(`/projects/${project.id}/import`, { method: 'POST', json: { csv: file!.csv } })); changed() })}>{busy ? 'Importing' : file?.rows ? `Import ${file.rows} task${file.rows === 1 ? '' : 's'}` : 'Import'}</button></>}>
+      <p className="muted flat">Add many tasks to {project.name} from a spreadsheet saved as CSV, with these columns in this order: <b>Title, Assignee email, Due date, Estimate hours, Priority</b>. Only the title is needed. <button type="button" className="link-btn" onClick={sample}>Download a sample</button></p>
+      {result ? <div className="card mint import-result" role="status"><b>{result.added} task{result.added === 1 ? '' : 's'} added.</b>{result.errors.map((e, i) => <div key={i} className="small">{e}</div>)}</div>
+        : <label className={'drop' + (over ? ' over' : '') + (file ? ' has' : '')} onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={drop}>
+          <input type="file" accept=".csv,text/csv" aria-label="CSV file" className="sr-only" onChange={e => { take(e.target.files?.[0]); e.target.value = '' }} />
+          <span className="drop-icon"><Icon name={file ? 'check' : 'upload'} size={22} /></span>
+          <b>{file ? file.name : 'Drop your CSV file here'}</b>
+          <span className="small muted">{file ? (file.rows ? `${file.rows} row${file.rows === 1 ? '' : 's'} ready. Click to choose another file.` : 'No tasks found in this file. Click to choose another.') : 'or click to choose it from your computer'}</span>
+        </label>}
+    </Modal>
+  )
+}
+
+/** The header is the same on the list and the board, so switching between them moves nothing. */
+export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null, tasks: Task[] | null) {
+  const { params } = useTaskFilters(view)
+  const create = useCreate()
+  const id = params.get('project')
+  const project = id ? projects?.find(p => p.id === id) : undefined
+  const missing = !!id && !!projects && !project
+  const header = {
+    ...(id ? { back: { to: '/projects', label: 'Projects' } } : { eyebrow: 'All projects' }),
+    title: missing ? 'Project not found' : id ? project?.name : 'Tasks',
+    subtitle: id ? <span className="goal">{missing ? '\u00a0' : project ? project.goal || 'No goal written yet' : '\u00a0'}</span>
+      : tasks ? `${tasks.filter(t => t.status !== 'Done').length} open · ${tasks.filter(t => t.isLate).length} late` : '\u00a0',
+    actions: missing ? undefined : <>
+      <button type="button" className="btn light" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />New task</button>
+      {project && <Link to={`/messages?p=${project.id}&call=1`} className="btn on-dark-ghost">Call team</Link>}
+      {project && <ProjectMenu project={project} here={view} className="icon-btn big" />}</>,
+  }
+  return { id, project, missing, header }
+}
+export const ProjectMissing = () => <Empty title="This project isn't in your list" action={<div className="chips"><Link to="/projects" className="btn">All projects</Link><Link to="/projects?show=archived" className="btn ghost">See archived</Link></div>}>It may have been archived. Its tasks and hours are kept.</Empty>
+
+/* ---------------- The list ---------------- */
+interface Group { key: string; name: string; icon?: ReactNode; items: Task[] }
+function groupTasks(tasks: Task[], by: string, name: (id: string | null) => string): Group[] {
+  const make = (key: string, title: string, items: Task[], icon?: ReactNode): Group => ({ key, name: title, icon, items: [...items].sort(inOrder) })
+  if (by === 'project' || by === 'person') {
+    const map = new Map<string, Task[]>()
+    for (const t of tasks) { const k = (by === 'project' ? t.projectId : t.assigneeMemberId) ?? ''; map.set(k, [...(map.get(k) ?? []), t]) }
+    return [...map].map(([k, items]) => { const l = [...items].sort((a, b) => +(a.status === 'Done') - +(b.status === 'Done') || inOrder(a, b))
+      return { key: k || 'none', name: by === 'project' ? items[0].projectName : k ? name(k) : 'No one yet', items: l, icon: by === 'project' ? <Dot color={items[0].projectColor} /> : undefined } })
+      .sort((a, b) => +(a.key === 'none') - +(b.key === 'none') || a.name.localeCompare(b.name))
+  }
+  if (by === 'due') {
+    const today = todayIso(), week = addDays(today, 7), open = tasks.filter(t => t.status !== 'Done')
+    return [
+      make('late', 'Late', open.filter(t => t.dueDate && t.dueDate < today)), make('today', 'Today', open.filter(t => t.dueDate === today)),
+      make('week', 'Next 7 days', open.filter(t => t.dueDate && t.dueDate > today && t.dueDate <= week)), make('later', 'Later', open.filter(t => t.dueDate && t.dueDate > week)),
+      make('undated', 'No due date', open.filter(t => !t.dueDate)), make('Done', 'Done', tasks.filter(t => t.status === 'Done')),
+    ].filter(g => g.items.length)
+  }
+  return STATUSES.map(s => make(s, STATUS_LABEL[s], tasks.filter(t => t.status === s), <span aria-hidden="true" className={`st-dot ${s}`} />)).filter(g => g.items.length)
+}
+
 export default function Tasks() {
-  const { query, params } = useTaskFilters()
+  const { query, params, on, set } = useTaskFilters('list')
   const { me } = useAuth()
   const { on: assistant } = useAi()
   const { byId } = useDirectory()
-  const { data: tasks, setData, error, loading, reload } = useData<Task[]>(`/tasks?${query}`)
+  const { data: tasks, setData, error, reload } = useData<Task[]>(`/tasks?${query}`)
   const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
   const { run } = useAction()
-  const project = projects?.find(p => p.id === params.get('project'))
+  const toast = useToast()
+  const create = useCreate()
+  const people = useAssignees()
+  const [shut, setShut] = useState<Record<string, boolean>>({})
+  const [fresh, setFresh] = useState('')
+  const { id, project, missing, header } = useWorkHeader('list', projects, tasks)
+  const by = params.get('by') ?? 'status'
+  const groups = useMemo(() => groupTasks(tasks ?? [], by, k => byId(k)?.name ?? 'Someone who left'), [tasks, by, byId])
 
-  const groups = useMemo(() => STATUSES.map(s => ({ s, items: (tasks ?? []).filter(t => t.status === s) })).filter(g => g.items.length), [tasks])
-  const late = (tasks ?? []).filter(t => t.isLate).length
-
-  const setStatus = (t: Task, status: TaskStatus) => run(async () => {
-    const updated = await patch<Task>(`/tasks/${t.id}`, { status })
-    setData(list => list?.map(x => (x.id === t.id ? updated : x)) ?? null)
+  /** Shows the change at once and puts it back if the server says no. */
+  const change = (t: Task, body: Record<string, unknown>, look: Partial<Task>, said?: string) => run(async () => {
+    const swap = (x: Task) => setData(l => l?.map(y => (y.id === t.id ? x : y)) ?? null)
+    swap({ ...t, ...look })
+    try { swap(await patch<Task>(`/tasks/${t.id}`, body)) } catch (e) { swap(t); throw e }
+    if (body.status) reloadProjects()
+    if (said) toast(said, false, { label: 'Open', to: `/tasks/${t.id}` })
   })
+  const setStatus = (t: Task, status: TaskStatus) => change(t, { status }, { status, ...(status === 'Done' ? { isLate: false, completedAt: new Date().toISOString() } : {}) }, status === 'Done' ? 'Marked done.' : undefined)
 
   return (
-    <Page eyebrow={project ? project.key : 'Tasks'} title={project ? project.name : params.get('mine') ? 'Your tasks' : 'All tasks'}
-      subtitle={tasks ? `${tasks.filter(t => t.status !== 'Done').length} open · ${late} late` : ' '}
-      actions={<>
-        <Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn light"><Icon name="plus" />New task</Link>
-        {project && (isAdmin(me) || project.leadMemberId === me?.memberId) && <ProjectActions project={project} onChanged={reloadProjects} />}
-        {project && <Link to={`/messages?p=${project.id}&call=1`} className="btn on-dark-ghost">Call team</Link>}
-        {!project && isLead(me) && <ArchivedProjects onChanged={reloadProjects} />}
-      </>} compact>
-      <FilterBar projects={projects ?? []} view="list" />
-      {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} mine={!!params.get('mine')} onAdded={t => setData(l => [t, ...(l ?? [])])} />}
-      {loading && !tasks ? <Loading /> : error ? <ErrorState error={error} retry={reload} /> : tasks!.length === 0 ? (
-        <Empty title={query ? 'No tasks match these filters' : 'No tasks yet'}
-          action={<div className="chips"><Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn"><Icon name="plus" />Add a task</Link>
-            {assistant && project && query === `projectId=${project.id}` && <Link to={`/assistant?do=plan&project=${project.id}`} className="btn ghost">Plan it with the assistant</Link>}</div>}>
-          {query ? 'Try removing a filter.' : 'Tasks are the pieces of work in a project. Give each one an owner and a due date.'}
-        </Empty>
-      ) : groups.map(g => (
-        <section key={g.s} className="panel" aria-label={STATUS_LABEL[g.s]}>
-          <div className="spread"><h2 style={{ fontSize: 20 }}>{STATUS_LABEL[g.s]} <span className="muted" style={{ fontWeight: 500 }}>{g.items.length}</span></h2></div>
-          {g.items.map(t => {
-            const due = dueLabel(t); const who = byId(t.assigneeMemberId)
-            return (
-              <div key={t.id} className="list-row task-line">
-                <input type="checkbox" aria-label={`Mark ${t.title} done`} checked={t.status === 'Done'} style={{ width: 20, height: 20 }}
-                  onChange={e => setStatus(t, e.target.checked ? 'Done' : 'ToDo')} disabled={!isLead(me) && t.assigneeMemberId !== me?.memberId} />
-                <Link to={`/tasks/${t.id}`} style={{ textDecoration: 'none', minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</div>
-                  <div className="small muted"><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: t.projectColor, marginRight: 6 }} />{t.key} · {t.projectName}
-                    {t.checklistTotal > 0 && ` · ${t.checklistDone}/${t.checklistTotal}`}{t.loggedHours > 0 && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}</div>
-                </Link>
-                <span className="task-pills">{t.priority === 'High' && <Pill tone="coral">High</Pill>}<Pill tone={due.tone}>{due.text}</Pill></span>
-                {who ? <Avatar name={who.name} color={who.avatarColor} /> : <span className="avatar" style={{ width: 32, height: 32, border: '1px dashed #bbb' }} title="No one assigned" />}
-              </div>
-            )
-          })}
-        </section>
-      ))}
-      <p className="small muted hide-phone">Tip: press <kbd>/</kbd> to search from anywhere.</p>
+    <Page {...header}>
+      {missing ? <ProjectMissing /> : <>
+        {id && <ProjectStrip project={project} />}
+        <FilterBar projects={projects ?? []} view="list" />
+        {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} assignee={params.get('mine') ? me?.memberId : params.get('assignee') ?? undefined}
+          onAdded={t => { setData(l => [...(l ?? []), t]); setFresh(t.id); reloadProjects() }} />}
+        {!tasks ? (error ? <ErrorState error={error} retry={reload} /> : <ListWait />) : tasks.length === 0 ? (
+          projects?.length === 0 ? <Empty title="Start with a project" action={isLead(me) && <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button>}>
+            {isLead(me) ? 'Tasks live inside projects. Create the first one, then add its tasks.' : 'There are no projects yet. Ask a lead or admin to create one.'}</Empty>
+            : on.length ? <Empty title="No tasks match" action={<button type="button" className="btn" onClick={() => set(Object.fromEntries(on.map(k => [k, null])))}>Clear filters</button>}>Nothing here with these filters on.</Empty>
+              : <Empty title="No tasks yet" action={<div className="chips"><button type="button" className="btn" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />Add a task</button>
+                {assistant && project && <Link to={`/assistant?do=plan&project=${project.id}`} className="btn ghost">Plan it with the assistant</Link>}</div>}>
+                Tasks are the pieces of work in a project. Give each one an owner and a due date.</Empty>
+        ) : groups.map(g => {
+          const closed = shut[g.key] ?? (g.key === 'Done' && g.items.length > 5 && groups.length > 1)
+          return (
+            <section key={g.key} className={'group' + (closed ? ' closed' : '')} aria-label={g.name}>
+              <h2><button type="button" className="group-head" aria-expanded={!closed} onClick={() => setShut(s => ({ ...s, [g.key]: !closed }))}>
+                {g.icon}<span className="group-name">{g.name}</span><span className="group-n">{g.items.length}</span><Icon name="down" size={17} /></button></h2>
+              {!closed && <ul className="tl">{g.items.map(t => <Row key={t.id} t={t} fresh={t.id === fresh} can={t.canEdit} people={people} showProject={!id} who={byId(t.assigneeMemberId)?.name}
+                onStatus={s => setStatus(t, s)} onWho={v => change(t, v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })}
+                onDue={d => change(t, d ? { dueDate: d } : { clearDueDate: true }, { dueDate: d || null, isLate: !!d && d < todayIso() })} />)}</ul>}
+            </section>
+          )
+        })}
+      </>}
     </Page>
   )
 }
 
-export { STATUSES, STATUS_TONE }
-
-function ArchivedProjects({ onChanged }: { onChanged: () => void }) {
-  const [open, setOpen] = useState(false)
-  const { data, reload } = useData<Project[]>(open ? '/projects?archived=true' : null)
-  const { me } = useAuth()
-  const { run, busy } = useAction()
-  return <>
-    <button className="btn on-dark-ghost" onClick={() => setOpen(true)}>Archived</button>
-    {open && <Modal title="Archived projects" onClose={() => setOpen(false)}>
-      {!data ? <Loading rows={2} /> : data.length === 0 ? <p className="muted" style={{ margin: 0 }}>Nothing archived. Archived projects keep their tasks and hours.</p> : data.map(p => (
-        <div key={p.id} className="card spread" style={{ border: '1px solid var(--line)' }}>
-          <span><b>{p.name}</b> <span className="small muted">· {p.openTasks + p.doneTasks} tasks · {hrs(p.loggedHours)}</span></span>
-          {(isAdmin(me) || p.leadMemberId === me?.memberId) && <button className="btn small ghost" disabled={busy}
-            onClick={() => run(async () => { await post(`/projects/${p.id}/archive?restore=true`); reload(); onChanged() }, `${p.name} is back.`)}>Restore</button>}
-        </div>))}
-    </Modal>}
-  </>
-}
-
-/** Type a title and press Enter: the fastest way to capture work. */
-function QuickAdd({ projects, projectId, mine, onAdded }: { projects: Project[]; projectId?: string; mine: boolean; onAdded: (t: Task) => void }) {
-  const { me } = useAuth()
-  const [title, setTitle] = useState('')
-  const [pid, setPid] = useState(projectId ?? projects[0]?.id ?? '')
-  const { run, busy } = useAction()
-  const target = projectId ?? pid
+function Row({ t, can, people, who, showProject, fresh, onStatus, onWho, onDue }: {
+  t: Task; can: boolean; people: Option[]; who?: string; showProject: boolean; fresh: boolean; onStatus: (s: TaskStatus) => void; onWho: (id: string) => void; onDue: (d: string) => void
+}) {
+  const at = people.find(o => o.value === (t.assigneeMemberId ?? ''))
   return (
-    <form className="card" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', border: '1px dashed #cfcfc8' }}
-      onSubmit={e => { e.preventDefault(); if (!title.trim()) return
-        run(async () => { onAdded(await post<Task>('/tasks', { projectId: target, title: title.trim(), assigneeMemberId: mine ? me?.memberId : null })); setTitle('') }, 'Task added.') }}>
-      <Icon name="plus" />
-      <input className="input" style={{ flex: '1 1 260px', border: 0, height: 40, paddingLeft: 0 }} value={title} onChange={e => setTitle(e.target.value)}
-        placeholder={mine ? 'Add a task for yourself and press Enter' : 'Add a task and press Enter'} aria-label="Quick add a task" maxLength={200} />
-      {!projectId && <select className="select" style={{ width: 200, height: 40 }} value={pid} onChange={e => setPid(e.target.value)} aria-label="Project for the new task">
-        {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}
-      <button className="btn small" disabled={busy || !title.trim()}>Add</button>
-    </form>
+    <li className={'tl-row' + (t.status === 'Done' ? ' done' : '') + (fresh ? ' fresh' : '')}>
+      <input type="checkbox" aria-label={`Mark ${t.title} done`} checked={t.status === 'Done'} disabled={!can} onChange={e => onStatus(e.target.checked ? 'Done' : 'ToDo')} />
+      <Link to={`/tasks/${t.id}`} className="tl-title"><span title={t.title}>{t.title}</span>
+        <small>{showProject && <Dot color={t.projectColor} />}{t.key}{showProject && <> · {t.projectName}</>}{t.loggedHours > 0 && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}</small></Link>
+      <div className="tl-meta">
+        <span className="tl-check">{t.checklistTotal > 0 && <span title={`${t.checklistDone} of ${t.checklistTotal} steps done`}><Icon name="check" size={14} />{t.checklistDone}/{t.checklistTotal}</span>}</span>
+        <span className="tl-pri">{t.priority === 'High' ? <Pill tone="outline">High</Pill> : t.priority === 'Low' ? <span className="small muted">Low</span> : null}</span>
+        {can ? <Select className="pick" label={`Status of ${t.title}`} value={t.status} options={STATUS_OPTIONS} onChange={v => onStatus(v as TaskStatus)} />
+          : <span className="pick still"><span className={`st-dot ${t.status}`} />{STATUS_LABEL[t.status]}</span>}
+        <DuePick t={t} can={can} onChange={onDue} />
+        {can ? <Select className="pick-who" align="end" label={`Assignee of ${t.title}`} value={t.assigneeMemberId ?? ''} options={people} onChange={onWho} />
+          : <span className="pick-who" title={who ?? 'No one yet'}>{at?.icon ?? people[0].icon}</span>}
+      </div>
+    </li>
   )
 }
 
-function ProjectActions({ project, onChanged }: { project: Project; onChanged: () => void }) {
+/** The due pill of a row: click it to choose another day. */
+export function DuePick({ t, can, onChange }: { t: Task; can: boolean; onChange: (d: string) => void }) {
+  const btn = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  const { run, busy } = useAction()
-  const nav = useNavigate()
-  const { members } = useDirectory()
-  const [v, setV] = useState({ name: project.name, goal: project.goal, startDate: project.startDate ?? '', endDate: project.endDate ?? '', hoursBudget: project.hoursBudget?.toString() ?? '', leadMemberId: project.leadMemberId ?? '' })
+  const due = dueLabel(t), text = t.status === 'Done' && t.dueDate ? fmtDate(t.dueDate) : t.dueDate ? due.text : 'No date', tone = t.dueDate ? (t.status === 'Done' ? 'sand' : due.tone) : 'none'
+  if (!can) return <span className="due-pick"><span className={`pill ${tone}`}>{text}</span></span>
+  const pick = (d: string) => { setOpen(false); btn.current?.focus(); if (d !== (t.dueDate ?? '')) onChange(d) }
+  const min = t.startDate ?? undefined, today = todayIso(), monday = addDays(today, ((8 - parseDate(today).getDay()) % 7) || 7)
   return <>
-    <button className="btn on-dark-ghost" onClick={() => setOpen(true)}>Edit project</button>
-    {open && <Modal title="Edit project" onClose={() => setOpen(false)} footer={<>
-      <button className="btn ghost" style={{ marginRight: 'auto' }} disabled={busy} onClick={() => {
-        if (confirm(`Archive “${project.name}”? It disappears from lists, but its tasks and hours are kept.`))
-          run(async () => { await post(`/projects/${project.id}/archive`); onChanged(); nav('/tasks') }, 'Project archived.')
-      }}>Archive</button>
-      <button className="btn ghost" onClick={() => setOpen(false)}>Cancel</button>
-      <button className="btn" disabled={busy || !v.name.trim()} onClick={() => run(async () => {
-        await put(`/projects/${project.id}`, { ...v, memberIds: project.memberIds, color: project.color, startDate: v.startDate || null, endDate: v.endDate || null, hoursBudget: v.hoursBudget ? Number(v.hoursBudget) : null, leadMemberId: v.leadMemberId || null })
-        onChanged(); setOpen(false)
-      }, 'Project saved.')}>Save</button></>}>
-      <Field label="Project name">{id => <input id={id} className="input" value={v.name} onChange={e => setV({ ...v, name: e.target.value })} maxLength={120} />}</Field>
-      <Field label="Goal">{id => <textarea id={id} className="textarea" value={v.goal} onChange={e => setV({ ...v, goal: e.target.value })} maxLength={300} />}</Field>
-      <div className="form-grid">
-        <Field label="Start">{id => <input id={id} type="date" className="input" value={v.startDate} onChange={e => setV({ ...v, startDate: e.target.value })} />}</Field>
-        <Field label="Finish by">{id => <input id={id} type="date" className="input" value={v.endDate} min={v.startDate || undefined} onChange={e => setV({ ...v, endDate: e.target.value })} />}</Field>
-        <Field label="Hours budget">{id => <input id={id} type="number" min="1" className="input" value={v.hoursBudget} onChange={e => setV({ ...v, hoursBudget: e.target.value })} />}</Field>
-        <Field label="Lead">{id => <select id={id} className="select" value={v.leadMemberId} onChange={e => setV({ ...v, leadMemberId: e.target.value })}>{members.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}</Field>
-      </div>
-    </Modal>}
+    <button ref={btn} type="button" className="due-pick" aria-haspopup="dialog" aria-expanded={open} aria-label={`Due date of ${t.title}: ${text}`} onClick={() => setOpen(o => !o)}><span className={`pill ${tone}`}>{text}</span></button>
+    {open && <Popover anchor={btn} onClose={() => setOpen(false)} width={312} align="end" label="Choose a due date">
+      <MonthGrid value={t.dueDate ?? ''} onPick={pick} min={min} from={min} autoFocus />
+      <div className="mini-quick">{([['Today', today], ['Tomorrow', addDays(today, 1)], ['Next Monday', monday]] as const).filter(([, d]) => !min || d >= min).map(([n, d]) => <button key={n} type="button" className="chip small" onClick={() => pick(d)}>{n}</button>)}
+        {t.dueDate && <button type="button" className="chip small" onClick={() => pick('')}>No date</button>}</div>
+    </Popover>}
   </>
 }
 
+/** Grey rows in the shape of the list. */
+function ListWait() {
+  return <div className="group" aria-busy="true" aria-label="Loading"><div className="wait-head" /><div className="tl">{Array.from({ length: 6 }, (_, i) => <div key={i} className="tl-row"><i className="wait" style={{ width: 22, height: 22 }} /><i className="wait" style={{ width: `${34 + ((i * 17) % 30)}%` }} /></div>)}</div></div>
+}
+
+/** Type a title and press Enter: the fastest way to capture work. The box is ready for the next one at once. */
+function QuickAdd({ projects, projectId, assignee, onAdded }: { projects: Project[]; projectId?: string; assignee?: string; onAdded: (t: Task) => void }) {
+  const [title, setTitle] = useState('')
+  const [pid, setPid] = useState(projects[0].id)
+  const [due, setDue] = useState('')
+  const box = useRef<HTMLInputElement>(null)
+  const { run } = useAction()
+  const toast = useToast()
+  const target = projectId ?? (projects.some(p => p.id === pid) ? pid : projects[0].id)
+  const add = () => {
+    const text = title.trim(); box.current?.focus(); if (!text) return
+    setTitle('')
+    run(async () => {
+      try { const t = await post<Task>('/tasks', { projectId: target, title: text, assigneeMemberId: assignee ?? null, dueDate: due || null }); onAdded(t); toast('Task added.', false, { label: 'Open', to: `/tasks/${t.id}` }) }
+      catch (e) { setTitle(x => x || text); throw e }
+    })
+  }
+  return (
+    <form className={'quick-add' + (projectId ? ' one' : '')} onSubmit={e => { e.preventDefault(); add() }}>
+      <Icon name="plus" />
+      <input ref={box} value={title} onChange={e => setTitle(e.target.value)} placeholder="Add a task and press Enter" aria-label="Quick add a task" maxLength={200} enterKeyHint="done" />
+      {!projectId && <Select small label="Project for the new task" value={target} onChange={setPid} options={projectOptions(projects)} />}
+      <DatePicker small label="Due date for the new task" placeholder="Due date" value={due} onChange={setDue} />
+      <button className="btn small" disabled={!title.trim()}>Add</button>
+    </form>
+  )
+}

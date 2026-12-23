@@ -26,6 +26,7 @@ export interface Task {
   status: TaskStatus; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null
   estimateHours: number | null; loggedHours: number; checklistDone: number; checklistTotal: number; isLate: boolean
   daysLate: number; sortOrder: number; completedAt: string | null
+  createdByMemberId: string; /** The server's own rule: assignee, creator, project lead, leads and admins. */ canEdit: boolean
 }
 export interface ChecklistItem { id: string; text: string; done: boolean; sortOrder: number }
 export interface Comment { id: string; authorMemberId: string; body: string; createdAt: string }
@@ -37,7 +38,9 @@ export interface TaskDetail {
 }
 
 export interface Timer { taskId: string; taskTitle: string; projectName: string; startedAt: string }
-export interface WeekRow { taskId: string | null; title: string; projectName: string; projectColor: string; perDay: number[]; total: number }
+/** One logged entry; day 0 is Monday. Only sent for your own week. */
+export interface WeekEntry { id: string; day: number; hours: number; source: 'Timer' | 'Manual'; note: string; projectId: string | null }
+export interface WeekRow { taskId: string | null; title: string; projectName: string; projectColor: string; perDay: number[]; total: number; entries: WeekEntry[] }
 export interface MyWeek {
   weekStart: string; rows: WeekRow[]; dayTotals: number[]; total: number; expected: number; daysAway: number
   timerHours: number; manualHours: number; timesheetStatus: 'Draft' | 'Submitted' | 'Approved' | 'Returned'
@@ -46,6 +49,7 @@ export interface MyWeek {
 export interface TeamRow {
   memberId: string; perDay: number[]; total: number; expected: number; daysAway: number; overtime: boolean
   utilization: number; tasksDone: number; timesheetStatus: string; timesheetId: string | null
+  canRemind: boolean; remindedToday: boolean
 }
 
 export interface Leave {
@@ -89,7 +93,7 @@ export interface Dashboard {
   overdue: Task[]; dueThisWeek: number; nextDue: string | null; hours: number; capacity: number; done: number; doneDiff: number
   projects: Project[]
   team: { memberId: string; name: string; working: string | null; timerRunning: boolean; hours: number; expected: number; overtime: boolean; openTasks: number }[]
-  needs: { kind: string; tone: 'coral' | 'yellow' | 'mint'; text: string; action: string; link: string }[]
+  needs: { kind: string; tone: 'coral' | 'yellow' | 'mint'; text: string; action: string; link: string; /** People who can be reminded now. */ remind?: string[] }[]
 }
 
 export interface MyWork {

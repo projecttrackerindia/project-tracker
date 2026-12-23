@@ -1,41 +1,63 @@
-import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, post } from '../api'
 import { afterSignIn, useAuth } from '../lib'
 import type { Session } from '../types'
 import { Field, Icon, Logo } from '../ui'
 
 type Mode = 'signin' | 'signup'
+interface Carried { email?: string; error?: string }
+const WAIT = 30 // seconds before another code can be asked for
+
+/** Six boxes to look at, one input underneath: typing, pasting and filling in the code from an email all work as in any text box. */
+function CodeInput({ id, value, onChange, bad }: { id: string; value: string; onChange: (v: string) => void; bad: boolean }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [on, setOn] = useState(false)
+  const toEnd = () => { const n = input.current?.value.length ?? 0; input.current?.setSelectionRange(n, n) }
+  return <div className={'code-boxes' + (on ? ' on' : '') + (bad ? ' bad' : '')}>
+    {/* No maxLength: it would cut a pasted "123 456" before the space is taken out. */}
+    <input ref={input} id={id} inputMode="numeric" autoComplete="one-time-code" value={value} aria-invalid={bad || undefined} autoFocus required
+      onChange={e => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))} onFocus={() => { setOn(true); toEnd() }} onBlur={() => setOn(false)} onClick={toEnd} />
+    {Array.from({ length: 6 }, (_, i) => <span key={i} aria-hidden="true" className={i === Math.min(value.length, 5) ? 'next' : ''}>{value[i] ?? ''}</span>)}
+  </div>
+}
 
 export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
   const [params] = useSearchParams()
-  const invited = params.has('email')
-  const [mode, setMode] = useState<Mode>(initial)
+  const loc = useLocation(), nav = useNavigate()
+  const carried = (loc.state ?? {}) as Carried
+  const mode = initial
+  const invited = params.has('email') && mode === 'signin'
   const [step, setStep] = useState<'details' | 'code'>('details')
-  const [email, setEmail] = useState(params.get('email') ?? '')
+  const [email, setEmail] = useState(carried.email ?? params.get('email') ?? '')
   const [name, setName] = useState('')
   const [team, setTeam] = useState('')
   const [terms, setTerms] = useState(false)
   const [code, setCode] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(carried.error ?? '')
   const [busy, setBusy] = useState(false)
+  const [wait, setWait] = useState(0)
+  const [sentAgain, setSentAgain] = useState(false)
   const { signedIn } = useAuth()
+  useEffect(() => { document.title = `${mode === 'signup' ? 'Create account' : 'Sign in'} · Project Tracker` }, [mode])
+  useEffect(() => { if (wait <= 0) return; const t = setTimeout(() => setWait(w => w - 1), 1000); return () => clearTimeout(t) }, [wait])
 
-  const sendCode = async (e?: React.FormEvent) => {
-    e?.preventDefault(); setError('')
+  const say = (e: unknown) => setError(e instanceof ApiError ? e.message : 'Network problem. Check your connection.')
+  const sendCode = async (e?: FormEvent) => {
+    e?.preventDefault(); setError(''); setSentAgain(false)
     if (mode === 'signup' && (!name.trim() || !team.trim())) return setError('Add your name and your team or company name.')
     if (mode === 'signup' && !terms) return setError('Please accept the Terms and Privacy policy to continue.')
     setBusy(true)
-    try { await post('/auth/start', { email }); setStep('code'); setCode('') }
-    catch (err) { setError(err instanceof ApiError ? err.message : 'Network problem. Check your connection.') }
+    try { await post('/auth/start', { email: email.trim() }); setStep('code'); setCode(''); setWait(WAIT); setSentAgain(!e) }
+    catch (err) { say(err) }
     finally { setBusy(false) }
   }
 
-  const verify = async (e: React.FormEvent) => {
-    e.preventDefault(); setError(''); setBusy(true)
+  const verify = async (e: FormEvent) => {
+    e.preventDefault(); setError(''); setSentAgain(false); setBusy(true)
     try {
       const s = await post<Session>('/auth/verify', {
-        email, code, acceptTerms: mode === 'signup' ? terms : false,
+        email: email.trim(), code, acceptTerms: mode === 'signup' ? terms : false,
         name: mode === 'signup' || invited ? name || undefined : undefined, workspaceName: mode === 'signup' ? team : undefined,
       })
       const next = params.get('next')
@@ -43,67 +65,56 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
       signedIn(s)
     } catch (err) {
       if (err instanceof ApiError && err.code === 'NO_ACCOUNT') {
-        setMode('signup'); setStep('details'); setError("There's no account for this email yet. Add your name and team to create one.")
-      } else setError(err instanceof ApiError ? err.message : 'Network problem. Check your connection.')
+        const text = "There's no account for this email yet. Add your name and team to create one."
+        setStep('details'); setError(text); nav('/sign-up', { state: { email, error: text } satisfies Carried })
+      } else { say(err); setCode('') }
     } finally { setBusy(false) }
   }
 
+  const other = mode === 'signin' ? { text: 'New to Project Tracker?', to: '/sign-up', label: 'Create account' } : { text: 'Already have an account?', to: '/sign-in', label: 'Sign in' }
   return (
-    <div style={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))' }}>
-      <section className="hdr" style={{ borderRadius: '0 0 36px 36px', justifyContent: 'space-between', minHeight: 320 }}>
-        <div className="brand"><Logo size={38} /><span className="brand-name">Project Tracker</span></div>
-        <div className="hero-text" style={{ position: 'relative' }}>
-          <h1 style={{ fontSize: 'clamp(34px, 5vw, 56px)', fontWeight: 800, letterSpacing: '-0.045em', lineHeight: 1.02 }}>
-            Know who's doing what,<br />and who needs help.
-          </h1>
-          <p style={{ margin: 0, color: 'var(--muted-on-dark)', fontSize: 17 }}>Projects, hours and a weekly report, built for Indian teams.</p>
-          <div className="chips" style={{ marginTop: 8 }}>
-            {['Data stored in India', 'Messages encrypted when stored', 'No screen or keystroke tracking'].map(t =>
-              <span key={t} className="pill" style={{ background: 'var(--ink-3)', color: '#e5e5e5', fontWeight: 500 }}><Icon name="shield" size={14} />{t}</span>)}
-          </div>
+    <div className="auth">
+      <section className="auth-side">
+        <Link to="/sign-in" className="brand" aria-label="Project Tracker"><Logo size={38} /><span className="brand-name">Project Tracker</span></Link>
+        <div className="auth-demo" aria-hidden="true">
+          <div className="lavender"><small>This week</small><b>32.5h</b><span className="auth-bars">{[62, 88, 74, 95, 48].map((h, i) => <i key={i} style={{ height: `${h}%` }} />)}</span></div>
+          <div className="mint"><small>Done</small><b>14</b><span>tasks, 3 more than last week</span></div>
+          <div className="yellow"><small>Due soon</small><b>5</b><span>next on Friday</span></div>
         </div>
+        <div className="auth-pitch"><h1>Know who's doing what, and who needs help.</h1>
+          <p>Projects, hours and a weekly report, built for Indian teams.</p>
+          <ul><li><Icon name="check" size={16} />Data stored in India</li><li><Icon name="check" size={16} />Messages encrypted when stored</li><li><Icon name="check" size={16} />No screen or keystroke tracking</li></ul></div>
       </section>
 
-      <main id="main" style={{ display: 'grid', placeItems: 'center', padding: '40px 20px' }}>
-        <div style={{ width: 'min(440px, 100%)', display: 'flex', flexDirection: 'column', gap: 22 }}>
-          <div className="chips" role="tablist">
-            <button role="tab" aria-selected={mode === 'signin'} className={'chip' + (mode === 'signin' ? ' on' : '')} onClick={() => { setMode('signin'); setStep('details'); setError('') }}>Sign in</button>
-            <button role="tab" aria-selected={mode === 'signup'} className={'chip' + (mode === 'signup' ? ' on' : '')} onClick={() => { setMode('signup'); setStep('details'); setError('') }}>Create account</button>
-          </div>
-
+      <main id="main" className="auth-main">
+        <div className="auth-box">
           {step === 'details' ? (
-            <form className="stack" style={{ gap: 16 }} onSubmit={sendCode}>
-              <h2 style={{ fontSize: 34, fontWeight: 800 }}>{mode === 'signin' ? (invited ? 'Join your team' : 'Welcome back') : 'Start free'}</h2>
-              <p className="muted" style={{ margin: 0 }}>No password to remember. We'll email you a 6-digit code.</p>
-              {mode === 'signup' && <Field label="Your name">{id => <input id={id} className="input" value={name} onChange={e => setName(e.target.value)} autoComplete="name" required />}</Field>}
-              <Field label="Work email">{id => <input id={id} className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required autoFocus />}</Field>
+            <form onSubmit={sendCode}>
+              <div><h2>{mode === 'signin' ? (invited ? 'Join your team' : 'Welcome back') : 'Start free'}</h2>
+                <p className="muted">We'll email you a 6-digit code to {mode === 'signin' ? 'sign in' : 'get started'}.</p></div>
+              {error && <p className="auth-error" role="alert"><Icon name="alert" size={17} />{error}</p>}
+              {mode === 'signup' && <Field label="Your name">{id => <input id={id} className="input" value={name} onChange={e => setName(e.target.value)} autoComplete="name" required autoFocus />}</Field>}
+              <Field label="Work email">{id => <input id={id} className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required autoFocus={mode === 'signin'} placeholder="you@company.in" />}</Field>
               {mode === 'signup' && <Field label="Team or company name" hint="You can change this later.">{id => <input id={id} className="input" value={team} onChange={e => setTeam(e.target.value)} autoComplete="organization" required />}</Field>}
-              {mode === 'signup' && (
-                <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14 }}>
-                  <input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} style={{ marginTop: 3, width: 18, height: 18 }} />
-                  <span>I agree to the <Link to="/legal/terms" target="_blank">Terms</Link> and <Link to="/legal/privacy" target="_blank">Privacy policy</Link>. My team's data is stored in India and is never sold.</span>
-                </label>
-              )}
-              {error && <p className="err" role="alert" style={{ margin: 0, color: '#b3261e' }}>{error}</p>}
+              {mode === 'signup' && <label className="check auth-terms"><input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} />
+                <span>I agree to the <Link to="/legal/terms" target="_blank">Terms</Link> and <Link to="/legal/privacy" target="_blank">Privacy policy</Link>. My team's data is stored in India and is never sold.</span></label>}
               <button className="btn" disabled={busy}>{busy ? 'Sending…' : 'Email me a code'}</button>
             </form>
           ) : (
-            <form className="stack" style={{ gap: 16 }} onSubmit={verify}>
-              <h2 style={{ fontSize: 34, fontWeight: 800 }}>Check your email</h2>
-              <p className="muted" style={{ margin: 0 }}>We sent a code to <strong style={{ color: 'var(--ink)' }}>{email}</strong>. It works for 10 minutes.</p>
-              <Field label="6-digit code">{id =>
-                <input id={id} className="input code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="\d{6}"
-                  value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} autoFocus required />}</Field>
-              {invited && mode === 'signin' && <Field label="Your name" hint="How your team will see you.">{id => <input id={id} className="input" value={name} onChange={e => setName(e.target.value)} autoComplete="name" />}</Field>}
-              {error && <p role="alert" style={{ margin: 0, color: '#b3261e' }}>{error}</p>}
+            <form onSubmit={verify}>
+              <div><button type="button" className="auth-back" onClick={() => { setStep('details'); setError('') }}><Icon name="back" size={15} />Use a different email</button>
+                <h2>Check your email</h2>
+                <p className="muted">We sent a code to <strong>{email}</strong>. It works for 10 minutes.</p></div>
+              <div className="code-field"><Field label="6-digit code">{id => <CodeInput id={id} value={code} onChange={v => { setCode(v); if (error) setError('') }} bad={!!error} />}</Field>
+                {/* Always the same height, so an error or note never pushes the button down. */}
+                <div className="code-note">{error ? <span className="err" role="alert">{error}</span> : <span className="muted" role={sentAgain ? 'status' : undefined}>{sentAgain ? 'A new code is on its way. Use the newest one.' : "Can't find it? Look in spam too."}</span>}</div></div>
+              {invited && <Field label="Your name" hint="How your team will see you.">{id => <input id={id} className="input" value={name} onChange={e => setName(e.target.value)} autoComplete="name" />}</Field>}
               <button className="btn" disabled={busy || code.length !== 6}>{busy ? 'Checking…' : mode === 'signup' ? 'Create my workspace' : 'Sign in'}</button>
-              <div className="spread small">
-                <button type="button" className="link-btn" onClick={() => setStep('details')}>Use a different email</button>
-                <button type="button" className="link-btn" onClick={() => sendCode()} disabled={busy}>Send a new code</button>
-              </div>
+              <button type="button" className="auth-again" onClick={() => sendCode()} disabled={busy || wait > 0}>{wait > 0 ? <>Send a new code in <span>0:{String(wait).padStart(2, '0')}</span></> : 'Send a new code'}</button>
             </form>
           )}
-          <p className="small muted" style={{ margin: 0 }}>Single sign-on with Google or your company account is coming soon.</p>
+          <p className="auth-other">{other.text} <Link to={other.to} onClick={() => { setStep('details'); setError('') }}>{other.label}</Link></p>
+          <p className="small muted auth-foot">Single sign-on with Google or your company account is coming soon.</p>
         </div>
       </main>
     </div>

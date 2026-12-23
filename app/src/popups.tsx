@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { post, put } from './api'
 import { useAi } from './ai'
 import { Checkbox, DatePicker, Dot, NumberField, Segmented, Select } from './controls'
-import { changed, isLead, useAction, useAuth, useData, useDirectory, useToast } from './lib'
+import { changed, isLead, STATUS_LABEL, useAction, useAuth, useData, useDirectory, useToast } from './lib'
 import type { Priority, Project, Task } from './types'
 import { Avatar, Empty, Field, Icon, Loading, Modal } from './ui'
 
@@ -89,8 +89,9 @@ export function NewTaskModal({ start, onClose, onNeedProject }: { start: Partial
       <span style={{ flex: 1 }} />
       <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
       <button className="btn" form="task-form" disabled={busy}>Create task</button></>}>
+      {start.status && start.status !== 'ToDo' && <p className="muted flat">It goes straight to <b>{STATUS_LABEL[start.status]}</b>.</p>}
       <TaskForm key={round} initial={last} projects={projects} onSubmit={v => run(async () => {
-        const t = await post<Task>('/tasks', v)
+        const t = await post<Task>('/tasks', { ...v, status: start.status })
         changed(); toast('Task created.', false, { label: 'Open', to: `/tasks/${t.id}` })
         if (more) { setLast({ projectId: v.projectId, assigneeMemberId: v.assigneeMemberId, startDate: v.startDate, dueDate: v.dueDate }); setRound(r => r + 1) } else onClose()
       })} />

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Domain;
@@ -54,6 +55,10 @@ public static partial class PeopleEndpoints
     private static async Task<Workspace> WsAsync(AppDbContext db, CurrentMember me, CancellationToken ct) =>
         await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
 
+    /// <summary>True when the text has @ and the person's first name. Used by chat and task comments.</summary>
+    internal static bool Mentions(string text, string name) =>
+        name.Split(' ')[0] is { Length: > 0 } first && text.Contains("@" + first, StringComparison.OrdinalIgnoreCase);
+
     public static decimal WorkingDays(Workspace ws, LeaveRequest l, IEnumerable<Holiday> holidays, Guid? officeId)
     {
         var days = WorkCalendar.Days(l.StartDate, l.EndDate)
@@ -66,15 +71,29 @@ public static partial class PeopleEndpoints
         var g = app.MapGroup("/api").RequireAuthorization("member");
 
         // ---------- Leave ----------
-        g.MapGet("/leave", async (int year, int month, CurrentMember me, AppDbContext db, ApprovalRouter router, IFieldCipher cipher, CancellationToken ct) =>
+        // One month (year and month), or any range of up to 13 months (from and to). A range also has your own declined requests.
+        g.MapGet("/leave", async (int? year, int? month, [FromQuery(Name = "from")] DateOnly? rangeFrom, [FromQuery(Name = "to")] DateOnly? rangeTo, CurrentMember me, AppDbContext db, ApprovalRouter router, IFieldCipher cipher, CancellationToken ct) =>
         {
             var ws = await WsAsync(db, me, ct);
-            var from = new DateOnly(Math.Clamp(year, 2000, 2100), Math.Clamp(month, 1, 12), 1);
-            var to = from.AddMonths(1).AddDays(-1);
+            DateOnly from, to;
+            var range = rangeFrom is not null || rangeTo is not null;
+            if (range)
+            {
+                if (rangeFrom is not { Year: >= 2000 and <= 2100 } a || rangeTo is not { } b || b < a) return Refs.Invalid("to", "Pick a start and an end date.");
+                if (b >= a.AddMonths(13)) return Refs.Invalid("to", "Ask for up to 13 months at a time.");
+                (from, to) = (a, b);
+            }
+            else
+            {
+                if (year is null || month is null) return Refs.Invalid("month", "Pick a month.");
+                from = new DateOnly(Math.Clamp(year.Value, 2000, 2100), Math.Clamp(month.Value, 1, 12), 1);
+                to = from.AddMonths(1).AddDays(-1);
+            }
             var members = await db.Members.AsNoTracking().ToDictionaryAsync(m => m.Id, ct);
             var holidays = await db.Holidays.AsNoTracking().Where(h => h.Date >= from.AddDays(-7) && h.Date <= to.AddDays(7)).ToListAsync(ct);
             var rows = await db.LeaveRequests.AsNoTracking()
-                .Where(l => l.StartDate <= to && l.EndDate >= from && l.Status != LeaveStatus.Cancelled && l.Status != LeaveStatus.Declined)
+                .Where(l => l.StartDate <= to && l.EndDate >= from && l.Status != LeaveStatus.Cancelled
+                    && (l.Status != LeaveStatus.Declined || range && l.MemberId == me.Id))
                 .OrderBy(l => l.StartDate).ToListAsync(ct);
             var list = new List<LeaveDto>();
             foreach (var l in rows)
@@ -110,7 +129,7 @@ public static partial class PeopleEndpoints
             };
             var name = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
             if (approver.Id == me.Id) { l.Status = LeaveStatus.Approved; l.DecidedAt = DateTimeOffset.UtcNow; }
-            else await notify.NotifyAsync(approver.Id, "approve-leave", $"{name} asked for {type switch { LeaveType.Sick => "sick leave", LeaveType.HalfDay => "a half day", LeaveType.WorkFromHome => "to work from home", _ => "leave" }}",
+            else await notify.NotifyAsync(approver.Id, "approve-leave", $"{name} asked {type switch { LeaveType.Sick => "for sick leave", LeaveType.HalfDay => "for a half day", LeaveType.WorkFromHome => "to work from home", _ => "for leave" }}",
                 $"{req.StartDate:ddd d MMM}{(req.EndDate != req.StartDate ? $" – {req.EndDate:ddd d MMM}" : "")}", "/leave", email: true, ct: ct);
             db.LeaveRequests.Add(l);
             audit.Log(me.UserId, "leave.requested", "LeaveRequest", l.Id);
@@ -245,8 +264,7 @@ public static partial class PeopleEndpoints
             var title = conv.Kind == ConversationKind.Project ? (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? "a project") : "a direct message";
             foreach (var p in people.Where(p => p.Id != me.Id))
             {
-                var first = p.User!.Name.Split(' ')[0];
-                if (body.Contains("@" + first, StringComparison.OrdinalIgnoreCase) || conv.Kind == ConversationKind.Direct)
+                if (Mentions(body, p.User!.Name) || conv.Kind == ConversationKind.Direct)
                     await notify.NotifyAsync(p.Id, conv.Kind == ConversationKind.Direct ? "message" : "mention",
                         conv.Kind == ConversationKind.Direct ? $"{author} sent you a message" : $"{author} mentioned you in {title}", "", $"/messages?c={id}", ct: ct);
             }

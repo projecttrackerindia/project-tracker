@@ -29,7 +29,7 @@ const Settings = lazy(() => import('./pages/Settings'))
 const Admin = lazy(() => import('./pages/Admin'))
 const Paused = lazy(() => import('./pages/Static').then(m => ({ default: m.Paused })))
 const OrgChart = lazy(() => import('./pages/Org').then(m => ({ default: m.OrgChart })))
-const Holidays = lazy(() => import('./pages/Org').then(m => ({ default: m.Holidays })))
+const Holidays = lazy(() => import('./pages/Holidays'))
 const Help = lazy(() => import('./pages/Static').then(m => ({ default: m.Help })))
 const Legal = lazy(() => import('./pages/Static').then(m => ({ default: m.Legal })))
 const NotFound = lazy(() => import('./pages/Static').then(m => ({ default: m.NotFound })))
@@ -89,6 +89,7 @@ export default function App() {
                 <Route path="calendar" element={<Calendar />} />
                 <Route path="time" element={<Time />} />
                 <Route path="time/review" element={<TimesheetReview />} />
+                <Route path="time/review/:id" element={<TimesheetReview />} />
                 <Route path="messages" element={<Messages />} />
                 <Route path="messages/:id" element={<OldChatLink />} />
                 <Route path="meet/connected" element={<MeetConnected />} />

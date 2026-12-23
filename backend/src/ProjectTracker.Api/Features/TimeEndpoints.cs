@@ -9,15 +9,18 @@ namespace ProjectTracker.Api.Features;
 
 public record StartTimerRequest(Guid TaskId);
 public record TimerDto(Guid TaskId, string TaskTitle, string ProjectName, DateTimeOffset StartedAt);
-public record ManualTimeRequest(Guid? TaskId, DateOnly Date, decimal Hours, string? Note);
+public record ManualTimeRequest(Guid? TaskId, DateOnly Date, decimal Hours, string? Note, Guid? ProjectId = null);
 public record WeekRequest(DateOnly WeekStart);
+public record RemindRequest(DateOnly WeekStart, Guid[]? MemberIds);
 public record ReviewRequest(string? Note);
-public record WeekRow(Guid? TaskId, string Title, string ProjectName, string ProjectColor, decimal[] PerDay, decimal Total);
+/// <summary>One logged entry behind a cell of the week. Day is 0 for Monday. Only in your own week.</summary>
+public record WeekEntry(Guid Id, int Day, decimal Hours, string Source, string Note, Guid? ProjectId);
+public record WeekRow(Guid? TaskId, string Title, string ProjectName, string ProjectColor, decimal[] PerDay, decimal Total, IEnumerable<WeekEntry> Entries);
 public record MyWeekDto(DateOnly WeekStart, IEnumerable<WeekRow> Rows, decimal[] DayTotals, decimal Total, decimal Expected,
     decimal DaysAway, decimal TimerHours, decimal ManualHours, string TimesheetStatus, Guid? TimesheetId, string ReviewNote,
     bool Locked, IEnumerable<object> ByProject);
 public record TeamRow(Guid MemberId, decimal[] PerDay, decimal Total, decimal Expected, decimal DaysAway, bool Overtime,
-    int Utilization, int TasksDone, string TimesheetStatus, Guid? TimesheetId);
+    int Utilization, int TasksDone, string TimesheetStatus, Guid? TimesheetId, bool CanRemind, bool RemindedToday);
 
 public static class TimeEndpoints
 {
@@ -52,6 +55,33 @@ public static class TimeEndpoints
         db.TimeEntries.Add(entry);
         return entry;
     }
+
+    /// <summary>
+    /// Who this lead or admin can remind now: people they may approve, with hours expected in this or last week and no timesheet
+    /// sent for it. Today holds everyone already reminded about that week today, by a person or by the automatic reminder.
+    /// </summary>
+    internal static async Task<(HashSet<Guid> Due, HashSet<Guid> Today)> RemindersAsync(AppDbContext db, Workspace ws, CurrentMember me, DateOnly start,
+        HoursCalculator hours, TimeProvider clock, CancellationToken ct)
+    {
+        var today = WorkCalendar.Today(ws, clock);
+        var thisWeek = WorkCalendar.WeekStart(today);
+        if (!me.IsLeadOrAbove || (start != thisWeek && start != thisWeek.AddDays(-7))) return ([], []);
+        var all = await db.Members.AsNoTracking().ToListAsync(ct);
+        var mine = ApprovalRouter.CanApprove(me.Member!, all);
+        var sent = await db.Timesheets.Where(s => s.WeekStart == start && (s.Status == TimesheetStatus.Submitted || s.Status == TimesheetStatus.Approved)).Select(s => s.MemberId).ToListAsync(ct);
+        var missing = all.Where(m => m.Status == MemberStatus.Active && mine.Contains(m.Id) && !sent.Contains(m.Id)).ToList();
+        var week = await hours.WeekAsync(ws, missing, start, ct);
+
+        var link = ReminderLink(start);
+        var since = clock.GetUtcNow().AddHours(-36);
+        var reminded = (await db.Notifications.AsNoTracking().Where(n => n.Kind == "timesheet-reminder" && n.CreatedAt > since
+                    && (n.Link == link || (start == thisWeek && n.Link == "/my-work")))
+                .Select(n => new { n.RecipientMemberId, n.CreatedAt }).ToListAsync(ct))
+            .Where(n => WorkCalendar.LocalDate(ws, n.CreatedAt) == today).Select(n => n.RecipientMemberId).ToHashSet();
+        return (missing.Where(m => week[m.Id].Expected > 0 && !reminded.Contains(m.Id)).Select(m => m.Id).ToHashSet(), reminded);
+    }
+
+    internal static string ReminderLink(DateOnly weekStart) => $"/time?week={weekStart:yyyy-MM-dd}";
 
     public static void Map(WebApplication app)
     {
@@ -100,6 +130,11 @@ public static class TimeEndpoints
                 projectId = await db.Tasks.Where(t => t.Id == tid).Select(t => (Guid?)t.ProjectId).FirstOrDefaultAsync(ct);
                 if (projectId is null) return Results.NotFound();
             }
+            else if (req.ProjectId is { } pid)
+            {
+                if (!await db.Projects.AnyAsync(p => p.Id == pid, ct)) return Results.NotFound();
+                projectId = pid;
+            }
             var e = new TimeEntry { MemberId = me.Id, TaskId = req.TaskId, ProjectId = projectId, Date = req.Date,
                 Minutes = (int)Math.Round(req.Hours * 60), Note = Validation.Clean(req.Note, 300), Source = TimeSource.Manual };
             db.TimeEntries.Add(e);
@@ -140,7 +175,9 @@ public static class TimeEndpoints
                 perDay = perDay.Select(x => Math.Round(x, 2)).ToArray();
                 var t = grp.Key is { } id ? tasks.GetValueOrDefault(id) : null;
                 var p = t?.Project ?? (grp.First().ProjectId is { } pid ? projects.GetValueOrDefault(pid) : null);
-                return new WeekRow(grp.Key, t?.Title ?? "Other work", p?.Name ?? "No project", p?.Color ?? "#E6E6E2", perDay, perDay.Sum());
+                return new WeekRow(grp.Key, t?.Title ?? "Other work", p?.Name ?? "No project", p?.Color ?? "#E6E6E2", perDay, perDay.Sum(),
+                    target.Id != me.Id ? [] : grp.OrderBy(e => e.Date).ThenBy(e => e.CreatedAt)
+                        .Select(e => new WeekEntry(e.Id, e.Date.DayNumber - start.DayNumber, Math.Round(e.Minutes / 60m, 2), e.Source.ToString(), e.Note, e.ProjectId)).ToList());
             }).OrderByDescending(r => r.Total).ToList();
 
             var week = (await hours.WeekAsync(ws, [target], start, ct))[target.Id];
@@ -148,8 +185,8 @@ public static class TimeEndpoints
             var byProject = rows.GroupBy(r => (r.ProjectName, r.ProjectColor))
                 .Select(x => (object)new { name = x.Key.ProjectName, color = x.Key.ProjectColor, hours = x.Sum(r => r.Total) });
             return Results.Ok(new MyWeekDto(start, rows, week.PerDay, week.Logged, week.Expected, week.DaysAway,
-                Math.Round(entries.Where(e => e.Source == TimeSource.Timer).Sum(e => e.Minutes) / 60m, 1),
-                Math.Round(entries.Where(e => e.Source == TimeSource.Manual).Sum(e => e.Minutes) / 60m, 1),
+                Math.Round(entries.Where(e => e.Source == TimeSource.Timer).Sum(e => e.Minutes) / 60m, 2),
+                Math.Round(entries.Where(e => e.Source == TimeSource.Manual).Sum(e => e.Minutes) / 60m, 2),
                 (sheet?.Status ?? TimesheetStatus.Draft).ToString(), sheet?.Id, sheet?.ReviewNote ?? "",
                 sheet?.Status is TimesheetStatus.Submitted or TimesheetStatus.Approved, byProject));
         });
@@ -168,12 +205,14 @@ public static class TimeEndpoints
                 .Where(t => t.AssigneeMemberId != null && ids.Contains(t.AssigneeMemberId.Value) && t.CompletedAt >= new DateTimeOffset(from, TimeSpan.Zero) && t.CompletedAt < new DateTimeOffset(to, TimeSpan.Zero))
                 .GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
             var sheets = await db.Timesheets.AsNoTracking().Where(s => s.WeekStart == start && ids.Contains(s.MemberId)).ToDictionaryAsync(s => s.MemberId, ct);
+            var remind = await RemindersAsync(db, ws, me, start, hours, clock, ct);
             var rows = visible.Select(m =>
             {
                 var w = week[m.Id];
                 var s = sheets.GetValueOrDefault(m.Id);
                 return new TeamRow(m.Id, w.PerDay, w.Logged, w.Expected, w.DaysAway, w.Overtime, (int)Math.Round(w.Utilization * 100),
-                    doneCounts.GetValueOrDefault(m.Id), (s?.Status ?? TimesheetStatus.Draft).ToString(), s?.Id);
+                    doneCounts.GetValueOrDefault(m.Id), (s?.Status ?? TimesheetStatus.Draft).ToString(), s?.Id,
+                    remind.Due.Contains(m.Id), remind.Today.Contains(m.Id));
             }).OrderByDescending(r => r.Total).ToList();
             return Results.Ok(new
             {
@@ -225,13 +264,37 @@ public static class TimeEndpoints
             else
             {
                 sheet.Status = TimesheetStatus.Submitted;
-                await notify.NotifyAsync(approver.Id, "approve-timesheet", $"{name} sent their timesheet: {Math.Round(minutes / 60m, 1)} hours",
+                await notify.NotifyAsync(approver.Id, "approve-timesheet", $"{name} sent their timesheet: {minutes / 60m:0.##} hours",
                     $"Week of {start:d MMM}", $"/time/review/{sheet.Id}", email: true, ct: ct);
             }
             audit.Log(me.UserId, "timesheet.submitted", "Timesheet", sheet.Id);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { sheet.Id, status = sheet.Status.ToString(), reviewer = approver.Id });
         });
+
+        // A gentle nudge to people who haven't sent this or last week's timesheet: at most one a day about the same week.
+        g.MapPost("/timesheets/remind", async (RemindRequest req, CurrentMember me, AppDbContext db, HoursCalculator hours, Notifier notify, Audit audit,
+            TimeProvider clock, CancellationToken ct) =>
+        {
+            if (!me.IsLeadOrAbove) return Results.Problem("Only leads and admins can send reminders.", statusCode: 403);
+            var ws = await WsAsync(db, me, ct);
+            var start = WorkCalendar.WeekStart(req.WeekStart);
+            var thisWeek = WorkCalendar.WeekStart(WorkCalendar.Today(ws, clock));
+            if (start != thisWeek && start != thisWeek.AddDays(-7)) return Refs.Invalid("weekStart", "You can remind people about this week or last week.");
+            // One at a time in a workspace, so two clicks or two leads don't remind the same person twice.
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({"remind:" + me.WorkspaceId}, 0))", ct);
+            var (due, _) = await RemindersAsync(db, ws, me, start, hours, clock, ct);
+            if (req.MemberIds is { } asked) due.IntersectWith(asked);
+            var name = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
+            foreach (var id in due)
+                await notify.NotifyAsync(id, "timesheet-reminder", $"Please send your timesheet for {start:d MMM} to {start.AddDays(6):d MMM}",
+                    $"{name} sent this reminder. Check your week and send it.", ReminderLink(start), email: true, ct: ct);
+            if (due.Count > 0) audit.Log(me.UserId, "timesheet.reminded", "Timesheet", null, $"{due.Count} for the week of {start:yyyy-MM-dd}");
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new { sent = due.Count, memberIds = due });
+        }).RequireRateLimiting("heavy");
 
         g.MapGet("/timesheets/review", async (CurrentMember me, AppDbContext db, ApprovalRouter router, CancellationToken ct) =>
         {
@@ -241,7 +304,7 @@ public static class TimeEndpoints
             foreach (var s in sheets)
                 if (members.TryGetValue(s.MemberId, out var m) && (s.ReviewerMemberId == me.Id || await router.CanApproveAsync(me.Member!, m, ct)))
                     mine.Add(new { s.Id, s.MemberId, s.WeekStart, s.SubmittedAt,
-                        hours = Math.Round(await db.TimeEntries.Where(e => e.MemberId == s.MemberId && e.Date >= s.WeekStart && e.Date <= s.WeekStart.AddDays(6)).SumAsync(e => e.Minutes, ct) / 60m, 1) });
+                        hours = Math.Round(await db.TimeEntries.Where(e => e.MemberId == s.MemberId && e.Date >= s.WeekStart && e.Date <= s.WeekStart.AddDays(6)).SumAsync(e => e.Minutes, ct) / 60m, 2) });
             return Results.Ok(mine);
         });
 

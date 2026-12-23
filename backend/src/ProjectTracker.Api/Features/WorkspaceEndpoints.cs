@@ -17,7 +17,8 @@ public record MemberDto(Guid Id, Guid UserId, string Name, string Email, string 
 
 public record InviteRequest(string[] Emails, string? Role, Guid? ReportsToMemberId, decimal? WeeklyHours, Guid? TeamId, Guid? OfficeId);
 public record UpdateMemberRequest(string? Role, string? Title, Guid? ReportsToMemberId, Guid? BackupApproverMemberId,
-    Guid? TeamId, Guid? OfficeId, decimal? WeeklyHours, bool ClearManager = false);
+    Guid? TeamId, Guid? OfficeId, decimal? WeeklyHours, bool ClearManager = false,
+    bool ClearTeam = false, bool ClearOffice = false, bool ClearBackupApprover = false);
 public record ProfileRequest(string? Name, string? Phone, bool? WhatsAppOptIn, bool? ThemeOptOut);
 public record TeamRequest(string Name, string? Color, Guid? HeadMemberId);
 public record OfficeRequest(string City, string StateCode);
@@ -144,10 +145,10 @@ public static class WorkspaceEndpoints
             var newManager = req.ClearManager ? null : req.ReportsToMemberId ?? m.ReportsToMemberId;
             if (OrgChart.WouldLoop(all, m.Id, newManager)) return Results.Problem("That would make a loop in the org chart.", statusCode: 409);
             m.ReportsToMemberId = newManager;
-            if (req.BackupApproverMemberId is { } b && b != m.Id) m.BackupApproverMemberId = b;
+            if (req.ClearBackupApprover) m.BackupApproverMemberId = null; else if (req.BackupApproverMemberId is { } b && b != m.Id) m.BackupApproverMemberId = b;
             if (req.Title is not null) m.Title = Validation.Clean(req.Title, 80);
-            if (req.TeamId is not null) m.TeamId = req.TeamId;
-            if (req.OfficeId is not null) m.OfficeId = req.OfficeId;
+            if (req.ClearTeam) m.TeamId = null; else if (req.TeamId is not null) m.TeamId = req.TeamId;
+            if (req.ClearOffice) m.OfficeId = null; else if (req.OfficeId is not null) m.OfficeId = req.OfficeId;
             if (req.WeeklyHours is { } h) m.WeeklyHours = Math.Clamp(h, 0, 80);
             audit.Log(me.UserId, "member.updated", "Member", m.Id);
             await db.SaveChangesAsync(ct);

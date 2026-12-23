@@ -132,6 +132,16 @@ public sealed class ApprovalRouter(AppDbContext db, TimeProvider clock)
                || requester.ReportsToMemberId is { } mgr
                && await db.Members.AnyAsync(m => m.Id == mgr && m.BackupApproverMemberId == approver.Id, ct);
     }
+
+    /// <summary>The same rule for a whole workspace at once: everyone this person may approve, never themselves.</summary>
+    public static HashSet<Guid> CanApprove(Member approver, IReadOnlyCollection<Member> all)
+    {
+        var ids = approver.Role >= MemberRole.Admin ? all.Select(m => m.Id).ToHashSet() : OrgChart.Below(all, approver.Id);
+        var covers = all.Where(m => m.BackupApproverMemberId == approver.Id).Select(m => m.Id).ToHashSet();
+        ids.UnionWith(all.Where(m => m.ReportsToMemberId is { } mgr && covers.Contains(mgr)).Select(m => m.Id));
+        ids.Remove(approver.Id);
+        return ids;
+    }
 }
 
 public static class OrgChart

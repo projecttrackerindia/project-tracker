@@ -1,5 +1,212 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { ApiError, patch } from '../api'
+import { DayCard, DayList, EventCard } from '../calendar/Cards'
+import { daysBetween, gridDays, holidayEvent, isWeekend, monthName, monthStart, plural, projectEvents, shiftMonth, taskEvent, useLeaveEvents, useTimeOff, type Ev } from '../calendar/data'
+import { DayStrip, DotMonth, MonthView, WeekView } from '../calendar/Grid'
+import { useDrag } from '../calendar/useDrag'
+import { usePhone } from '../calendar/usePhone'
+import { Checkbox, Menu, MonthGrid, Popover, Segmented, Select } from '../controls'
+import { addDays, fmtDate, fmtDay, isLead, parseDate, STATUS_LABEL, todayIso, useAuth, useData, useDirectory, useToast, weekStartOf } from '../lib'
+import { projectOptions, useCreate, useMemberOptions } from '../popups'
 import { Page } from '../Shell'
+import type { Project, Task, TaskStatus } from '../types'
+import { Empty, ErrorState, Icon } from '../ui'
+
+type View = 'month' | 'week' | 'agenda'
+const VIEWS: { value: View; label: string }[] = [{ value: 'month', label: 'Month' }, { value: 'week', label: 'Week' }, { value: 'agenda', label: 'Agenda' }]
+const SHOW = [['tasks', 'Tasks'], ['done', 'Finished tasks'], ['projects', 'Project start and finish'], ['leave', 'Time off'], ['holidays', 'Holidays']] as const
+const AGENDA = 35
+type Open = { el: HTMLElement; day?: string; ev?: Ev; from?: string }
 
 export default function Calendar() {
-  return <Page eyebrow="Calendar" title="Calendar">{null}</Page>
+  const { me } = useAuth()
+  const { byId } = useDirectory()
+  const phone = usePhone()
+  const myId = me?.memberId, lead = isLead(me)
+  const create = useCreate(), toast = useToast()
+  const [params, setParams] = useSearchParams()
+  const today = todayIso()
+
+  /* ---- What's on screen lives in the address ---- */
+  const asked = params.get('view')
+  const view: View = asked === 'month' || asked === 'week' || asked === 'agenda' ? asked : phone ? 'agenda' : 'month'
+  const given = params.get('date') ?? '', date = /^\d{4}-\d{2}-\d{2}$/.test(given) && !Number.isNaN(parseDate(given).getTime()) ? given : today
+  const project = params.get('project') ?? '', person = params.get('who') ?? '', hide = params.get('hide') ?? ''
+  const hidden = useMemo(() => new Set(hide.split(',').filter(Boolean)), [hide])
+  const memberId = person === 'me' ? myId ?? '' : person
+  const set = useCallback((x: Record<string, string | null>) => setParams(old => {
+    const n = new URLSearchParams(old)
+    for (const [k, v] of Object.entries(x)) if (v) n.set(k, v); else n.delete(k)
+    return n
+  }, { replace: true }), [setParams])
+  const go = useCallback((d: string) => set({ date: d === todayIso() ? null : d }), [set])
+  const step = (n: number) => {
+    if (view === 'week') return go(addDays(date, 7 * n))
+    const m = shiftMonth(date, n)
+    go(m.slice(0, 7) === today.slice(0, 7) ? today : m)
+  }
+  const toggle = (k: string, on: boolean) => { const n = new Set(hidden); if (on) n.delete(k); else n.add(k); set({ hide: [...n].join(',') || null }) }
+  const filters = (project ? 1 : 0) + (person ? 1 : 0) + hidden.size
+
+  /* ---- Data ---- */
+  const query = new URLSearchParams()
+  if (project) query.set('projectId', project)
+  if (person === 'me') query.set('mine', 'true'); else if (person) query.set('assigneeId', person)
+  const { data: tasks, setData: setTasks, error, loading, reload } = useData<Task[]>('/tasks' + (query.size ? `?${query}` : ''))
+  const { data: projects } = useData<Project[]>('/projects')
+  const monday = weekStartOf(date), days42 = gridDays(date)
+  const [first, last] = view === 'week' ? [monday, addDays(monday, 6)] : view === 'month' ? [days42[0], days42[41]] : [monthStart(date) < date ? monthStart(date) : date, addDays(date, AGENDA)]
+  const off = useTimeOff(first, last)
+  const todayOff = useTimeOff(today, today)
+  const spans = !hidden.has('spans')
+  const leaveShown = useMemo(() => {
+    const team = project ? projects?.find(p => p.id === project)?.memberIds : null
+    return off.leave.filter(l => (l.status === 'Approved' || l.memberId === myId) && (!memberId || l.memberId === memberId) && (!team || team.includes(l.memberId)))
+  }, [off.leave, myId, memberId, project, projects])
+  const leaveEvents = useLeaveEvents(leaveShown)
+  const events = useMemo(() => {
+    const out: Ev[] = []
+    if (!hidden.has('holidays')) out.push(...off.holidays.map(holidayEvent))
+    if (!hidden.has('leave')) out.push(...leaveEvents)
+    if (!hidden.has('projects')) for (const p of projects ?? []) if ((!project || p.id === project) && (!memberId || p.memberIds.includes(memberId))) out.push(...projectEvents(p))
+    if (!hidden.has('tasks')) for (const t of tasks ?? []) {
+      // The list on screen may still be the last filter's, so it's checked here too.
+      if ((project && t.projectId !== project) || (memberId && t.assigneeMemberId !== memberId) || (hidden.has('done') && t.status === 'Done')) continue
+      const ev = taskEvent(t, spans, byId(t.assigneeMemberId)?.name)
+      if (ev) out.push(ev)
+    }
+    return out
+  }, [tasks, projects, off.holidays, leaveEvents, hidden, project, memberId, spans, byId])
+  const myOffice = byId(myId)?.officeId
+  const offDays = useMemo(() => new Set(off.holidays.filter(h => h.isDayOff && (!h.officeId || h.officeId === myOffice)).map(h => h.date)), [off.holidays, myOffice])
+  const late = useMemo(() => events.filter(e => e.late && e.end < date).sort((a, b) => (a.end < b.end ? -1 : 1)), [events, date])
+
+  const [open, setOpen] = useState<Open | null>(null)
+
+  /* ---- Changes: shown at once, put back if they fail ---- */
+  const save = async function change(t: Task, body: { startDate?: string; dueDate?: string; status?: TaskStatus }, said: string, undo = true): Promise<void> {
+    const put = (x: Partial<Task>) => setTasks(list => list?.map(i => (i.id === t.id ? { ...i, ...x } : i)) ?? list)
+    const next = { ...t, ...body }, lateBy = next.status !== 'Done' && next.dueDate ? Math.max(0, daysBetween(next.dueDate, todayIso())) : 0
+    put({ ...body, isLate: lateBy > 0, daysLate: lateBy })
+    try {
+      put(await patch<Task>(`/tasks/${t.id}`, body))
+      const back = { ...(body.startDate && t.startDate ? { startDate: t.startDate } : {}), ...(body.dueDate && t.dueDate ? { dueDate: t.dueDate } : {}), ...(body.status ? { status: t.status } : {}) }
+      toast(said, false, undo ? { label: 'Undo', onClick: () => void change({ ...t, ...body }, back, 'Undone.', false) } : undefined)
+    } catch (e) {
+      put({ startDate: t.startDate, dueDate: t.dueDate, status: t.status, isLate: t.isLate, daysLate: t.daysLate })
+      toast(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.', true)
+    }
+  }
+  const move = (ev: Ev, start: string | null, due: string) => { setOpen(null); void save(ev.task!, { dueDate: due, ...(start ? { startDate: start } : {}) }, `“${ev.title}” is now due ${fmtDate(due)}.`) }
+
+  const { drag, begin } = useDrag(move)
+
+  /* ---- Cards ---- */
+  const openEvent = (ev: Ev, el: HTMLElement) => setOpen({ ev, el })
+  const openDay = (day: string, el: HTMLElement) => setOpen({ day, el })
+  const shown = open?.ev && (events.find(e => e.id === open.ev!.id) ?? open.ev)
+  const shut = () => { const el = open?.el; setOpen(null); (el?.closest('button') ?? el)?.focus({ preventScroll: true }) }
+
+  /* ---- Keys: t today, m w a views ---- */
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input,textarea,[contenteditable],[role=listbox]') || document.querySelector('.modal,.popover')) return
+      const v = ({ m: 'month', w: 'week', a: 'agenda' } as const)[e.key as 'm']
+      if (e.key === 't') go(todayIso()); else if (v) set({ view: v }); else return
+      e.preventDefault()
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [go, set])
+
+  const weekEnd = addDays(weekStartOf(today), 6), awayNow = todayOff.leave.filter(l => l.status === 'Approved' && l.type !== 'WorkFromHome' && l.startDate <= today && l.endDate >= today && !isWeekend(today)).length
+  const facts = tasks && [plural(tasks.filter(t => t.isLate).length, 'late', 'late'), `${tasks.filter(t => t.status !== 'Done' && t.dueDate && t.dueDate >= today && t.dueDate <= weekEnd).length} due this week`, awayNow ? `${awayNow} away today` : 'no one away today'].join(', ')
+  const sunday = addDays(monday, 6)
+  const title = view !== 'week' ? monthName(date) : `${parseDate(monday).getDate()}${monday.slice(5, 7) !== sunday.slice(5, 7) ? ` ${fmtDate(monday).split(' ')[1]}` : ''} – ${fmtDate(sunday)}${phone ? '' : ` ${sunday.slice(0, 4)}`}`
+  const grid = { events, focus: date, onFocus: go, onDay: openDay, onEvent: openEvent, drag, begin, busy: (loading && !tasks) || undefined, offDays }
+  const waiting = (!tasks && !error) || (!off.loaded && !off.failed)
+  const hasProjects = !!projects?.length
+
+  return (
+    <Page eyebrow={fmtDay(today)} title="Calendar" subtitle={facts ?? 'Tasks, time off and holidays in one place'} actions={<>
+      <button className="btn light" onClick={() => create.task(project ? { projectId: project } : {})}><Icon name="plus" />New task</button>
+      <button className="btn on-dark-ghost" onClick={() => create.leave()}>Time off</button>
+      <Menu button={<Icon name="more" />} label="More calendar pages" className="icon-btn" items={[{ label: 'Leave & time off', hint: 'Requests and approvals', icon: 'leave', to: '/leave' }, { label: 'Holidays & festivals', hint: 'The list for the year', icon: 'sun', to: '/holidays' }]} /></>}>
+      <div className="cal-bar">
+        <div className="cal-nav">
+          <button type="button" className="round-btn" aria-label={view === 'week' ? 'Previous week' : 'Previous month'} onClick={() => step(-1)}><Icon name="left" /></button>
+          <button type="button" className="round-btn" aria-label={view === 'week' ? 'Next week' : 'Next month'} onClick={() => step(1)}><Icon name="right" /></button>
+          <button type="button" className="btn ghost small cal-today" onClick={() => go(today)}>Today</button>
+          <Jump title={title} date={date} onPick={go} />
+        </div>
+        <div className="cal-tools">
+          <Filters phone={phone} count={filters} projects={projects ?? []} project={project} person={person} hidden={hidden} set={set} toggle={toggle} />
+          <Segmented label="View" value={view} onChange={v => set({ view: v })} options={VIEWS} />
+        </div>
+      </div>
+
+      {error && !tasks ? <ErrorState error={error} retry={reload} /> : view === 'month' ? <MonthView {...grid} month={date} label={monthName(date)} mini={phone} slots={phone ? 6 : 4} />
+        : view === 'week' && !phone ? <WeekView {...grid} monday={monday} label={`Week of ${title}`} />
+        : view === 'week' ? <DayList from={monday} count={7} events={events} every wait={waiting} onOpen={openEvent} onAdd={openDay} />
+        : <div className="cal-agenda">
+          {phone ? <DayStrip month={date} events={events} focus={date} onPick={go} /> : <aside className="cal-side"><DotMonth month={date} events={events} focus={date} onPick={go} /></aside>}
+          <div className="cal-agenda-list">
+            <DayList from={date} count={AGENDA} events={events} late={date === today ? late : undefined} wait={waiting} onOpen={openEvent} onAdd={openDay} />
+            {tasks && off.loaded && !events.some(e => e.end >= date && e.start < addDays(date, AGENDA)) && <Empty title="Nothing in the next five weeks" action={filters ? <button className="btn ghost" onClick={() => set({ project: null, who: null, hide: null })}>Clear filters</button> : hasProjects ? <button className="btn" onClick={() => create.task({ dueDate: date })}><Icon name="plus" />New task</button> : lead ? <button className="btn" onClick={create.project}><Icon name="plus" />New project</button> : undefined}>
+              {filters ? 'Your filters may be hiding something.' : 'Tasks show here on the day they are due, next to time off and holidays.'}</Empty>}
+            <button type="button" className="btn ghost small cal-later" onClick={() => go(addDays(date, AGENDA))}>Later days<Icon name="right" size={16} /></button>
+          </div></div>}
+
+      {!(view === 'agenda') && <div className="cal-key small muted"><span><i className="k late">!</i>Late</span><span><i className="k leave" />Time off</span><span><i className="k home" />Working from home</span><span><i className="k holiday" />Holiday</span><span><i className="k pending" />Waiting for approval</span>
+        {!phone && <span className="cal-tip">{view === 'month' && 'Drag a task to move it. '}Keys: T today, M month, W week, A agenda</span>}</div>}
+
+      {open?.day && <DayCard key={`d${open.day}`} day={open.day} events={events} anchor={open.el} onClose={shut} onOpen={ev => setOpen({ ev, el: open.el, from: open.day })}
+        onTask={hasProjects ? () => { setOpen(null); create.task({ dueDate: open.day, ...(project ? { projectId: project } : {}) }) } : undefined} onLeave={() => { setOpen(null); create.leave(open.day) }} />}
+      {shown && open && <EventCard key={`e${shown.id}`} ev={shown} anchor={open.el} onClose={shut} onBack={open.from ? () => setOpen({ day: open.from, el: open.el }) : undefined}
+        onStatus={s => { if (hidden.has('done') && s === 'Done') setOpen(null); void save(shown.task!, { status: s }, `“${shown.title}” is ${STATUS_LABEL[s].toLowerCase()}.`) }}
+        onDue={d => { const t = shown.task!; move(shown, null, d < (t.startDate ?? '') ? t.startDate! : d) }} />}
+      {drag && <div className="cal-ghost" style={{ left: drag.x + 14, top: drag.y + 14, ['--c' as string]: drag.ev.color }}><b>{drag.ev.title}</b><span>Due {fmtDate(drag.due)}</span></div>}
+    </Page>
+  )
+}
+
+/** The month name: opens a small calendar to jump anywhere. */
+function Jump({ title, date, onPick }: { title: string; date: string; onPick: (d: string) => void }) {
+  const btn = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  return <>
+    <button ref={btn} type="button" className="cal-title" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(o => !o)}><h2>{title}</h2><Icon name="down" size={18} /></button>
+    {open && <Popover anchor={btn} onClose={() => setOpen(false)} width={312} label="Go to a date"><MonthGrid value={date} onPick={d => { onPick(d); setOpen(false) }} autoFocus /></Popover>}
+  </>
+}
+
+function Filters({ phone, count, projects, project, person, hidden, set, toggle }: { phone: boolean; count: number; projects: Project[]; project: string; person: string; hidden: Set<string>; set: (x: Record<string, string | null>) => void; toggle: (k: string, on: boolean) => void }) {
+  const btn = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const people = useMemberOptions('Everyone')
+  const { me } = useAuth()
+  const who = [people[0], { value: 'me', label: 'Only mine' }, ...people.slice(1).filter(o => o.value !== me?.memberId)]
+  const pick = <>
+    <Select small label="Project" className="cal-pick" value={project} onChange={v => set({ project: v || null })} options={[{ value: '', label: 'All projects' }, ...projectOptions(projects)]} />
+    <Select small label="Person" className="cal-pick" value={person} onChange={v => set({ who: v || null })} options={who} />
+  </>
+  const n = phone ? count : hidden.size
+  return <>
+    {!phone && pick}
+    <button ref={btn} type="button" className="btn ghost small cal-show" aria-haspopup="dialog" aria-expanded={open} aria-label={n ? `Filter, ${n} set` : 'Filter'} onClick={() => setOpen(o => !o)}><Icon name="settings" size={16} />Filter{n > 0 && <span className="count">{n}</span>}</button>
+    {open && <Popover anchor={btn} onClose={() => setOpen(false)} width={280} align="end"><div className="cal-filter" role="dialog" aria-label="Filter the calendar">
+      {phone && pick}
+      <h3>Show</h3>
+      {SHOW.map(([k, label]) => <Tick key={k} on={!hidden.has(k)} disabled={k === 'done' && hidden.has('tasks')} onChange={v => toggle(k, v)} label={label} />)}
+      <h3>Tasks with a start date</h3>
+      <Tick on={!hidden.has('spans')} onChange={v => toggle('spans', v)} label="Draw from start to due" />
+      <button type="button" className="btn ghost small" disabled={!count} onClick={() => { set({ project: null, who: null, hide: null }); setOpen(false) }}>Clear filters</button>
+    </div></Popover>}
+  </>
+}
+/** Ticks at once; the address, and the calendar with it, follow a moment later. */
+function Tick({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  const [v, setV] = useState(on)
+  return <Checkbox checked={v} disabled={disabled} onChange={x => { setV(x); onChange(x) }}>{label}</Checkbox>
 }

@@ -4,6 +4,8 @@ import { Api, seedTeam, signInUI, today } from './helpers'
 
 // Claude itself is played by fake-claude.mjs; everything else is the real app and API.
 const plus = (n: number) => { const d = new Date(today() + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+/** As a date box shows it: 1 Feb 2027. */
+const shown = (d: string) => { const [y, m, x] = d.split('-').map(Number); return `${x} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${y}` }
 const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot({ path: `sweep/ai-${name}.png`, fullPage: true }) : null)
 async function good(page: Page, name: string) {
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0)
@@ -38,7 +40,7 @@ test('off until an owner reads the notice and turns it on', async ({ page, brows
   await dialog.getByRole('checkbox').check()
   await dialog.getByRole('button', { name: 'Turn it on' }).click()
   await expect(page.getByText('0 requests this month')).toBeVisible()
-  await expect(page.getByRole('navigation', { name: 'Main' }).first().getByRole('link', { name: 'Assistant' })).toBeVisible()
+  await expect(page.locator('header.hdr').getByRole('link', { name: 'Assistant' })).toBeVisible()
   await good(page, 'settings-on')
   await page.goto('/settings/privacy')
   await page.getByRole('button', { name: 'Show' }).click()
@@ -64,7 +66,7 @@ test('new project: plan, change, untick, create', async ({ page }) => {
   await shot(page, 'new-project')
   await page.getByRole('button', { name: 'Create and plan the tasks' }).click()
   await expect(page.getByLabel('What do you want to achieve?')).toHaveValue('Shop owners can take orders without internet')
-  await expect(page.getByLabel('Finish by')).toHaveValue(plus(40))
+  await expect(page.getByLabel('Finish by')).toHaveValue(shown(plus(40)))
   await good(page, 'plan-start')
   await page.getByRole('button', { name: 'Suggest tasks' }).click()
   await expect(page.getByText('Planning the tasks.')).toBeVisible()
@@ -75,7 +77,7 @@ test('new project: plan, change, untick, create', async ({ page }) => {
 
   await page.getByLabel('Title of task 1').fill('Agree the offline rules')
   await page.getByLabel('Keep Design the offline order screen').uncheck()
-  await page.getByLabel('Who').first().selectOption({ label: 'Meera Iyer' })
+  await page.getByLabel('Who', { exact: true }).first().click(); await page.getByRole('option', { name: /Meera Iyer/ }).click()
   await page.getByRole('button', { name: 'Create 3 tasks' }).click()
   await expect(page.getByRole('heading', { name: '3 tasks created in Offline orders' })).toBeVisible()
   await good(page, 'plan-done')
@@ -180,16 +182,16 @@ test('everything fits a phone, reached without crowding the tab bar', async ({ b
   const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage()
   await signInUI(page, t.emails.owner)
   await good(page, 'phone-home')
-  await expect(page.getByRole('navigation', { name: 'Main' }).last().getByRole('link')).toHaveCount(5)
+  await expect(page.getByRole('navigation', { name: 'Main' }).last().locator('> *')).toHaveCount(5)
   await page.getByRole('button', { name: 'Your menu' }).click()
   await shot(page, 'phone-menu')
   await page.getByRole('menuitem', { name: 'Assistant' }).click()
   await good(page, 'phone-day')
-  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.getByRole('tab', { name: 'Ask' }).click()
   await page.getByRole('button', { name: 'What is late, and why?' }).click()
   await expect(page.getByText('1 task is late.')).toBeVisible()
   await good(page, 'phone-ask')
-  await page.getByRole('button', { name: 'Plan a project' }).click()
+  await page.getByRole('tab', { name: 'Plan' }).click()
   await page.getByLabel('What do you want to achieve?').fill('Orders without internet')
   await page.getByRole('button', { name: 'Suggest tasks' }).click()
   await expect(page.getByLabel('Title of task 4')).toBeVisible()

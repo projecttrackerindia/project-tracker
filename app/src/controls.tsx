@@ -35,7 +35,7 @@ export function Popover({ anchor, onClose, children, width, align = 'start', lab
   useEffect(() => {
     const down = (e: MouseEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !anchor.current?.contains(t)) close.current() }
     // Caught before the dialog underneath sees it, so Esc closes one thing at a time.
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close.current(); anchor.current?.focus() } }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && [...document.querySelectorAll('.popover')].pop() === box.current) { e.preventDefault(); e.stopPropagation(); close.current(); anchor.current?.focus() } }
     document.addEventListener('mousedown', down); window.addEventListener('keydown', key, true)
     return () => { document.removeEventListener('mousedown', down); window.removeEventListener('keydown', key, true) }
   }, [anchor])
@@ -169,7 +169,7 @@ export function DatePicker({ id, label, value, onChange, min, max, from, placeho
   const quick = ([['Today', todayIso()], ['Tomorrow', addDays(todayIso(), 1)], ['Next Monday', addDays(todayIso(), ((8 - parseDate(todayIso()).getDay()) % 7) || 7)]] as const).filter(([, d]) => ok(d))
   return (
     <div ref={wrap} className={'date-box' + (small ? ' small' : '') + (open ? ' open' : '') + (bad ? ' bad' : '')} style={style}>
-      <input id={id} aria-label={label} aria-invalid={bad || undefined} disabled={disabled} required={required} inputMode="text" autoComplete="off" placeholder={placeholder} value={text ?? (value ? longDate(value) : '')}
+      <input id={id} aria-label={label} aria-invalid={bad || undefined} disabled={disabled} required={required} inputMode={window.innerWidth <= PHONE ? 'none' : 'text'} autoComplete="off" placeholder={placeholder} value={text ?? (value ? longDate(value) : '')}
         onClick={() => setOpen(true)} onFocus={e => e.target.select()} onChange={e => type(e.target.value)} onBlur={() => setText(null)}
         onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true) } if (e.key === 'Enter' && open) { e.preventDefault(); setText(null); setOpen(false) } if (e.key === 'Tab') setOpen(false) }} />
       {value && !required && !disabled && <button type="button" className="date-x" aria-label={`Clear ${label ?? 'date'}`} onClick={() => pick('')}><Icon name="x" size={14} /></button>}

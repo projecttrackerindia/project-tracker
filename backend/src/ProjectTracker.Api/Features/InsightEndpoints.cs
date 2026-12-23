@@ -24,7 +24,7 @@ public static class InsightEndpoints
             var visible = all.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all)).ToList();
             var week = await hours.WeekAsync(ws, visible, weekStart, ct);
 
-            var overdue = await WorkEndpoints.ToDtosAsync(db, db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate < today)
+            var overdue = await WorkEndpoints.ToDtosAsync(db, me, db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate < today)
                 .OrderBy(t => t.DueDate), today, ct);
             var dueWeek = await db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= weekStart.AddDays(6))
                 .OrderBy(t => t.DueDate).Select(t => t.DueDate).ToListAsync(ct);
@@ -48,7 +48,7 @@ public static class InsightEndpoints
             // "Needs you today": items with a one-tap action.
             var needs = new List<object>();
             foreach (var t in team.Where(t => t.overtime))
-                needs.Add(new { kind = "overload", tone = "coral", text = $"{t.name.Split(' ')[0]} logged {t.hours:0.#}h with {t.openTasks} tasks open.", action = "Review their tasks", link = $"/tasks?assignee={t.memberId}" });
+                needs.Add(new { kind = "overload", tone = "coral", text = $"{t.name.Split(' ')[0]} logged {t.hours:0.##}h with {t.openTasks} tasks open.", action = "Review their tasks", link = $"/tasks?assignee={t.memberId}" });
             var sheetsToReview = await db.Timesheets.AsNoTracking().Where(s => s.Status == TimesheetStatus.Submitted && s.ReviewerMemberId == me.Id).CountAsync(ct);
             if (sheetsToReview > 0) needs.Add(new { kind = "timesheets", tone = "yellow", text = $"{sheetsToReview} timesheet{(sheetsToReview == 1 ? " waits" : "s wait")} for your approval.", action = "Review now", link = "/time" });
             var leaveToDecide = await db.LeaveRequests.AsNoTracking().CountAsync(l => l.Status == LeaveStatus.Pending && l.ApproverMemberId == me.Id, ct);
@@ -56,8 +56,13 @@ public static class InsightEndpoints
             if (me.IsLeadOrAbove)
             {
                 var missing = report.People.Where(p => visible.Any(v => v.Id == p.MemberId) && p.Timesheet is "Draft" or "Returned"
-                    && today.DayOfWeek >= ws.TimesheetDueDay && p.Expected > 0).Select(p => p.Name.Split(' ')[0]).ToList();
-                if (missing.Count > 0) needs.Add(new { kind = "missing", tone = "yellow", text = $"{string.Join(" and ", missing.Take(3))} haven't sent timesheets.", action = "Send reminder", link = "/time" });
+                    && today.DayOfWeek >= ws.TimesheetDueDay && p.Expected > 0).ToList();
+                if (missing.Count > 0)
+                {
+                    var due = (await TimeEndpoints.RemindersAsync(db, ws, me, weekStart, hours, clock, ct)).Due;
+                    needs.Add(new { kind = "missing", tone = "yellow", text = $"{string.Join(" and ", missing.Take(3).Select(p => p.Name.Split(' ')[0]))} haven't sent timesheets.", action = "Send reminder", link = "/time",
+                        remind = missing.Where(p => due.Contains(p.MemberId)).Select(p => p.MemberId) });
+                }
             }
 
             var headline = overdue.Count > 0
@@ -81,7 +86,7 @@ public static class InsightEndpoints
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
             var today = WorkCalendar.Today(ws, clock);
             var weekStart = WorkCalendar.WeekStart(today);
-            var mine = await WorkEndpoints.ToDtosAsync(db, db.Tasks.Where(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Project!.ArchivedAt == null), today, ct);
+            var mine = await WorkEndpoints.ToDtosAsync(db, me, db.Tasks.Where(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Project!.ArchivedAt == null), today, ct);
             var ordered = mine.OrderByDescending(t => t.IsLate).ThenByDescending(t => t.Status == "InProgress")
                 .ThenBy(t => t.DueDate ?? DateOnly.MaxValue).ToList();
             var w = (await hours.WeekAsync(ws, [me.Member!], weekStart, ct))[me.Id];

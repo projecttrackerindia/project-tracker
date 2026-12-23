@@ -40,7 +40,8 @@ export const isAdmin = (me: Me | null) => me?.role === 'Admin' || me?.role === '
 export const isLead = (me: Me | null) => isAdmin(me) || me?.role === 'Lead'
 
 /* ---------------- Toasts ---------------- */
-interface ToastLink { label: string; to: string }
+/** `to` opens a page, `onClick` does something (Undo). */
+interface ToastLink { label: string; to?: string; onClick?: () => void }
 type Toast = { text: string; error?: boolean; link?: ToastLink } | null
 const ToastCtx = createContext<(text: string, error?: boolean, link?: ToastLink) => void>(() => {})
 export const useToast = () => useContext(ToastCtx)
@@ -54,7 +55,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      <div aria-live="polite">{toast && <div className={'toast' + (toast.error ? ' error' : '')} role="status">{toast.text}{toast.link && <Link to={toast.link.to} onClick={() => setToastState(null)}>{toast.link.label}</Link>}</div>}</div>
+      <div aria-live="polite">{toast && <div className={'toast' + (toast.error ? ' error' : '')} role="status">{toast.text}{toast.link && (toast.link.to ? <Link to={toast.link.to} onClick={() => setToastState(null)}>{toast.link.label}</Link> : <button type="button" className="toast-do" onClick={() => { setToastState(null); toast.link?.onClick?.() }}>{toast.link.label}</button>)}</div>}</div>
     </ToastCtx.Provider>
   )
 }
@@ -136,6 +137,11 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   return <ThemeCtx.Provider value={data ?? null}>{children}</ThemeCtx.Provider>
 }
 
+/* ---------------- Back button ---------------- */
+/** A page with unsaved changes sets `hold` to ask before going back. Listening starts here because it has to come before the router's own listener. */
+export const backButton: { hold: ((e: PopStateEvent) => void) | null } = { hold: null }
+addEventListener('popstate', e => backButton.hold?.(e))
+
 /* ---------------- Formatting (Indian English) ---------------- */
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -148,7 +154,7 @@ export const fmtDate = (d: string | null | undefined) => { if (!d) return '—';
 export const fmtDay = (d: string) => { const x = parseDate(d); return `${DAYS[x.getDay()]}, ${x.getDate()} ${MONTHS[x.getMonth()]}` }
 export const shortDay = (d: string) => DAYS[parseDate(d).getDay()].slice(0, 3)
 export const fmtRange = (a: string | null, b: string | null) => (a || b ? `${fmtDate(a)} – ${fmtDate(b)}` : 'No dates')
-export const hrs = (n: number) => `${Math.round(n * 10) / 10}h`
+export const hrs = (n: number) => `${Math.round(n * 100) / 100}h`
 export const firstName = (name: string | undefined) => (name ?? '').split(' ')[0]
 export const initials = (name: string | undefined) => (name ?? '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('')
 export function weekNumber(d: string) {

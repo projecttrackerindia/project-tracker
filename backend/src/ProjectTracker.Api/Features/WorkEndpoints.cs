@@ -15,11 +15,11 @@ public record ProjectDto(Guid Id, string Name, string Key, string Goal, string C
 
 public record TaskRequest(Guid? ProjectId, string? Title, string? Description, string? Status, string? Priority,
     Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate, decimal? EstimateHours, double? SortOrder,
-    bool ClearAssignee = false, bool ClearDueDate = false);
+    bool ClearAssignee = false, bool ClearDueDate = false, bool ClearStartDate = false);
 public record TaskDto(Guid Id, string Key, Guid ProjectId, string ProjectName, string ProjectColor, string Title,
     string Description, string Status, string Priority, Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate,
     decimal? EstimateHours, decimal LoggedHours, int ChecklistDone, int ChecklistTotal, bool IsLate, int DaysLate,
-    double SortOrder, DateTimeOffset? CompletedAt);
+    double SortOrder, DateTimeOffset? CompletedAt, Guid CreatedByMemberId, bool CanEdit);
 public record TaskBatchItem(string? Title, string? Description, string? Priority, Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate, decimal? EstimateHours, int[]? After);
 public record TaskBatchRequest(Guid? ProjectId, List<TaskBatchItem>? Tasks);
 public record ChecklistRequest(string? Text, bool? Done);
@@ -34,12 +34,12 @@ public static class WorkEndpoints
 {
     private static readonly string[] ProjectColors = ["#CDBEFF", "#FFD54A", "#8DE5BE", "#F7A8D0", "#FF8A65"];
 
-    public static async Task<List<TaskDto>> ToDtosAsync(AppDbContext db, IQueryable<TaskItem> q, DateOnly today, CancellationToken ct)
+    public static async Task<List<TaskDto>> ToDtosAsync(AppDbContext db, CurrentMember me, IQueryable<TaskItem> q, DateOnly today, CancellationToken ct)
     {
         var rows = await q.AsNoTracking().Select(t => new
         {
             t,
-            ProjectName = t.Project!.Name, ProjectKey = t.Project.Key, ProjectColor = t.Project.Color,
+            ProjectName = t.Project!.Name, ProjectKey = t.Project.Key, ProjectColor = t.Project.Color, t.Project.LeadMemberId,
             Done = t.Checklist.Count(c => c.Done), Total = t.Checklist.Count,
             Minutes = db.TimeEntries.Where(e => e.TaskId == t.Id).Sum(e => (int?)e.Minutes) ?? 0,
         }).ToListAsync(ct);
@@ -48,8 +48,9 @@ public static class WorkEndpoints
             var late = r.t.Status != TaskStatus.Done && r.t.DueDate is { } d && d < today;
             return new TaskDto(r.t.Id, $"{r.ProjectKey}-{r.t.Number}", r.t.ProjectId, r.ProjectName, r.ProjectColor, r.t.Title,
                 r.t.Description, r.t.Status.ToString(), r.t.Priority.ToString(), r.t.AssigneeMemberId, r.t.StartDate, r.t.DueDate,
-                r.t.EstimateHours, Math.Round(r.Minutes / 60m, 1), r.Done, r.Total, late,
-                late ? today.DayNumber - r.t.DueDate!.Value.DayNumber : 0, r.t.SortOrder, r.t.CompletedAt);
+                r.t.EstimateHours, Math.Round(r.Minutes / 60m, 2), r.Done, r.Total, late,
+                late ? today.DayNumber - r.t.DueDate!.Value.DayNumber : 0, r.t.SortOrder, r.t.CompletedAt,
+                r.t.CreatedByMemberId, CanEdit(me, r.t, r.LeadMemberId));
         }).ToList();
     }
 
@@ -70,7 +71,7 @@ public static class WorkEndpoints
             var health = r.p.EndDate is { } end && progress < 100
                 ? end < today ? "Late" : end.DayNumber - today.DayNumber <= 7 && progress < 90 ? "AtRisk" : "OnTrack"
                 : "OnTrack";
-            var logged = Math.Round(r.Minutes / 60m, 1);
+            var logged = Math.Round(r.Minutes / 60m, 2);
             return new ProjectDto(r.p.Id, r.p.Name, r.p.Key, r.p.Goal, r.p.Color, r.p.LeadMemberId, r.MemberIds,
                 r.p.StartDate, r.p.EndDate, r.p.HoursBudget, logged, r.Open, r.Done, progress, health,
                 r.p.HoursBudget is { } b && b > 0 && logged >= b * 0.8m);
@@ -80,8 +81,9 @@ public static class WorkEndpoints
     private static async Task<DateOnly> TodayAsync(AppDbContext db, CurrentMember me, TimeProvider clock, CancellationToken ct) =>
         WorkCalendar.Today(await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct), clock);
 
-    internal static bool CanEdit(CurrentMember me, TaskItem t, Project p) =>
-        me.IsLeadOrAbove || t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id || p.LeadMemberId == me.Id;
+    internal static bool CanEdit(CurrentMember me, TaskItem t, Project p) => CanEdit(me, t, p.LeadMemberId);
+    private static bool CanEdit(CurrentMember me, TaskItem t, Guid? projectLeadId) =>
+        me.IsLeadOrAbove || t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id || projectLeadId == me.Id;
 
     /// <summary>Checks a new task and adds it. Every way of creating tasks comes through here. The caller tells people and saves.</summary>
     private static async Task<(TaskItem? task, IResult? bad)> AddTaskAsync(TaskRequest req, CurrentMember me, AppDbContext db, CancellationToken ct)
@@ -158,6 +160,7 @@ public static class WorkEndpoints
             return Results.Ok((await ProjectDtosAsync(db, db.Projects.Where(x => x.Id == p.Id), await TodayAsync(db, me, clock, ct), ct))[0]);
         });
 
+        // Dates and hours budget are replaced as sent: leaving one out, or null, clears it.
         g.MapPut("/projects/{id:guid}", async (Guid id, ProjectRequest req, CurrentMember me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
         {
             var p = await db.Projects.Include(x => x.Members).FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -168,9 +171,9 @@ public static class WorkEndpoints
             p.Goal = Validation.Clean(req.Goal ?? p.Goal, 300);
             p.Color = Validation.Color(req.Color, p.Color);
             p.LeadMemberId = req.LeadMemberId ?? p.LeadMemberId;
-            p.StartDate = req.StartDate ?? p.StartDate; p.EndDate = req.EndDate ?? p.EndDate;
+            p.StartDate = req.StartDate; p.EndDate = req.EndDate;
             if (p.StartDate is { } ps && p.EndDate is { } pe && pe < ps) return Refs.Invalid("endDate", "The end date is before the start.");
-            p.HoursBudget = req.HoursBudget is > 0 ? req.HoursBudget : req.HoursBudget == 0 ? null : p.HoursBudget;
+            p.HoursBudget = req.HoursBudget is > 0 ? req.HoursBudget : null;
             if (req.MemberIds is { } ids)
             {
                 var keep = (await Refs.MembersAsync(db, ids.Append(p.LeadMemberId!.Value), ct)).ToHashSet();
@@ -213,7 +216,7 @@ public static class WorkEndpoints
                 var end = WorkCalendar.WeekStart(today).AddDays(6);
                 q = q.Where(t => t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= end);
             }
-            return Results.Ok(await ToDtosAsync(db, q.OrderBy(t => t.SortOrder).ThenBy(t => t.DueDate).Take(1000), today, ct));
+            return Results.Ok(await ToDtosAsync(db, me, q.OrderBy(t => t.SortOrder).ThenBy(t => t.DueDate).Take(1000), today, ct));
         });
 
         g.MapPost("/tasks", async (TaskRequest req, CurrentMember me, AppDbContext db, Notifier notify, TimeProvider clock, CancellationToken ct) =>
@@ -225,7 +228,7 @@ public static class WorkEndpoints
                     $"{t.Project!.Name}{(t.DueDate is { } dd ? $" · due {dd:ddd d MMM}" : "")}", $"/tasks/{t.Id}", email: true, ct: ct);
             await db.SaveChangesAsync(ct);
             var today = await TodayAsync(db, me, clock, ct);
-            return Results.Ok((await ToDtosAsync(db, db.Tasks.Where(x => x.Id == t.Id), today, ct))[0]);
+            return Results.Ok((await ToDtosAsync(db, me, db.Tasks.Where(x => x.Id == t.Id), today, ct))[0]);
         });
 
         // Several tasks at once, all or none. After holds positions of earlier tasks in the same list, so a loop can't be made.
@@ -250,7 +253,7 @@ public static class WorkEndpoints
                     g.First().Project!.Name, g.Count() == 1 ? $"/tasks/{g.First().Id}" : $"/tasks?project={req.ProjectId}&assignee={g.Key}", email: true, ct: ct);
             await db.SaveChangesAsync(ct);
             var ids = made.Select(t => t.Id).ToList();
-            return Results.Ok(await ToDtosAsync(db, db.Tasks.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Number), await TodayAsync(db, me, clock, ct), ct));
+            return Results.Ok(await ToDtosAsync(db, me, db.Tasks.Where(x => ids.Contains(x.Id)).OrderBy(x => x.Number), await TodayAsync(db, me, clock, ct), ct));
         }).RequireRateLimiting("heavy");
 
         g.MapGet("/tasks/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, IFieldCipher cipher, TimeProvider clock, CancellationToken ct) =>
@@ -258,7 +261,7 @@ public static class WorkEndpoints
             var t = await db.Tasks.Include(x => x.Project).Include(x => x.Checklist).AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
             if (t is null) return Results.NotFound();
             var today = await TodayAsync(db, me, clock, ct);
-            var dto = (await ToDtosAsync(db, db.Tasks.Where(x => x.Id == id), today, ct))[0];
+            var dto = (await ToDtosAsync(db, me, db.Tasks.Where(x => x.Id == id), today, ct))[0];
             var comments = new List<CommentDto>();
             foreach (var c in await db.Comments.AsNoTracking().Where(c => c.TaskId == id).OrderBy(c => c.CreatedAt).ToListAsync(ct))
                 comments.Add(new CommentDto(c.Id, c.AuthorMemberId, await cipher.DecryptAsync(c.WorkspaceId, c.BodyCipher, ct), c.CreatedAt));
@@ -303,14 +306,14 @@ public static class WorkEndpoints
                 t.AssigneeMemberId = a;
                 if (a != me.Id) await notify.NotifyAsync(a, "assigned", $"You have a new task: {t.Title}", t.Project!.Name, $"/tasks/{t.Id}", email: true, ct: ct);
             }
-            if (req.StartDate is not null) t.StartDate = req.StartDate;
+            if (req.ClearStartDate) t.StartDate = null; else if (req.StartDate is not null) t.StartDate = req.StartDate;
             if (req.ClearDueDate) t.DueDate = null; else if (req.DueDate is not null) t.DueDate = req.DueDate;
             if (t.StartDate is { } s && t.DueDate is { } d && d < s) return Results.ValidationProblem(new Dictionary<string, string[]> { ["dueDate"] = ["The due date is before the start."] });
             if (req.EstimateHours is { } e) t.EstimateHours = e > 0 ? Math.Min(e, 1000) : null;
             if (req.SortOrder is { } so) t.SortOrder = so;
             await db.SaveChangesAsync(ct);
             var today = await TodayAsync(db, me, clock, ct);
-            return Results.Ok((await ToDtosAsync(db, db.Tasks.Where(x => x.Id == id), today, ct))[0]);
+            return Results.Ok((await ToDtosAsync(db, me, db.Tasks.Where(x => x.Id == id), today, ct))[0]);
         });
 
         g.MapDelete("/tasks/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, Audit audit, CancellationToken ct) =>
@@ -373,8 +376,13 @@ public static class WorkEndpoints
             var body = Validation.Clean(req.Body, 4000);
             var c = new Comment { TaskId = id, AuthorMemberId = me.Id, BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, body, ct) };
             db.Comments.Add(c);
-            // Tell the assignee and creator; the comment text itself is not copied into the notification.
-            foreach (var who in new[] { t.AssigneeMemberId, t.CreatedByMemberId }.OfType<Guid>().Distinct().Where(x => x != me.Id))
+            // Tell anyone @mentioned, then the assignee and creator, once each; the comment text itself is not copied into the notification.
+            var people = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
+            var author = people.First(p => p.Id == me.Id).User!.Name;
+            var mentioned = people.Where(p => p.Id != me.Id && PeopleEndpoints.Mentions(body, p.User!.Name)).Select(p => p.Id).ToList();
+            foreach (var who in mentioned)
+                await notify.NotifyAsync(who, "mention", $"{author} mentioned you in {t.Title}", "", $"/tasks/{t.Id}", ct: ct);
+            foreach (var who in new[] { t.AssigneeMemberId, t.CreatedByMemberId }.OfType<Guid>().Distinct().Where(x => x != me.Id && !mentioned.Contains(x)))
                 await notify.NotifyAsync(who, "comment", $"New comment on {t.Title}", t.Project!.Name, $"/tasks/{t.Id}", ct: ct);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new CommentDto(c.Id, c.AuthorMemberId, body, c.CreatedAt));

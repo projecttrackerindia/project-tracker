@@ -55,6 +55,7 @@ test('buying a plan: price, Razorpay page, and the plan turns on by itself', asy
 })
 
 test('owner admin panel: find a workspace, give a plan, pause and reopen it', async ({ page, browser }) => {
+  test.setTimeout(150_000) // many pages, two people
   await Api.login(BOSS, { name: 'Boss', workspaceName: 'Project Tracker HQ', acceptTerms: true })
   const t = await seedTeam('customer')
   const name = `Customer ${Date.now()}`
@@ -79,8 +80,9 @@ test('owner admin panel: find a workspace, give a plan, pause and reopen it', as
   await page.getByRole('link', { name }).click()
 
   await page.getByRole('button', { name: 'Give a plan' }).click()
-  await page.getByLabel('Plan', { exact: true }).selectOption('business')
-  await page.getByLabel('People', { exact: true }).fill('50')
+  await page.getByRole('dialog').getByRole('combobox', { name: 'Plan' }).click()
+  await page.getByRole('option', { name: 'Business' }).click()
+  await page.getByRole('dialog').getByLabel('People', { exact: true }).fill('50')
   await page.getByRole('dialog').getByRole('button', { name: 'Give plan' }).click()
   await expect(page.getByText('of 50 seats')).toBeVisible()
   await shot(page, 'admin-workspace')

@@ -2,6 +2,7 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Domain;
+using ProjectTracker.Api.Features;
 using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
 
 namespace ProjectTracker.Api.Services;
@@ -62,7 +63,7 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
     }
 
     private static string OvertimeLine(IEnumerable<PersonWeek> over) =>
-        string.Join(", ", over.Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.#}h)")) + OvertimeSuffix;
+        string.Join(", ", over.Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.##}h)")) + OvertimeSuffix;
 
     /// <summary>Plain, rule-based sentences: what went well and what needs attention.</summary>
     public static List<string> Summarize(WeeklyReport r, List<TaskItem> tasks, DateOnly today)
@@ -92,13 +93,13 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         static string Heading(string text) => EmailTemplates.Row(E(text), "6px 32px 10px 32px", "font-size:17px;line-height:24px;font-weight:bold;color:#111111;");
         static string Table(string rows) => EmailTemplates.Row($"""<table width="100%" cellpadding="0" cellspacing="0" border="0">{rows}</table>""");
 
-        var people = string.Concat(r.People.Select(p => $"<tr>{Cell(p.Name)}{Cell($"{p.Hours:0.#}", true, p.Overtime ? "color:#B3261E;font-weight:bold;" : "")}{Cell(p.Done.ToString(), true)}{Cell(p.Late.ToString(), true, p.Late > 0 ? "color:#B3261E;font-weight:bold;" : "")}</tr>"));
+        var people = string.Concat(r.People.Select(p => $"<tr>{Cell(p.Name)}{Cell($"{p.Hours:0.##}", true, p.Overtime ? "color:#B3261E;font-weight:bold;" : "")}{Cell(p.Done.ToString(), true)}{Cell(p.Late.ToString(), true, p.Late > 0 ? "color:#B3261E;font-weight:bold;" : "")}</tr>"));
         var due = string.Concat(r.NextWeek.Select(d => $"<tr>{Cell(d.Title)}{Cell(d.Person, false, "color:#5C5C5C;")}{Cell($"{d.Due:ddd d MMM}", true)}</tr>"));
         var title = r.Late > 0 || r.People.Any(p => p.Overtime) ? "A busy week. A few things to fix." : "A good week.";
         var summary = string.Join(" ", r.Summary);
         return EmailTemplates.Shell("Weekly report", "#8DE5BE", title, summary,
             EmailTemplates.Row($"{E(r.WorkspaceName)} &middot; {r.WeekStart:d MMM} to {r.WeekStart.AddDays(6):d MMM}", style: "font-size:14px;color:#5C5C5C;") +
-            EmailTemplates.Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>{Tile("#CDBEFF", $"{r.Hours:0.#}h", "logged")}{Tile("#8DE5BE", r.Done.ToString(), "tasks done")}{Tile("#FF8A65", r.Late.ToString(), "overdue")}{Tile("#FFD54A", r.DueNextWeek.ToString(), "due next")}</tr></table>""", "0 29px 20px 29px") +
+            EmailTemplates.Row($"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>{Tile("#CDBEFF", $"{r.Hours:0.##}h", "logged")}{Tile("#8DE5BE", r.Done.ToString(), "tasks done")}{Tile("#FF8A65", r.Late.ToString(), "overdue")}{Tile("#FFD54A", r.DueNextWeek.ToString(), "due next")}</tr></table>""", "0 29px 20px 29px") +
             EmailTemplates.Paragraph(summary) +
             Heading("People") + Table($"<tr>{Head("Person")}{Head("Hours", true)}{Head("Done", true)}{Head("Late", true)}</tr>{people}") +
             Heading("Due next week") + (due.Length == 0 ? EmailTemplates.Paragraph("Nothing is due.") : Table(due)) +
@@ -159,7 +160,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
             var visible = recipients.Where(x => HoursPrivacy.CanSee(ws, m, x, recipients)).Select(x => x.Id).ToHashSet();
             var wantsTeam = ws.WeeklyReportAudience == ReportAudience.Everyone || m.Role >= MemberRole.Lead;
             var seesAll = visible.Count == recipients.Count;
-            if (wantsTeam && seesAll) outbox.Queue(m.User!.Email, $"Weekly report · {report.Hours:0.#}h logged, {report.Done} done, {report.Late} late", html);
+            if (wantsTeam && seesAll) outbox.Queue(m.User!.Email, $"Weekly report · {report.Hours:0.##}h logged, {report.Done} done, {report.Late} late", html);
             else
             {
                 var mine = WeeklyReportService.Restrict(report, wantsTeam ? visible : new HashSet<Guid> { m.Id });
@@ -174,7 +175,8 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
     private static async Task RemindTimesheetsAsync(IServiceProvider sp, AppDbContext db, Workspace ws, DateOnly weekStart, CancellationToken ct)
     {
         var since = DateTimeOffset.UtcNow.AddHours(-12);
-        var sent = await db.Notifications.Where(n => n.Kind == "timesheet-reminder" && n.CreatedAt > since).Select(n => n.RecipientMemberId).ToListAsync(ct);
+        var link = TimeEndpoints.ReminderLink(weekStart); // a reminder about last week doesn't count
+        var sent = await db.Notifications.Where(n => n.Kind == "timesheet-reminder" && n.CreatedAt > since && (n.Link == "/my-work" || n.Link == link)).Select(n => n.RecipientMemberId).ToListAsync(ct);
         var done = await db.Timesheets.Where(t => t.WeekStart == weekStart && (t.Status == TimesheetStatus.Submitted || t.Status == TimesheetStatus.Approved))
             .Select(t => t.MemberId).ToListAsync(ct);
         var due = await db.Members.Where(m => m.Status == MemberStatus.Active && !done.Contains(m.Id) && !sent.Contains(m.Id) && m.WeeklyHours > 0).ToListAsync(ct);

@@ -19,6 +19,8 @@ const TABS: { to: string; label: string; icon: string; end?: boolean; also?: str
   { to: '/messages', label: 'Messages', icon: 'chat' },
   { to: '/report', label: 'Report', icon: 'chart' },
 ]
+/** Inside one project (its list or board) the menu shows Projects, where its back link leads. */
+const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
 const lit = (path: string, t: (typeof TABS)[number]) => (t.end ? path === t.to : path === t.to || path.startsWith(t.to + '/')) || !!t.also?.some(x => path.startsWith(x))
 
 interface SearchResults {
@@ -170,13 +172,13 @@ function useNewItems() {
 }
 
 function TabBar({ chats }: { chats: number }) {
-  const { pathname } = useLocation()
+  const loc = useLocation(), pathname = loc.pathname, at = place(loc)
   const items = useNewItems()
   const places = usePlaces()
   const [more, setMore] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   const tab = (to: string) => { const t = TABS.find(x => x.to === to)!; return (
-    <Link key={to} to={to} className={lit(pathname, t) ? 'on' : ''} aria-current={lit(pathname, t) ? 'page' : undefined}><Icon name={t.icon} size={20} />{t.label}
+    <Link key={to} to={to} className={lit(at, t) ? 'on' : ''} aria-current={lit(at, t) ? 'page' : undefined}><Icon name={t.icon} size={20} />{t.label}
       {to === '/messages' && chats > 0 && <span className="count" aria-label={`${chats} unread`}>{chats > 99 ? '99+' : chats}</span>}</Link>) }
   const rest = TABS.filter(t => !['/', '/tasks', '/messages'].includes(t.to))
   return (
@@ -184,9 +186,9 @@ function TabBar({ chats }: { chats: number }) {
       {tab('/')}{tab('/tasks')}
       <Menu button={<Icon name="plus" size={22} />} label="Create" className="tab-new" items={items} />
       {tab('/messages')}
-      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={more} className={rest.some(t => lit(pathname, t)) || places.some(p => pathname.startsWith(p.to)) ? 'on' : ''} onClick={() => setMore(o => !o)}><Icon name="menu" size={20} />More</button>
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={more} className={rest.some(t => lit(at, t)) || places.some(p => pathname.startsWith(p.to)) ? 'on' : ''} onClick={() => setMore(o => !o)}><Icon name="menu" size={20} />More</button>
       {more && <Popover anchor={btn} onClose={() => setMore(false)} width={300} align="end"><div role="menu" aria-label="More" className="menu">
-        <div className="more-grid">{rest.map(t => <Link key={t.to} to={t.to} role="menuitem" className={lit(pathname, t) ? 'on' : ''} onClick={() => setMore(false)}><Icon name={t.icon} size={20} />{t.label}</Link>)}</div>
+        <div className="more-grid">{rest.map(t => <Link key={t.to} to={t.to} role="menuitem" className={lit(at, t) ? 'on' : ''} onClick={() => setMore(false)}><Icon name={t.icon} size={20} />{t.label}</Link>)}</div>
         <Person places={places} onPick={() => setMore(false)} /></div></Popover>}
     </nav>
   )
@@ -206,7 +208,7 @@ export function Layout() {
   const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
   const unread = useUnread()
   const { on: assistant } = useAi()
-  const { pathname } = useLocation()
+  const loc = useLocation(), pathname = loc.pathname, at = place(loc)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [chatting, setChat] = useState(false)
   const setChatting = useCallback((v: boolean) => setChat(v), [])
@@ -224,7 +226,7 @@ export function Layout() {
         <div className="hdr-in">
           <div className="hdr-row">
             <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-            <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} aria-current={lit(pathname, t) ? 'page' : undefined} className={lit(pathname, t) ? 'on' : ''}>
+            <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
               {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
             <div className="hdr-right">
               <Search />

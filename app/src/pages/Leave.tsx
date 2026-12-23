@@ -1,107 +1,166 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { post } from '../api'
+import { fullDay, holidayEvent, monthName, monthStart, plural, shiftMonth, useLeaveEvents, useTimeOff, useTimeOffRange } from '../calendar/data'
+import { MonthView } from '../calendar/Grid'
+import { DatePicker, Segmented, useConfirm } from '../controls'
+import { addDays, changed, firstName, fmtDate, LEAVE_LABEL, parseDate, shortDay, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { useCreate } from '../popups'
 import { Page } from '../Shell'
-import { fmtDate, iso, LEAVE_LABEL, parseDate, todayIso, useAction, useAuth, useData, useDirectory, fmtDay } from '../lib'
-import type { Holiday, Leave as LeaveT } from '../types'
-import { Avatar, Field, Icon, Modal, Pill, Section } from '../ui'
+import type { Leave as LeaveT, WorkspaceSettings } from '../types'
+import { Avatar, Empty, Field, Icon, Loading, Modal, Pill, Section } from '../ui'
 
-const TONE: Record<string, string> = { Leave: 'pink', Sick: 'pink', HalfDay: 'pink', WorkFromHome: 'lavender' }
 const STATUS_TONE: Record<string, string> = { Pending: 'yellow', Approved: 'mint', Declined: 'coral', Cancelled: 'sand' }
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const TYPES = ['Leave', 'Sick', 'HalfDay', 'WorkFromHome'] as const
+const dates = (l: { startDate: string; endDate: string }) => `${shortDay(l.startDate)} ${fmtDate(l.startDate)}${l.endDate !== l.startDate ? ` – ${shortDay(l.endDate)} ${fmtDate(l.endDate)}` : ''}`
+const days = (n: number) => plural(n, 'working day')
 
 export default function Leave() {
   const { me } = useAuth()
   const { byId } = useDirectory()
-  const now = parseDate(todayIso())
-  const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() + 1 })
-  const { data, reload } = useData<{ leave: LeaveT[]; holidays: Holiday[] }>(`/leave?year=${ym.y}&month=${ym.m}`)
-  const leave = data?.leave
-  const holidays = data?.holidays
-  const [open, setOpen] = useState(false)
+  const create = useCreate(), confirm = useConfirm(), nav = useNavigate()
   const { run, busy } = useAction()
-  const [decideNote, setDecideNote] = useState('')
+  const [params, setParams] = useSearchParams()
+  const today = todayIso(), year = today.slice(0, 4)
+  // Requests for later months must not hide until someone opens that month, so this looks half a year ahead.
+  const near = useTimeOffRange(today, addDays(shiftMonth(today, 7), -1))
+  const whole = useTimeOffRange(`${year}-01-01`, today)
+  const all = useMemo(() => [...new Map([...(whole.data?.leave ?? []), ...(near.data?.leave ?? [])].map(l => [l.id, l])).values()].sort((a, b) => (a.startDate < b.startDate ? -1 : 1)), [whole.data, near.data])
+  const toDecide = all.filter(l => l.canDecide && l.status === 'Pending')
+  const mine = all.filter(l => l.memberId === me?.memberId)
+  const coming = mine.filter(l => l.endDate >= today), past = mine.filter(l => l.endDate < today && l.startDate >= `${year}-01-01`).reverse()
+  const away = all.filter(l => l.status === 'Approved' && l.endDate >= today && l.startDate <= addDays(today, 30))
+  const awayToday = away.filter(l => l.startDate <= today && l.type !== 'WorkFromHome')
+  const taken = (types: string[]) => mine.filter(l => l.status === 'Approved' && types.includes(l.type) && l.startDate >= `${year}-01-01` && l.startDate <= today).reduce((n, l) => n + l.workingDays, 0)
+  const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? `${params.get('month')}-01` : monthStart(today)
+  const setMonth = (m: string) => setParams(p => { const n = new URLSearchParams(p); if (m.slice(0, 7) === today.slice(0, 7)) n.delete('month'); else n.set('month', m.slice(0, 7)); return n }, { replace: true })
+  const ready = !!near.data
 
-  const first = new Date(ym.y, ym.m - 1, 1)
-  const lead = (first.getDay() + 6) % 7
-  const days = new Date(ym.y, ym.m, 0).getDate()
-  const cells = Array.from({ length: lead + days }, (_, i) => (i < lead ? null : iso(new Date(ym.y, ym.m - 1, i - lead + 1))))
-  const shift = (d: number) => setYm(({ y, m }) => { const x = new Date(y, m - 1 + d, 1); return { y: x.getFullYear(), m: x.getMonth() + 1 } })
-  const active = (leave ?? []).filter(l => l.status === 'Approved' || l.status === 'Pending')
-  const mine = (leave ?? []).filter(l => l.memberId === me?.memberId)
-  const toDecide = (leave ?? []).filter(l => l.canDecide && l.status === 'Pending')
-  const awayToday = active.filter(l => l.status === 'Approved' && l.startDate <= todayIso() && l.endDate >= todayIso())
+  const cancel = async (l: LeaveT) => {
+    if (await confirm({ title: l.status === 'Approved' ? 'Cancel this time off?' : 'Cancel this request?', body: `${LEAVE_LABEL[l.type]}, ${dates(l)}.`, confirm: 'Cancel it', cancel: 'Keep it', danger: true }))
+      run(async () => { await post(`/leave/${l.id}/cancel`); changed() }, 'Cancelled.')
+  }
 
   return (
-    <Page compact eyebrow="Leave & time off" title={awayToday.length ? `${awayToday.length} away today` : 'Everyone is in today'}
-      subtitle="Approved leave lowers the hours target, so nobody looks behind for taking a day off."
-      actions={<button className="btn light" onClick={() => setOpen(true)}><Icon name="plus" />Request time off</button>}>
-      {toDecide.length > 0 && <Section title="Waiting for you">
-        {toDecide.map(l => { const m = byId(l.memberId); return (
-          <div key={l.id} className="card" style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Avatar name={m?.name} color={m?.avatarColor} />
-            <span style={{ flex: 1, minWidth: 200 }}><b>{m?.name}</b> · {LEAVE_LABEL[l.type]} · {fmtDate(l.startDate)}{l.endDate !== l.startDate && ` – ${fmtDate(l.endDate)}`} <span className="muted">({l.workingDays} working day{l.workingDays === 1 ? '' : 's'})</span>
-              {l.reason && <div className="small muted">“{l.reason}”</div>}</span>
-            <input className="input" style={{ width: 220, height: 40 }} placeholder="Note (optional)" aria-label="Note" value={decideNote} onChange={e => setDecideNote(e.target.value)} />
-            <button className="btn small" disabled={busy} onClick={() => run(async () => { await post(`/leave/${l.id}/approve`, { note: decideNote }); setDecideNote(''); reload() }, 'Approved.')}>Approve</button>
-            <button className="btn small ghost" disabled={busy} onClick={() => run(async () => { await post(`/leave/${l.id}/decline`, { note: decideNote }); setDecideNote(''); reload() }, 'Declined.')}>Decline</button>
-          </div>)})}
-      </Section>}
-
-      <div className="row">
-        <Section title={`${MONTHS[ym.m - 1]} ${ym.y}`} white style={{ flex: '2 1 620px' }}
-          action={<div className="chips"><button className="chip" onClick={() => shift(-1)} aria-label="Previous month">←</button><button className="chip" onClick={() => shift(1)} aria-label="Next month">→</button></div>}>
-          <div className="cal" role="group" aria-label="Team leave calendar">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => <div key={d} aria-hidden="true" className="small muted" style={{ fontWeight: 600, padding: '0 4px' }}>{d}</div>)}
-            {cells.map((d, i) => {
-              if (!d) return <div key={i} className="cal-day off" />
-              const hol = (holidays ?? []).filter(h => h.date === d && h.isDayOff)
-              const away = active.filter(l => l.startDate <= d && l.endDate >= d)
-              const weekend = [0, 6].includes(parseDate(d).getDay())
-              return (
-                <div key={d} className="cal-day" aria-label={`${fmtDay(d)}${hol.length ? `, ${hol.map(h => h.name).join(', ')}` : ''}${away.length ? `, away: ${away.map(l => `${byId(l.memberId)?.name}${l.status === 'Pending' ? ' (pending)' : ''}`).join(', ')}` : ''}`} style={{ background: weekend ? 'var(--sand)' : undefined, outline: d === todayIso() ? '2px solid var(--ink)' : undefined }}>
-                  <span style={{ fontWeight: 700 }}>{parseDate(d).getDate()}</span>
-                  {hol.map(h => <span key={h.id} className="tag mint" title={h.name}>{h.name}</span>)}
-                  {away.slice(0, 3).map(l => <span key={l.id} className={`tag ${TONE[l.type]}`} style={l.status === 'Pending' ? { background: 'transparent', boxShadow: 'inset 0 0 0 1.5px currentColor', borderStyle: 'dashed' } : undefined} title={`${byId(l.memberId)?.name}: ${LEAVE_LABEL[l.type]}${l.status === 'Pending' ? ' (pending)' : ''}`}>{byId(l.memberId)?.name.split(' ')[0]}</span>)}
-                  {away.length > 3 && <span className="small muted">+{away.length - 3}</span>}
-                </div>)
-            })}
-          </div>
-          <div className="chips small"><Pill tone="pink">Leave</Pill><Pill tone="lavender">Work from home</Pill><Pill tone="mint">Holiday</Pill><span className="muted">Outlined = waiting for approval</span></div>
-        </Section>
-        <Section title="Your requests" style={{ flex: '1 1 320px' }}>
-          {mine.length === 0 && <p className="muted" style={{ margin: 0 }}>No requests this month.</p>}
-          {mine.map(l => (
-            <div key={l.id} className="card stack" style={{ gap: 6 }}>
-              <div className="spread"><b>{LEAVE_LABEL[l.type]}</b><Pill tone={STATUS_TONE[l.status]}>{l.status}</Pill></div>
-              <span className="small">{fmtDate(l.startDate)}{l.endDate !== l.startDate && ` – ${fmtDate(l.endDate)}`} · {l.workingDays} working day{l.workingDays === 1 ? '' : 's'}</span>
-              {l.approverMemberId && l.status === 'Pending' && <span className="small muted">Waiting for {byId(l.approverMemberId)?.name}</span>}
-              {(l.status === 'Pending' || (l.status === 'Approved' && l.startDate > todayIso())) &&
-                <button className="link-btn small" style={{ alignSelf: 'flex-start' }} onClick={() => run(async () => { await post(`/leave/${l.id}/cancel`); reload() }, 'Cancelled.')}>Cancel request</button>}
-            </div>))}
-          <p className="small muted" style={{ margin: 0 }}><Icon name="lock" size={12} /> Reasons are encrypted and only you, your approver and admins can read them.</p>
-        </Section>
-      </div>
-      {open && <RequestModal onClose={() => setOpen(false)} onDone={reload} />}
+    <Page back={{ to: '/calendar', label: 'Calendar' }} title="Leave & time off"
+      subtitle={!ready ? 'Ask for time off and see who is away' : awayToday.length ? `${plural(awayToday.length, 'person', 'people')} away today` : 'Everyone is in today'}
+      actions={<button className="btn light" onClick={() => create.leave()}><Icon name="plus" />Request time off</button>}>
+      {!ready ? near.error ? <Empty title="We couldn't load this" action={<button className="btn" onClick={changed}>Try again</button>}>Check your connection.</Empty> : <div className="lv-grid"><Loading rows={3} /><Loading rows={2} /></div> : <div className="lv-grid">
+        <div className="stack lv-col">
+          {toDecide.length > 0 && <Section title="Waiting for you" action={<Pill tone="yellow">{toDecide.length}</Pill>}>
+            {toDecide.map(l => <Decide key={l.id} l={l} also={all.filter(x => x.status === 'Approved' && x.type !== 'WorkFromHome' && x.memberId !== l.memberId && x.startDate <= l.endDate && x.endDate >= l.startDate)} />)}
+          </Section>}
+          <Section title="Your time off" white>
+            <div className="lv-sums" aria-label={`Taken in ${year}`}>
+              {([['Leave', ['Leave', 'HalfDay'], 'pink'], ['Sick leave', ['Sick'], 'pink'], ['From home', ['WorkFromHome'], 'lavender']] as const).map(([name, types, tone]) => { const n = taken([...types]); return (
+                <div key={name}><i className={tone} /><b>{whole.data ? n : '–'}</b><span>{name}<small>{n === 1 ? 'day' : 'days'} in {year}</small></span></div>) })}
+            </div>
+            {mine.length === 0 && whole.data && <Empty title="No time off yet" action={<button className="btn ghost" onClick={() => create.leave()}>Request time off</button>}>Your requests and their answers show here.</Empty>}
+            {coming.length > 0 && <Mine title="Coming up" list={coming} busy={busy} onCancel={cancel} />}
+            {past.length > 0 && <Mine title={`Earlier in ${year}`} list={past} busy={busy} />}
+            <p className="small muted lv-note"><Icon name="lock" size={14} />Reasons are encrypted. Only you, your approver and admins can read them.</p>
+          </Section>
+        </div>
+        <div className="stack lv-col">
+          <Section title={monthName(month)} white action={<span className="lv-nav"><button type="button" className="round-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}><Icon name="left" /></button><button type="button" className="round-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}><Icon name="right" /></button></span>}>
+            <TeamMonth month={month} onDay={d => nav(`/calendar?view=agenda&date=${d}&hide=tasks,projects`)} />
+          </Section>
+          <Section title="Away soon" action={<Link className="btn ghost small" to="/calendar?view=agenda&hide=tasks,projects">See in calendar</Link>}>
+            {away.length === 0 && <p className="muted lv-none">No one is away in the next 30 days.</p>}
+            {away.length > 0 && <div className="lv-away">{away.map(l => { const m = byId(l.memberId); return (
+              <div key={l.id}><Avatar name={m?.name} color={m?.avatarColor} size={36} /><span className="lv-text"><b>{m?.name}</b><small>{LEAVE_LABEL[l.type]} · {dates(l)}</small></span>
+                {l.startDate <= today && <Pill tone={l.type === 'WorkFromHome' ? 'lavender' : 'pink'}>Today</Pill>}</div>) })}</div>}
+          </Section>
+        </div>
+      </div>}
     </Page>
   )
 }
 
+function Mine({ title, list, busy, onCancel }: { title: string; list: LeaveT[]; busy: boolean; onCancel?: (l: LeaveT) => void }) {
+  const { byId } = useDirectory()
+  return <div className="lv-list"><h3>{title}</h3>{list.map(l => (
+    <div key={l.id} className="lv-row">
+      <span className="lv-text"><b>{dates(l)}</b><small>{LEAVE_LABEL[l.type]} · {days(l.workingDays)}{l.status === 'Pending' && l.approverMemberId ? ` · Waiting for ${byId(l.approverMemberId)?.name}` : ''}</small></span>
+      <Pill tone={STATUS_TONE[l.status]}>{l.status}</Pill>
+      {onCancel && (l.status === 'Pending' || (l.status === 'Approved' && l.startDate > todayIso())) && <button type="button" className="round-btn" disabled={busy} aria-label={`Cancel ${LEAVE_LABEL[l.type].toLowerCase()}, ${dates(l)}`} title="Cancel" onClick={() => onCancel(l)}><Icon name="x" size={16} /></button>}
+    </div>))}</div>
+}
+
+/** One request to answer. Each has its own note, sent only with that answer. */
+function Decide({ l, also }: { l: LeaveT; also: LeaveT[] }) {
+  const { byId } = useDirectory()
+  const { run, busy } = useAction()
+  const [note, setNote] = useState('')
+  const m = byId(l.memberId), name = firstName(m?.name)
+  const answer = (yes: boolean) => run(async () => { await post(`/leave/${l.id}/${yes ? 'approve' : 'decline'}`, { note }); changed() }, yes ? `Approved. ${name} has been told.` : `Declined. ${name} has been told.`)
+  return (
+    <div className="card lv-ask" role="group" aria-label={`${m?.name}, ${LEAVE_LABEL[l.type].toLowerCase()}, ${dates(l)}`}>
+      <div className="lv-ask-who"><Avatar name={m?.name} color={m?.avatarColor} size={44} /><span className="lv-text"><b>{m?.name}</b><small>{LEAVE_LABEL[l.type]} · {days(l.workingDays)}</small></span><b className="lv-when">{dates(l)}</b></div>
+      {l.reason && <p className="lv-reason">{l.reason}</p>}
+      {also.length > 0 && <p className="small muted lv-also">Also away then: {[...new Set(also.map(x => byId(x.memberId)?.name))].join(', ')}</p>}
+      <div className="lv-answer"><input className="input" placeholder={`Note to ${name} (optional)`} aria-label={`Note to ${m?.name}`} value={note} maxLength={500} onChange={e => setNote(e.target.value)} />
+        <button type="button" className="btn" disabled={busy} onClick={() => answer(true)}>Approve</button><button type="button" className="btn ghost" disabled={busy} onClick={() => answer(false)}>Decline</button></div>
+    </div>
+  )
+}
+
+function TeamMonth({ month, onDay }: { month: string; onDay: (d: string) => void }) {
+  const last = addDays(shiftMonth(month, 1), -1), [focus, setFocus] = useState('')
+  const { leave, holidays } = useTimeOff(month, last)
+  const off = useLeaveEvents(leave)
+  const events = useMemo(() => [...holidays.map(holidayEvent), ...off], [holidays, off])
+  const here = focus.slice(0, 7) === month.slice(0, 7) ? focus : todayIso().slice(0, 7) === month.slice(0, 7) ? todayIso() : month
+  return <>
+    <MonthView mini slots={4} month={month} events={events} focus={here} onFocus={d => { if (d >= month && d <= last) setFocus(d) }} onDay={onDay} onEvent={() => {}} label={`Team time off, ${monthName(month)}`} />
+    <div className="cal-key small muted"><span><i className="k leave" />Away</span><span><i className="k home" />From home</span><span><i className="k holiday" />Holiday</span><span><i className="k pending" />Waiting</span></div>
+  </>
+}
+
+/** Asks for time off. Counts the working days as the dates change, leaving out weekends and holidays. */
 export function RequestModal({ day, onClose, onDone }: { day?: string; onClose: () => void; onDone: () => void }) {
+  const { me } = useAuth()
+  const { byId } = useDirectory()
+  const toast = useToast()
   const [type, setType] = useState<LeaveT['type']>('Leave')
   const [start, setStart] = useState(day ?? todayIso())
-  const [end, setEnd] = useState(day ?? todayIso())
+  const [until, setUntil] = useState(day ?? todayIso())
   const [reason, setReason] = useState('')
   const { run, busy } = useAction()
+  const end = type === 'HalfDay' ? start : until
+  const { data: ws } = useData<WorkspaceSettings>('/workspace')
+  const { leave, holidays, loaded } = useTimeOff(start, addDays(end, 14))
+  const office = byId(me?.memberId)?.officeId
+  const span = Array.from({ length: Math.min(91, Math.max(1, Math.round((parseDate(end).getTime() - parseDate(start).getTime()) / 86400000) + 1)) }, (_, i) => addDays(start, i))
+  const works = (d: string) => (((ws?.workDays ?? 31) >> ((parseDate(d).getDay() + 6) % 7)) & 1) === 1
+  const free = holidays.filter(h => h.isDayOff && (!h.officeId || h.officeId === office) && works(h.date) && span.includes(h.date))
+  const count = span.filter(d => works(d) && !free.some(h => h.date === d)).length * (type === 'HalfDay' ? 0.5 : 1)
+  const overlap = leave.filter(l => l.startDate <= end && l.endDate >= start)
+  const own = overlap.find(l => l.memberId === me?.memberId)
+  const others = [...new Set(overlap.filter(l => l.memberId !== me?.memberId && l.status === 'Approved' && l.type !== 'WorkFromHome').map(l => byId(l.memberId)?.name))]
+  const send = () => run(async () => {
+    const r = await post<{ status: string; approver: string }>('/leave', { type, startDate: start, endDate: end, reason })
+    onDone(); onClose()
+    toast(r.status === 'Approved' ? 'Added to the calendar.' : `Request sent to ${byId(r.approver)?.name ?? 'your manager'}.`)
+  })
   return (
-    <Modal title="Request time off" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Cancel</button>
-      <button className="btn" disabled={busy} onClick={() => run(async () => { await post('/leave', { type, startDate: start, endDate: type === 'HalfDay' ? start : end, reason }); onDone(); onClose() }, 'Request sent to your manager.')}>Send request</button></>}>
-      <div className="chips">{(['Leave', 'Sick', 'HalfDay', 'WorkFromHome'] as const).map(t => <button key={t} type="button" className={'chip' + (type === t ? ' on' : '')} onClick={() => setType(t)}>{LEAVE_LABEL[t]}</button>)}</div>
-      <div className="form-grid">
-        <Field label={type === 'HalfDay' ? 'Day' : 'From'}>{id => <input id={id} type="date" className="input" value={start} onChange={e => { setStart(e.target.value); if (end < e.target.value) setEnd(e.target.value) }} />}</Field>
-        {type !== 'HalfDay' && <Field label="To">{id => <input id={id} type="date" className="input" value={end} min={start} onChange={e => setEnd(e.target.value)} />}</Field>}
+    <Modal title="Request time off" onClose={onClose} guard footer={<><button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn" disabled={busy || !!own} onClick={send}>Send request</button></>}>
+      <div className="field"><span className="label">What kind</span><div className="lv-types"><Segmented label="What kind" value={type} onChange={setType} options={TYPES.map(value => ({ value, label: LEAVE_LABEL[value] }))} /></div></div>
+      <div className="form-grid two">
+        <Field label={type === 'HalfDay' ? 'Day' : 'From'}>{id => <DatePicker id={id} value={start} required onChange={d => { setStart(d); if (until < d) setUntil(d) }} />}</Field>
+        {type !== 'HalfDay' && <Field label="To">{id => <DatePicker id={id} value={until} required onChange={setUntil} min={start} max={addDays(start, 90)} from={start} />}</Field>}
       </div>
-      <Field label="Reason" hint="Optional. Encrypted, seen only by you, your approver and admins.">{id => <textarea id={id} className="textarea" value={reason} onChange={e => setReason(e.target.value)} maxLength={500} />}</Field>
-      {type === 'WorkFromHome' && <p className="small muted" style={{ margin: 0 }}>Working from home doesn't change your hours target.</p>}
+      <div className={'lv-count' + (own ? ' bad' : '')} role="status"><b>{count}</b>
+        <span>{own ? <>You already have {LEAVE_LABEL[own.type].toLowerCase()} on {dates(own)}</> : <>{count === 1 ? 'working day' : count === 0.5 ? 'of a working day' : 'working days'}{start !== end ? `, back on ${nextDay(end, works, holidays.filter(h => h.isDayOff && (!h.officeId || h.officeId === office)).map(h => h.date))}` : ''}</>}
+          <small>{own ? 'Pick other days, or cancel that one first.' : [free.length > 0 && `${free.map(h => h.name).join(', ')} not counted.`, count === 0 && 'These days are already free.', others.length > 0 && `Also away: ${others.join(', ')}.`, type === 'WorkFromHome' && 'Your hours target stays the same.'].filter(Boolean).join(' ') || (loaded ? 'No one else is away then.' : ' ')}</small></span></div>
+      <Field label="Reason" hint="Optional. Encrypted, seen only by you, your approver and admins.">{id => <textarea id={id} className="textarea short" value={reason} onChange={e => setReason(e.target.value)} maxLength={500} />}</Field>
     </Modal>
   )
+}
+/** The first working day after `d`. */
+function nextDay(d: string, works: (d: string) => boolean, off: string[]) {
+  let x = addDays(d, 1)
+  for (let i = 0; i < 14 && (!works(x) || off.includes(x)); i++) x = addDays(x, 1)
+  return fullDay(x).replace(/ \d{4}$/, '')
 }

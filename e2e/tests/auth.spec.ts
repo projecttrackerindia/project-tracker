@@ -28,7 +28,11 @@ test('a wrong code is refused with a clear message', async ({ page }) => {
   const before = await lastCodeAt(email)
   await page.getByRole('button', { name: 'Email me a code' }).click()
   const real = await codeFor(email, before)
-  await page.getByLabel('6-digit code').fill(real === '123456' ? '654321' : '123456')
+  await expect(page.getByRole('button', { name: /Send a new code in 0:/ })).toBeDisabled()
+  // Pasted with a space, as some mail apps show it.
+  const wrong = real === '123456' ? '654 321' : '123 456'
+  await page.getByLabel('6-digit code').fill(wrong)
+  await expect(page.getByLabel('6-digit code')).toHaveValue(wrong.replace(' ', ''))
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('alert')).toContainText(/wrong or has expired/)
 })

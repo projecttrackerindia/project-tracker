@@ -1,323 +1,374 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
-import { api, del, get, getToken, patch, post } from '../api'
-import { CallCard, CallDialog, EmojiStickerPanel, FileCard, LockDialog, MessageText, QUICK, VideoIcon } from '../chat/parts'
-import { detect, extOf, findSecret, lock, MAX_FILE, size } from '../chat/secure'
-import { Sticker } from '../chat/Stickers'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { api, ApiError, del, get, patch, post } from '../api'
+import { Composer, type Outgoing, type Unsent } from '../chat/Composer'
+import { useChatHub, useKeyboardRoom, useMedia } from '../chat/live'
+import { MessageItem, type MessageActions } from '../chat/MessageItem'
+import { CallDialog, GroupIcon, VideoIcon } from '../chat/parts'
+import { Scroller } from '../chat/Scroller'
+import { lock } from '../chat/secure'
+import { dayName, dayOf, follows, when } from '../chat/text'
+import { useConfirm } from '../controls'
+import { firstName, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { Page } from '../Shell'
-import { ago, firstName, todayIso, useAction, useAuth, useData, useDirectory, useFestival, useToast } from '../lib'
-import type { Attachment, Conversation, Message, Reaction } from '../types'
-import { Avatar, Empty, Icon, Loading, Modal } from '../ui'
+import type { Attachment, Conversation, Member, Message, Reaction } from '../types'
+import { Avatar, Empty, ErrorState, Icon, Loading, Modal } from '../ui'
 
-interface HubEvents { onMessage: (m: Message) => void; onDeleted: (id: string) => void; onChanged: (m: Message) => void; onReactions: (id: string, r: Reaction[]) => void; onTyping: (conversationId: string, memberId: string) => void }
-function useChatHub(events: HubEvents) {
-  const [hub, setHub] = useState<HubConnection | null>(null)
-  const handlers = useRef(events)
-  useLayoutEffect(() => { handlers.current = events })
-  useEffect(() => {
-    const c = new HubConnectionBuilder().withUrl('/hubs/chat', { accessTokenFactory: () => getToken() ?? '' })
-      .withAutomaticReconnect().configureLogging(LogLevel.Warning).build()
-    c.on('message', (m: Message) => handlers.current.onMessage(m))
-    c.on('changed', (m: Message) => handlers.current.onChanged(m))
-    c.on('reactions', (x: { id: string; reactions: Reaction[] }) => handlers.current.onReactions(x.id, x.reactions))
-    c.on('typing', (x: { conversationId: string; memberId: string }) => handlers.current.onTyping(x.conversationId, x.memberId))
-    c.on('deleted', (x: { id: string }) => handlers.current.onDeleted(x.id))
-    // Start on the next tick, so a mount that is immediately undone (React strict mode, fast navigation) never opens a socket.
-    let stopped = false
-    const t = setTimeout(() => { if (!stopped) c.start().then(() => setHub(c)).catch(() => setHub(null)) }, 0)
-    return () => { stopped = true; clearTimeout(t); c.stop() }
-  }, [])
-  return hub
+const PAGE = 50
+interface Chat { items: Message[]; more: boolean }
+const summary = (m: Message) => (m.body || (m.callUrl ? 'started a call' : m.sticker ? 'sent a sticker' : m.attachments.length ? 'sent a file' : '')).slice(0, 80)
+/** Puts a fresh page of the newest messages together with what was already loaded. */
+function join(old: Chat | undefined, page: Message[]): Chat {
+  if (!old?.items.length || !page.length) return { items: page, more: page.length === PAGE }
+  const ids = new Set(page.map(m => m.id)), start = page[0].createdAt, end = page[page.length - 1].createdAt
+  // Away for so long that messages in between are missing: start again from the newest.
+  const touching = page.length < PAGE || old.items.some(m => ids.has(m.id))
+  const before = touching ? old.items.filter(m => !ids.has(m.id) && m.createdAt < start) : []
+  return { items: [...before, ...page, ...old.items.filter(m => !ids.has(m.id) && m.createdAt > end)], more: before.length ? old.more : page.length === PAGE }
 }
-
-function MessageItem({ m, onThread, onDelete, onReact, onEdit, mine }: { m: Message; onThread?: () => void; onDelete?: () => void; onReact?: (emoji: string) => void; onEdit?: (body: string) => Promise<unknown>; mine: boolean }) {
-  const { byId } = useDirectory()
-  const { me } = useAuth()
-  const [picking, setPicking] = useState(false)
-  const [editing, setEditing] = useState<string | null>(null)
-  const a = byId(m.authorMemberId)
-  const editable = mine && onEdit && !m.deleted && !m.sticker && !m.callUrl && !!m.body
-  return (
-    <div className="msg">
-      <Avatar name={a?.name} color={a?.avatarColor} size={36} />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div><b>{a?.name ?? 'Someone'}</b> <span className="small muted">{ago(m.createdAt)}{m.editedAt && !m.deleted && ' · edited'}</span></div>
-        {m.deleted ? <div className="muted small">Message deleted</div> : editing !== null ? (
-          <form className="stack" style={{ gap: 8 }} onSubmit={async e => { e.preventDefault(); if (editing.trim() && await onEdit!(editing.trim())) setEditing(null) }}>
-            <textarea className="textarea" autoFocus value={editing} maxLength={MAX_TEXT} onChange={e => setEditing(e.target.value)} aria-label="Edit message" onKeyDown={e => { if (e.key === 'Escape') setEditing(null) }} />
-            <span style={{ display: 'flex', gap: 8 }}><button className="btn small">Save</button><button type="button" className="btn small ghost" onClick={() => setEditing(null)}>Cancel</button></span></form>
-        ) : <>
-          {m.body && <MessageText body={m.body} />}
-          {m.sticker && <Sticker name={m.sticker} />}
-          {m.callUrl && <CallCard m={m} mine={mine} name={firstName(a?.name) || 'Someone'} />}
-          {m.attachments.length > 0 && <div className="files">{m.attachments.map(f => <FileCard key={f.id} a={f} />)}</div>}
-        </>}
-        {m.sharedTask && <Link to={`/tasks/${m.sharedTask.id}`} className="card" style={{ display: 'inline-flex', gap: 8, marginTop: 6, border: '1px solid var(--line)' }}><span className="small muted">{m.sharedTask.key}</span>{m.sharedTask.title}</Link>}
-        {!m.deleted && m.reactions.length > 0 && <div className="reactions">{m.reactions.map(r => {
-          const who = r.memberIds.map(id => id === me?.memberId ? 'You' : firstName(byId(id)?.name) || 'Someone').join(', ')
-          return <button key={r.emoji} type="button" className={r.memberIds.includes(me?.memberId ?? '') ? 'on' : ''} title={who} aria-label={`${r.emoji} ${r.memberIds.length}, ${who}`} disabled={!onReact} onClick={() => onReact?.(r.emoji)}>{r.emoji} {r.memberIds.length}</button>
-        })}</div>}
-        {!m.deleted && editing === null && <div className="msg-actions">
-          {onReact && (picking ? <span className="quick">{QUICK.map(e => <button key={e} type="button" aria-label={`React ${e}`} onClick={() => { onReact(e); setPicking(false) }}>{e}</button>)}<button type="button" aria-label="Close reactions" onClick={() => setPicking(false)}><Icon name="x" size={14} /></button></span>
-            : <button type="button" className="link-btn small" onClick={() => setPicking(true)}>React</button>)}
-          {onThread && <button className="link-btn small" onClick={onThread}>{m.replyCount ? `${m.replyCount} repl${m.replyCount === 1 ? 'y' : 'ies'}` : 'Reply in thread'}</button>}
-          {editable && <button className="link-btn small muted" onClick={() => setEditing(m.body)}>Edit</button>}
-          {mine && onDelete && <button className="link-btn small muted" onClick={onDelete}>Delete</button>}
-        </div>}
-      </div>
-    </div>
-  )
-}
-
-const MAX_TEXT = 4000
-interface Draft { key: number; file: File; password: string; days: number }
-interface Outgoing { body: string; sticker?: string; files: Draft[] }
-let draftKey = 0
-
-function Composer({ onSend, onTyping, placeholder, dropRef }: { onSend: (m: Outgoing) => Promise<boolean>; onTyping?: () => void; placeholder: string; dropRef?: RefObject<HTMLElement | null> }) {
-  const [text, setText] = useState('')
-  const [files, setFiles] = useState<Draft[]>([])
-  const [busy, setBusy] = useState(false)
-  const [panel, setPanel] = useState(false)
-  const [locking, setLocking] = useState<Draft | null>(null)
-  const [dismissed, setDismissed] = useState('')
-  const box = useRef<HTMLTextAreaElement>(null)
-  const pick = useRef<HTMLInputElement>(null)
-  const typed = useRef(0)
-  const toast = useToast()
-  const festival = useFestival()
-
-  const add = useCallback((list: File[]) => {
-    const ok = list.filter(f => f.size > 0 && f.size <= MAX_FILE)
-    if (ok.length < list.length) toast('Files can be up to 25 MB, and not empty.', true)
-    setFiles(old => { const all = [...old, ...ok.map(file => ({ key: ++draftKey, file, password: '', days: 0 }))]; if (all.length > 10) toast('Send up to 10 files at a time.', true); return all.slice(0, 10) })
-  }, [toast])
-  const asFile = (content: string, ext: string, protect = false) => {
-    const d: Draft = { key: ++draftKey, file: new File([content], ext === 'json' ? 'data.json' : `snippet.${ext}`, { type: ext === 'json' ? 'application/json' : 'text/plain' }), password: '', days: protect ? 1 : 0 }
-    setFiles(f => [...f, d].slice(0, 10)); setText('')
-    if (protect) setLocking(d)
-  }
-  // Files dropped anywhere on the conversation.
-  useEffect(() => {
-    const el = dropRef?.current
-    if (!el) return
-    const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); el.classList.add('dropping') } }
-    const out = (e: DragEvent) => { if (!el.contains(e.relatedTarget as Node)) el.classList.remove('dropping') }
-    const drop = (e: DragEvent) => { el.classList.remove('dropping'); if (e.dataTransfer?.files.length) { e.preventDefault(); add([...e.dataTransfer.files]) } }
-    el.addEventListener('dragover', over); el.addEventListener('dragleave', out); el.addEventListener('drop', drop)
-    return () => { el.removeEventListener('dragover', over); el.removeEventListener('dragleave', out); el.removeEventListener('drop', drop) }
-  }, [dropRef, add])
-
-  const send = async (sticker?: string) => {
-    if (busy || (!sticker && !text.trim() && !files.length)) return
-    setBusy(true)
-    try { if (await onSend(sticker ? { body: '', sticker, files: [] } : { body: text.trim(), files })) { if (sticker) setPanel(false); else { setText(''); setFiles([]); setDismissed('') } } } finally { setBusy(false) }
-  }
-  const insert = (e: string) => {
-    const at = box.current?.selectionStart ?? text.length
-    setText(t => (t.slice(0, at) + e + t.slice(at)).slice(0, MAX_TEXT))
-    requestAnimationFrame(() => box.current?.setSelectionRange(at + e.length, at + e.length))
-  }
-  const secret = findSecret(text), found = detect(text)
-  const hint = dismissed === text ? null : secret ? 'secret' : found ? 'code' : null
-  const close = useCallback(() => setPanel(false), [])
-  return (
-    <div className="composer-wrap">
-      {panel && <EmojiStickerPanel today={todayIso()} festival={festival?.key} onEmoji={insert} onSticker={send} onClose={close} />}
-      {hint === 'secret' && <div className="hint-bar warn" role="status"><Icon name="lock" size={16} /><span>This looks like it contains {secret}. Everyone in this chat could copy it.</span>
-        <button type="button" className="btn small" onClick={() => asFile(found?.content ?? text, found?.ext ?? 'txt', true)}>Lock with a password</button><button type="button" className="link-btn small" onClick={() => setDismissed(text)}>Send anyway</button></div>}
-      {hint === 'code' && found && <div className="hint-bar" role="status"><Icon name="list" size={16} /><span>This looks like {found.label}.</span>
-        <button type="button" className="btn small" onClick={() => asFile(found.content, found.ext)}>Send as .{found.ext} file</button><button type="button" className="link-btn small" onClick={() => setDismissed(text)}>Keep as text</button></div>}
-      {files.length > 0 && <div className="drafts">{files.map(d => <div key={d.key} className="draft">
-        <span className={'file-kind' + (d.password ? ' locked' : '')}>{d.password ? <Icon name="lock" size={16} /> : extOf(d.file.name) || 'file'}</span>
-        <span className="draft-name"><b>{d.file.name}</b><span className="small muted">{size(d.file.size)}{d.password && ' · locked'}{d.days > 0 && ` · erased after ${d.days} day${d.days > 1 ? 's' : ''}`}</span></span>
-        <button type="button" className="btn small ghost" onClick={() => setLocking(d)}>{d.password ? 'Change' : 'Protect'}</button>
-        <button type="button" className="icon-btn plain" aria-label={`Remove ${d.file.name}`} onClick={() => setFiles(f => f.filter(x => x.key !== d.key))}><Icon name="x" size={16} /></button></div>)}</div>}
-      <form className="composer" onSubmit={e => { e.preventDefault(); send() }}>
-        <input ref={pick} type="file" multiple hidden onChange={e => { add([...(e.target.files ?? [])]); e.target.value = '' }} aria-label="Choose files" />
-        <button type="button" className="icon-btn plain" aria-label="Attach files" title="Attach files" onClick={() => pick.current?.click()}><Icon name="plus" /></button>
-        <textarea ref={box} value={text} placeholder={placeholder} aria-label={placeholder} rows={1}
-          onChange={e => { setText(e.target.value.slice(0, MAX_TEXT)); if (Date.now() - typed.current > 2500) { typed.current = Date.now(); onTyping?.() } }}
-          onPaste={e => {
-            const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); add(f); return }
-            const t = e.clipboardData.getData('text')
-            if (t.length + text.length > MAX_TEXT) { e.preventDefault(); const k = detect(t); if (findSecret(t)) asFile(k?.content ?? t, k?.ext ?? 'txt', true); else asFile(k?.content ?? t, k?.ext ?? 'txt'); toast('That was long, so it became a file.') }
-          }}
-          onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (hint !== 'secret') send() } }} />
-        <button type="button" data-panel-button className="icon-btn plain" aria-label="Emoji and stickers" title="Emoji and stickers" aria-expanded={panel} onClick={() => setPanel(p => !p)}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8.5 14q3.5 4 7 0M9 9.5h.01M15 9.5h.01" /></svg></button>
-        <button className="btn small" disabled={(!text.trim() && !files.length) || busy || hint === 'secret'} aria-label="Send">{busy ? '…' : <Icon name="send" size={16} />}</button>
-      </form>
-      {locking && <LockDialog name={locking.file.name} password={locking.password} days={locking.days} onClose={() => setLocking(null)}
-        onSave={(password, days) => { setFiles(f => f.map(x => x.key === locking.key ? { ...x, password, days } : x)); setLocking(null) }} />}
-    </div>
-  )
-}
-
-const NARROW = '(max-width: 1100px)'
-function useNarrow() {
-  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches)
-  useEffect(() => {
-    const q = matchMedia(NARROW); const on = () => setNarrow(q.matches)
-    q.addEventListener('change', on)
-    return () => q.removeEventListener('change', on)
-  }, [])
-  return narrow
-}
-
-const summary = (m: Message) => (m.body || (m.callUrl ? 'Started a call' : m.sticker ? 'Sent a sticker' : m.attachments.length ? 'Sent a file' : '')).slice(0, 80)
 
 export default function Messages() {
   const { me } = useAuth()
   const { members, byId } = useDirectory()
   const [params, setParams] = useSearchParams()
-  const { data: convos, setData: setConvos, loading } = useData<Conversation[]>('/conversations')
-  // Wide screens show the list and a chat side by side. Narrow ones show one at a time, so nothing is opened (or marked read) unasked.
-  const narrow = useNarrow()
-  const activeId = params.get('c') ?? (narrow ? null : convos?.[0]?.id) ?? null
-  const active = convos?.find(c => c.id === activeId)
-  const [msgs, setMsgs] = useState<Message[] | null>(null)
-  const [threadOf, setThreadOf] = useState<Message | null>(null)
-  const [replies, setReplies] = useState<Message[]>([])
-  const [newOpen, setNewOpen] = useState(false)
-  const { run } = useAction()
-  const bottom = useRef<HTMLDivElement>(null)
+  const loc = useLocation(), nav = useNavigate()
+  const { data: convos, setData: setConvos, loading, error, reload } = useData<Conversation[]>('/conversations')
+  // The list may first show what it held last time; unread counts are only trusted once it is fresh.
+  const [fresh, setFresh] = useState(false)
+  useEffect(() => { if (!loading) setFresh(true) }, [loading])
 
-  const [typing, setTyping] = useState<{ id: string; name: string } | null>(null)
-  const typingOff = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // Wide screens show the list beside a chat. Phones show one at a time, so nothing is opened (or marked read) unasked.
+  const phone = useMedia('(max-width: 760px)')
+  const activeId = params.get('c'), threadId = params.get('t')
+  const active = convos?.find(c => c.id === activeId)
+  const [chats, setChats] = useState<Record<string, Chat>>({})
+  const [threads, setThreads] = useState<Record<string, Message[]>>({})
+  const [parent, setParent] = useState<Message | null>(null) // only for a thread older than what is loaded
+  const [failed, setFailed] = useState<string | null>(null)
+  const [tries, setTries] = useState(0)
+  const [marker, setMarker] = useState<string | null>(null)
+  const [typing, setTyping] = useState<{ chat: string; name: string } | null>(null)
+  const [newOpen, setNewOpen] = useState(false)
+  const [details, setDetails] = useState(false)
   const [calling, setCalling] = useState(params.get('call') === '1')
+  const { run } = useAction()
+  const confirm = useConfirm()
+  const toast = useToast()
   const pane = useRef<HTMLElement>(null)
+  const unsent = useRef(new Map<string, Unsent>())
+  const typingOff = useRef<ReturnType<typeof setTimeout>>(undefined), readSoon = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const seen = useRef(new Set<string>())
+  const now = useRef({ convos, activeId }) // the latest, for things that happen later
+  useLayoutEffect(() => { now.current = { convos, activeId } })
+  useKeyboardRoom(phone && !!activeId)
+
+  const title = useCallback((c: Conversation) => (c.kind === 'Direct' ? byId(c.otherMemberId)?.name || c.title || 'Someone' : c.title || 'Group chat'), [byId])
   const everywhere = (id: string, change: (m: Message) => Message) => {
-    setMsgs(l => l?.map(x => x.id === id ? change(x) : x) ?? null); setReplies(l => l.map(x => x.id === id ? change(x) : x)); setThreadOf(t => t?.id === id ? change(t) : t)
+    const each = (l: Message[]) => (l.some(x => x.id === id) ? l.map(x => (x.id === id ? change(x) : x)) : l)
+    setChats(all => Object.fromEntries(Object.entries(all).map(([k, c]) => [k, { ...c, items: each(c.items) }])))
+    setThreads(all => Object.fromEntries(Object.entries(all).map(([k, l]) => [k, each(l)])))
+    setParent(p => (p?.id === id ? change(p) : p))
+  }
+  const calm = useCallback((id: string) => setConvos(l => l?.map(c => (c.id === id && c.unread ? { ...c, unread: 0 } : c)) ?? null), [setConvos])
+  /** Asking for messages is what marks a chat as read; asking for ones before 2000 fetches none. */
+  const markRead = useCallback((id: string) => {
+    clearTimeout(readSoon.current)
+    readSoon.current = setTimeout(() => { get(`/conversations/${id}/messages?before=2000-01-01T00:00:00Z`).then(() => dispatchEvent(new Event('pt:unread'))).catch(() => {}) }, 600)
+  }, [])
+
+  /** One new message, from the live connection or from sending it here. Whichever comes first counts, once. */
+  const arrive = (m: Message) => {
+    if (seen.current.has(m.id)) return
+    seen.current.add(m.id)
+    const here = m.conversationId === activeId, mine = m.authorMemberId === me?.memberId, away = document.hidden
+    if (here && !mine) setTyping(null)
+    if (m.parentMessageId) {
+      const p = m.parentMessageId
+      everywhere(p, x => ({ ...x, replyCount: x.replyCount + 1, lastReplyAt: m.createdAt, repliers: x.repliers.includes(m.authorMemberId) ? x.repliers : [...x.repliers, m.authorMemberId] }))
+      setThreads(t => (t[p] && !t[p].some(x => x.id === m.id) ? { ...t, [p]: [...t[p], m] } : t))
+    } else setChats(all => { const c = all[m.conversationId]; return c && !c.items.some(x => x.id === m.id) ? { ...all, [m.conversationId]: { ...c, items: [...c.items, m] } } : all })
+    if (here && !mine) { if (away) setMarker(old => old ?? m.id); else markRead(m.conversationId) }
+    setConvos(list => list?.map(c => (c.id !== m.conversationId ? c : { ...c, unread: mine || (here && !away) ? 0 : c.unread + 1,
+      ...(m.parentMessageId ? {} : { preview: `${firstName(byId(m.authorMemberId)?.name) || 'Someone'}: ${summary(m)}`, lastAt: m.createdAt }) })).sort((a, b) => b.lastAt.localeCompare(a.lastAt)) ?? null)
+    if (!mine && !here) dispatchEvent(new Event('pt:unread'))
   }
 
-  const hub = useChatHub({
-    onMessage: m => {
-      if (m.conversationId === activeId) setTyping(null)
-      if (m.conversationId === activeId) {
-        if (m.parentMessageId) {
-          // Our own replies were already counted when we sent them.
-          if (m.authorMemberId !== me?.memberId) setMsgs(list => list?.map(x => (x.id === m.parentMessageId ? { ...x, replyCount: x.replyCount + 1 } : x)) ?? null)
-          if (threadOf?.id === m.parentMessageId) setReplies(r => (r.some(x => x.id === m.id) ? r : [...r, m]))
-        } else setMsgs(list => (list && !list.some(x => x.id === m.id) ? [...list, m] : list))
-      }
-      setConvos(list => list?.map(c => (c.id === m.conversationId ? { ...c, preview: summary(m), lastAt: m.createdAt, unread: c.id === activeId || m.authorMemberId === me?.memberId ? 0 : c.unread + 1 } : c))
-        .sort((a, b) => b.lastAt.localeCompare(a.lastAt)) ?? null)
-    },
-    onDeleted: id => everywhere(id, x => ({ ...x, deleted: true, body: '', sticker: null, callUrl: null, attachments: [], reactions: [] })),
+  const { hub, version } = useChatHub({
+    onMessage: arrive,
+    onDeleted: id => { everywhere(id, x => ({ ...x, deleted: true, body: '', sticker: null, callUrl: null, attachments: [], reactions: [] })); reload() },
     onChanged: m => everywhere(m.id, x => ({ ...x, body: m.body, editedAt: m.editedAt })),
     onReactions: (id, reactions) => everywhere(id, x => ({ ...x, reactions })),
-    onTyping: (cid, who) => { if (cid !== activeId) return; setTyping({ id: who, name: firstName(byId(who)?.name) || 'Someone' }); clearTimeout(typingOff.current); typingOff.current = setTimeout(() => setTyping(null), 4000) },
+    onTyping: (chat, who) => { if (chat !== activeId) return; setTyping({ chat, name: firstName(byId(who)?.name) || 'Someone' }); clearTimeout(typingOff.current); typingOff.current = setTimeout(() => setTyping(null), 4000) },
   })
+  // Listen to every chat, so the list stays right too. The open one is joined last: typing goes to that one.
+  const ids = useMemo(() => (convos ?? []).map(c => c.id).sort().join(), [convos])
+  useEffect(() => {
+    if (!hub || !ids) return
+    let live = true
+    void (async () => {
+      for (const id of ids.split(',')) { if (!live) return; if (id !== now.current.activeId) await hub.invoke('Join', id).catch(() => {}) }
+      if (live && now.current.activeId) await hub.invoke('Join', now.current.activeId).catch(() => {})
+    })()
+    return () => { live = false }
+  }, [hub, version, ids])
+  useEffect(() => { if (hub && activeId) hub.invoke('Join', activeId).catch(() => {}) }, [hub, version, activeId])
+  // New chats, and anything missed while this tab was in the background.
+  useEffect(() => {
+    const look = () => { if (document.hidden) return; reload(); const id = now.current.activeId; if (id) { markRead(id); calm(id) } }
+    const every = setInterval(() => { if (!document.hidden) reload() }, 60_000)
+    document.addEventListener('visibilitychange', look)
+    return () => { clearInterval(every); document.removeEventListener('visibilitychange', look); clearTimeout(readSoon.current); clearTimeout(typingOff.current) }
+  }, [reload, markRead, calm])
+
+  /* ---------- Which chat is open lives in the address: ?c=<chat>&t=<thread> ---------- */
+  const projectId = params.get('p')
+  useEffect(() => {
+    if (!convos) return
+    // "Call team" and "Open chat" on a project come here as ?p=<project>.
+    if (projectId) {
+      const c = convos.find(x => x.projectId === projectId)
+      if (!c && !fresh) return
+      if (!c) toast("You're not in a chat for that project.")
+      else if (params.get('call')) setCalling(true)
+      setParams(c ? { c: c.id } : {}, { replace: true })
+    } else if (!activeId && !phone && fresh && convos.length) setParams({ c: convos[0].id }, { replace: true })
+  }, [projectId, convos, fresh, activeId, phone, params, setParams, toast])
+  const openChat = useCallback((id: string) => { if (id !== now.current.activeId) setParams({ c: id }, { state: { list: true } }) }, [setParams])
+  const toList = () => { if ((loc.state as { list?: boolean } | null)?.list) nav(-1); else setParams({}, { replace: true }) }
+  const openThread = (m: Message) => setParams({ c: activeId!, t: m.id }, { state: { ...(loc.state as object | null), thread: true } })
+  const closeThread = () => { if ((loc.state as { thread?: boolean } | null)?.thread) nav(-1); else setParams({ c: activeId! }, { replace: true }) }
 
   useEffect(() => {
-    if (!activeId) return
-    setMsgs(null); setThreadOf(null)
-    get<Message[]>(`/conversations/${activeId}/messages`).then(m => { setMsgs(m); dispatchEvent(new Event('pt:unread')) }).catch(() => setMsgs([]))
-    setConvos(list => list?.map(c => (c.id === activeId ? { ...c, unread: 0 } : c)) ?? null)
-  }, [activeId, setConvos])
-  useEffect(() => {
-    if (!hub || !activeId) return
-    hub.invoke('Join', activeId).catch(() => {})
-    return () => { hub.invoke('Leave', activeId).catch(() => {}) }
-  }, [hub, activeId])
-  // Scroll only the message list, never the page: otherwise the header jumps away on phones.
-  useEffect(() => { const box = bottom.current?.parentElement; if (box) box.scrollTop = box.scrollHeight }, [msgs?.length])
+    if (!activeId || !fresh) return
+    let live = true
+    const unread = now.current.convos?.find(c => c.id === activeId)?.unread ?? 0
+    setFailed(null)
+    get<Message[]>(`/conversations/${activeId}/messages`).then(page => {
+      if (!live) return
+      setChats(all => ({ ...all, [activeId]: join(all[activeId], page) }))
+      // Counts back over other people's messages. Your own message means you had read up to there.
+      let left = unread, first: string | null = null
+      for (let i = page.length - 1; i >= 0 && left > 0 && page[i].authorMemberId !== me?.memberId; i--) if (!page[i].deleted) { first = page[i].id; left-- }
+      if (first) setMarker(first)
+      calm(activeId); dispatchEvent(new Event('pt:unread'))
+    }).catch(e => { if (live) setFailed(e instanceof ApiError ? e.message : 'Network problem. Check your connection.') })
+    return () => { live = false }
+  }, [activeId, fresh, version, tries, me?.memberId, calm])
+  useEffect(() => () => { setMarker(null); setTyping(null); setDetails(false) }, [activeId])
 
-  const openThread = async (m: Message) => {
-    setThreadOf(m); setReplies([])
-    const r = await get<{ parent: Message; replies: Message[] }>(`/messages/${m.id}/thread`); setReplies(r.replies)
+  const older = useRef(false)
+  const loadOlder = () => {
+    const c = activeId ? chats[activeId] : undefined
+    if (!activeId || !c?.more || older.current) return
+    older.current = true
+    get<Message[]>(`/conversations/${activeId}/messages?before=${encodeURIComponent(c.items[0].createdAt)}`)
+      .then(page => setChats(all => { const x = all[activeId]; const had = new Set(x.items.map(m => m.id)); return { ...all, [activeId]: { items: [...page.filter(m => !had.has(m.id)), ...x.items], more: page.length === PAGE } } }))
+      .catch(() => {}).finally(() => { older.current = false })
   }
-  const show = (m: Message) => {
-    if (m.parentMessageId) { setReplies(r => (r.some(x => x.id === m.id) ? r : [...r, m])); setMsgs(l => l?.map(x => (x.id === m.parentMessageId ? { ...x, replyCount: x.replyCount + 1 } : x)) ?? null) }
-    else setMsgs(l => (l && !l.some(x => x.id === m.id) ? [...l, m] : l))
-    setConvos(list => list?.map(c => (c.id === m.conversationId ? { ...c, preview: summary(m), lastAt: m.createdAt } : c)).sort((a, b) => b.lastAt.localeCompare(a.lastAt)) ?? null)
-  }
+  useEffect(() => {
+    if (!threadId) return
+    let live = true
+    get<{ parent: Message; replies: Message[] }>(`/messages/${threadId}/thread`).then(r => {
+      if (!live) return
+      setThreads(t => ({ ...t, [threadId]: r.replies })); setParent(r.parent)
+    }).catch(() => { if (live) { toast("That thread isn't here any more.", true); setParams(p => { p.delete('t'); return p }, { replace: true }) } })
+    return () => { live = false }
+  }, [threadId, version, setParams, toast])
+
+  /* ---------- Actions ---------- */
   const send = async (out: Outgoing, parentMessageId?: string) => !!await run(async () => {
-    const uploaded: Attachment[] = []
+    const to = activeId, uploaded: Attachment[] = []
     try {
       for (const d of out.files) {
         const plain = await d.file.arrayBuffer()
         const q = new URLSearchParams({ name: d.file.name, type: d.file.type || 'application/octet-stream', locked: String(!!d.password), ...(d.days ? { expiresInDays: String(d.days) } : {}) })
-        uploaded.push(await api<Attachment>(`/conversations/${activeId}/attachments?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([d.password ? await lock(plain, d.password) : plain]) }))
+        uploaded.push(await api<Attachment>(`/conversations/${to}/attachments?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: new Blob([d.password ? await lock(plain, d.password) : plain]) }))
       }
-      show(await post<Message>(`/conversations/${activeId}/messages`, { body: out.body, sticker: out.sticker, attachmentIds: uploaded.map(a => a.id), parentMessageId }))
+      arrive(await post<Message>(`/conversations/${to}/messages`, { body: out.body, sticker: out.sticker, attachmentIds: uploaded.map(a => a.id), parentMessageId }))
     } catch (e) { uploaded.forEach(a => del(`/attachments/${a.id}`).catch(() => {})); throw e }
+    setMarker(null)
     return true
   })
-  const react = (m: Message) => (emoji: string) => { run(async () => { const reactions = await post<Reaction[]>(`/messages/${m.id}/reactions`, { emoji }); everywhere(m.id, x => ({ ...x, reactions })) }) }
-  const edit = (m: Message) => (body: string) => run(async () => { const n = await patch<Message>(`/messages/${m.id}`, { body }); everywhere(m.id, x => ({ ...x, body: n.body, editedAt: n.editedAt })); return true })
-  const erase = (m: Message) => () => { if (confirm('Delete this message for everyone? Its files are erased too.')) run(() => del(`/messages/${m.id}`)) }
-  // "Call the team" and "Open chat" on a project come here as ?p=<project>.
-  const projectId = params.get('p')
-  useEffect(() => {
-    if (!projectId || !convos) return
-    const c = convos.find(x => x.projectId === projectId)
-    setParams(c ? { c: c.id } : {}, { replace: true })
-  }, [projectId, convos, setParams])
-  const title = (c: Conversation) => (c.kind === 'Direct' ? byId(c.otherMemberId)?.name ?? c.title : c.title)
+  const actions: MessageActions = {
+    react: (m, emoji) => { run(async () => { const reactions = await post<Reaction[]>(`/messages/${m.id}/reactions`, { emoji }); everywhere(m.id, x => ({ ...x, reactions })) }) },
+    edit: (m, body) => run(async () => { const n = await patch<Message>(`/messages/${m.id}`, { body }); everywhere(m.id, x => ({ ...x, body: n.body, editedAt: n.editedAt })); return true }),
+    remove: async m => {
+      if (!await confirm({ title: 'Delete this message?', body: 'It goes away for everyone, and its files are erased too.', confirm: 'Delete', danger: true })) return
+      run(async () => { await del(`/messages/${m.id}`); everywhere(m.id, x => ({ ...x, deleted: true, body: '', sticker: null, callUrl: null, attachments: [], reactions: [] })) })
+    },
+  }
+  const direct = (memberId: string) => run(async () => {
+    const had = convos?.find(c => c.kind === 'Direct' && c.otherMemberId === memberId)
+    const id = had?.id ?? (await post<{ id: string }>('/conversations/direct', { memberId })).id
+    if (!had) setConvos(await get<Conversation[]>('/conversations'))
+    setNewOpen(false); setDetails(false); openChat(id)
+  })
 
+  const chat = activeId ? chats[activeId] : undefined
+  const others = members.filter(m => m.id !== me?.memberId && m.status === 'Active')
+  const threadTop = threadId ? chat?.items.find(m => m.id === threadId) ?? (parent?.id === threadId ? parent : null) : null
+  const none = convos?.length === 0
   return (
-    <Page compact chatting={narrow && !!activeId} eyebrow="Messages" title={active ? title(active) : 'Messages'} subtitle={narrow && activeId ? undefined : 'Project chats and direct messages. Everything is encrypted when stored.'}
-      actions={<>
-        {narrow && activeId && <button className="btn on-dark-ghost chat-back" onClick={() => setParams({}, { replace: true })}><Icon name="back" size={16} />All chats</button>}
-        {active && <button className="btn on-dark-ghost" onClick={() => setCalling(true)} aria-label={`Call ${title(active)}`}><VideoIcon /><span className="call-word">Call</span></button>}
-        {!(narrow && activeId) && <button className="btn light" onClick={() => setNewOpen(true)}><Icon name="plus" />New message</button>}
-      </>}>
-      {loading ? <Loading /> : !convos?.length ? (
-        <Empty title="No conversations yet" action={<button className="btn" onClick={() => setNewOpen(true)}>Message someone</button>}>Every project gets its own chat. You can also message anyone in your team directly.</Empty>
-      ) : (
-        <div className={'chat' + (threadOf ? '' : ' no-thread')}>
-          {(!narrow || !activeId) && <nav className="panel" style={{ padding: 12, gap: 4 }} aria-label="Conversations">
-            {convos.map(c => (
-              <button key={c.id} className={'convo' + (c.id === activeId ? ' on' : '')} onClick={() => setParams({ c: c.id }, { replace: true })} aria-current={c.id === activeId}>
-                {c.kind === 'Direct' ? <Avatar name={title(c)} color={byId(c.otherMemberId)?.avatarColor} size={38} />
-                  : <span className="avatar" style={{ width: 38, height: 38, borderRadius: 12, background: c.color ?? 'var(--lavender)' }}>#</span>}
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}><b style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title(c)}</b><span className="small muted" style={{ whiteSpace: "nowrap" }}>{ago(c.lastAt)}</span></span>
-                  <span className="small muted" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.preview || 'No messages yet'}</span>
-                </span>
-                {c.unread > 0 && <span className="pill coral" style={{ padding: '2px 8px' }}>{c.unread}</span>}
-              </button>
-            ))}
-          </nav>}
+    <Page chatting={phone && !!activeId} title="Messages" actions={<button className="btn light" onClick={() => setNewOpen(true)}><Icon name="plus" />New message</button>}>
+      {!convos && error ? <div className="msgr-none"><ErrorState error={error} retry={reload} /></div> : none ? <div className="msgr-none">
+        <Empty title="No conversations yet" action={<button className="btn" onClick={() => setNewOpen(true)}>Message someone</button>}>Every project gets its own chat. You can also message anyone in your team directly.</Empty></div> : (
+        <div className={'msgr' + (threadId ? ' with-thread' : '') + (phone && !activeId ? ' list-only' : ' fit')}>
+          {(!phone || !activeId) && <ChatList convos={convos} activeId={activeId} title={title} people={others} onOpen={openChat} onDirect={direct} onNew={() => setNewOpen(true)} />}
 
-          {(!narrow || activeId) && <section ref={pane} className="panel white chat-pane" style={{ padding: 16 }} aria-label="Messages">
-            <div className="msg-list">
-              {!msgs ? <Loading rows={2} /> : msgs.length === 0 ? <p className="muted">Say hello 👋</p> :
-                msgs.map(m => <MessageItem key={m.id} m={m} mine={m.authorMemberId === me?.memberId} onThread={() => openThread(m)} onReact={react(m)} onEdit={edit(m)} onDelete={erase(m)} />)}
-              <div ref={bottom} />
-            </div>
-            <div className="typing small muted" aria-live="polite">{typing && `${typing.name} is typing…`}</div>
-            {activeId && <Composer key={activeId} onSend={b => send(b)} onTyping={() => { hub?.invoke('Typing', activeId).catch(() => {}) }} dropRef={pane} placeholder={`Message ${active ? title(active) : ''}`} />}
-            <span className="small muted hide-phone">Mention someone with @ and their first name, e.g. @{firstName(members.find(m => m.id !== me?.memberId)?.name) || 'Priya'}. Enter sends, Shift+Enter adds a line. Drop files anywhere here.</span>
+          {(!phone || activeId) && <section ref={pane} className="chat-pane" aria-label="Messages">
+            {convos && fresh && activeId && !active ? <Empty title="This chat isn't here" action={<button className="btn" onClick={() => setParams({}, { replace: true })}>See your chats</button>}>It may have been removed, or you are no longer part of it.</Empty> : <>
+              <header className="pane-head">
+                {phone && <button type="button" className="round-btn" aria-label="All chats" onClick={toList}><Icon name="left" size={20} /></button>}
+                {active ? <>
+                  <button type="button" className="pane-who" onClick={() => setDetails(true)} aria-label={`${title(active)}, chat details`} title={title(active)}>
+                    <ChatFace c={active} name={title(active)} size={40} />
+                    <span><h2>{title(active)}</h2><small className={typing?.chat === activeId ? 'is-typing' : ''} aria-live="polite">{typing?.chat === activeId ? `${typing.name} is typing…` : active.kind === 'Direct' ? byId(active.otherMemberId)?.title || 'Direct message' : `${active.memberIds.length} member${active.memberIds.length === 1 ? '' : 's'}`}</small></span></button>
+                  {active.kind !== 'Direct' && <button type="button" className="pane-members" onClick={() => setDetails(true)} title="Members" aria-label="Members"><span className="avatars">{active.memberIds.slice(0, 4).map(id => <Avatar key={id} name={byId(id)?.name} color={byId(id)?.avatarColor} size={30} />)}</span>{active.memberIds.length > 4 && <span>+{active.memberIds.length - 4}</span>}</button>}
+                  <button type="button" className="btn small ghost pane-call" onClick={() => setCalling(true)} aria-label={`Call ${title(active)}`} title="Call"><VideoIcon /><span>Call</span></button>
+                </> : <span className="pane-who" aria-hidden="true"><i className="sk round" /><span><i className="sk line" /></span></span>}
+              </header>
+              {!chat ? failed ? <div className="msgs-wrap note"><p>{failed}</p><button className="btn small" onClick={() => setTries(t => t + 1)}>Try again</button></div> : <Waiting />
+                : chat.items.length === 0 ? <div className="msgs-wrap note"><span className="hello" aria-hidden="true">👋</span><p>Say hello</p><span className="small muted">This is the start of the chat.</span></div>
+                  : <Scroller key={'log' + activeId} label="Chat history" first={chat.items[0].id} last={chat.items[chat.items.length - 1].id} mine={chat.items[chat.items.length - 1].authorMemberId === me?.memberId} onTop={loadOlder}>
+                    {chat.more ? <div className="chat-start" aria-hidden="true"><i className="sk line" /></div> : null}
+                    {chat.items.map((m, i) => { const p = chat.items[i - 1], day = dayOf(m.createdAt), newDay = !p || dayOf(p.createdAt) !== day; return <div key={m.id}>
+                      {newDay && <div className="day-sep"><span>{dayName(day)}</span></div>}
+                      {marker === m.id && <div className="new-sep"><span>New</span></div>}
+                      <MessageItem m={m} on={{ ...actions, thread: openThread }} joined={!newDay && marker !== m.id && follows(m, p)} projectId={active?.projectId} last={i === chat.items.length - 1} /></div> })}
+                  </Scroller>}
+              {activeId && <Composer key={'box' + activeId} focus onSend={b => send(b)} onTyping={() => { hub?.invoke('Typing', activeId).catch(() => {}) }} dropRef={pane} placeholder={`Message ${active ? title(active) : ''}`}
+                keep={{ get: () => unsent.current.get(activeId), set: x => { unsent.current.set(activeId, x) } }} />}
+              <p className="pane-hint">Enter sends, Shift+Enter adds a line. Mention someone with @ and their first name. Drop files anywhere here.</p>
+            </>}
           </section>}
 
-          {threadOf && (
-            <section className="panel thread-pane" aria-label="Thread">
-              <div className="spread"><h2 style={{ fontSize: 20 }}>Thread</h2><button className="icon-btn" style={{ background: '#fff', color: 'var(--ink)' }} onClick={() => setThreadOf(null)} aria-label="Close thread"><Icon name="x" /></button></div>
-              <MessageItem m={threadOf} mine={false} />
-              <div style={{ borderTop: '1px solid var(--line)', paddingTop: 8, overflowY: 'auto', maxHeight: '48vh' }}>
-                {replies.map(r => <MessageItem key={r.id} m={r} mine={r.authorMemberId === me?.memberId} onReact={react(r)} onEdit={edit(r)} onDelete={erase(r)} />)}
-              </div>
-              <Composer onSend={b => send(b, threadOf.id)} placeholder="Reply in thread" />
-            </section>
-          )}
+          {threadId && activeId && <ThreadPane key={threadId} top={threadTop} replies={threads[threadId]} actions={actions} projectId={active?.projectId} chat={active ? title(active) : ''} onClose={closeThread} onSend={b => send(b, threadId)} me={me?.memberId} />}
         </div>
       )}
-      {calling && active && <CallDialog title={title(active)} conversationId={active.id} onStarted={show} onClose={() => { setCalling(false); if (params.get('call')) setParams({ c: active.id }, { replace: true }) }} />}
-      {newOpen && <Modal title="New message" onClose={() => setNewOpen(false)}>
-        <div className="stack" style={{ gap: 6, maxHeight: 420, overflow: 'auto' }}>
-          {members.filter(m => m.id !== me?.memberId && m.status === 'Active').map(m => (
-            <button key={m.id} className="convo" onClick={() => run(async () => {
-              const c = await post<{ id: string }>('/conversations/direct', { memberId: m.id })
-              setConvos(await get<Conversation[]>('/conversations')); setParams({ c: c.id }); setNewOpen(false)
-            })}><Avatar name={m.name} color={m.avatarColor} /><span><b>{m.name}</b><div className="small muted">{m.title || m.role}</div></span></button>
-          ))}
-          {members.filter(m => m.id !== me?.memberId && m.status === 'Active').length === 0 && <p className="muted">No one else has joined yet.</p>}
-        </div>
-      </Modal>}
+      {calling && active && <CallDialog title={title(active)} conversationId={active.id} onStarted={arrive} onClose={() => { setCalling(false); if (params.get('call')) setParams({ c: active.id }, { replace: true }) }} />}
+      {details && active && <Details c={active} name={title(active)} onClose={() => setDetails(false)} onDirect={direct} />}
+      {newOpen && <NewMessage people={others} onClose={() => setNewOpen(false)} onPick={direct} />}
     </Page>
+  )
+}
+
+/* ---------------- The list ---------------- */
+function ChatFace({ c, name, size }: { c: Conversation; name: string; size: number }) {
+  const { byId } = useDirectory()
+  if (c.kind === 'Direct') return <Avatar name={name} color={byId(c.otherMemberId)?.avatarColor} size={size} />
+  return <span className="chat-face" aria-hidden="true" style={{ width: size, height: size, background: c.color ?? (c.projectId ? 'var(--lavender)' : '#e6e6e0') }}>{c.projectId ? '#' : <GroupIcon s={Math.round(size * .52)} />}</span>
+}
+
+function ChatList({ convos, activeId, title, people, onOpen, onDirect, onNew }: { convos: Conversation[] | null; activeId: string | null; title: (c: Conversation) => string; people: Member[]; onOpen: (id: string) => void; onDirect: (memberId: string) => void; onNew: () => void }) {
+  const { me } = useAuth()
+  const { byId } = useDirectory()
+  const [q, setQ] = useState('')
+  const [shut, setShut] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pt:chats-shut') ?? '[]') } catch { return [] } })
+  const box = useRef<HTMLElement>(null)
+  const toggle = (k: string) => setShut(s => { const n = s.includes(k) ? s.filter(x => x !== k) : [...s, k]; try { localStorage.setItem('pt:chats-shut', JSON.stringify(n)) } catch { /* for this visit only */ } return n })
+  const find = q.trim().toLowerCase()
+  const shown = (convos ?? []).filter(c => !find || title(c).toLowerCase().includes(find))
+  const known = new Set((convos ?? []).filter(c => c.kind === 'Direct').map(c => c.otherMemberId))
+  const strangers = find ? people.filter(m => !known.has(m.id) && m.name.toLowerCase().includes(find)) : []
+  const parts = ([['projects', 'Projects', shown.filter(c => c.kind === 'Project' && c.projectId)], ['groups', 'Groups', shown.filter(c => c.kind === 'Project' && !c.projectId)], ['direct', 'Direct', shown.filter(c => c.kind === 'Direct')]] as const)
+    .filter(([k, , l]) => l.length > 0 || (k === 'direct' && !find))
+  // In a direct chat the name is already above, so only "You" needs saying.
+  const preview = (c: Conversation) => {
+    if (!c.preview) return 'No messages yet'
+    if (c.kind !== 'Direct') return c.preview
+    const them = `${firstName(byId(c.otherMemberId)?.name)}: `, you = `${firstName(me?.name)}: `
+    return c.preview.startsWith(them) ? c.preview.slice(them.length) : c.preview.startsWith(you) ? 'You: ' + c.preview.slice(you.length) : c.preview
+  }
+  const key = (e: KeyboardEvent) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    const all = [...box.current!.querySelectorAll<HTMLElement>('.convo')], i = all.indexOf(document.activeElement as HTMLElement)
+    e.preventDefault()
+    if (e.key === 'ArrowUp' && i <= 0) box.current!.querySelector('input')?.focus()
+    else all[e.key === 'ArrowDown' ? Math.min(i + 1, all.length - 1) : i - 1]?.focus()
+  }
+  return (
+    <nav ref={box} className="chat-list" aria-label="Conversations" onKeyDown={key}>
+      <label className="chat-find"><Icon name="search" size={17} /><input value={q} placeholder="Search chats and people" aria-label="Search chats and people" onChange={e => setQ(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Escape') setQ(''); if (e.key === 'Enter') { if (shown[0]) { onOpen(shown[0].id); setQ('') } else if (strangers[0]) { onDirect(strangers[0].id); setQ('') } } }} />
+        {q && <button type="button" aria-label="Clear search" onClick={() => setQ('')}><Icon name="x" size={15} /></button>}</label>
+      <div className="chat-scroll">
+        {!convos ? <div aria-busy="true" aria-label="Loading">{[0, 1, 2, 3, 4].map(i => <div key={i} className="convo-wait"><i className="sk round" /><span><i className="sk line" /><i className="sk line thin" /></span></div>)}</div> : <>
+          {parts.map(([k, name, list]) => { const closed = !find && shut.includes(k), unread = list.reduce((n, c) => n + c.unread, 0); return <section key={k} aria-label={name}>
+            <div className="chat-part"><button type="button" aria-expanded={!closed} onClick={() => toggle(k)}><Icon name="down" size={14} />{name}{list.length > 0 && <span>{list.length}</span>}{closed && unread > 0 && <b className="count">{unread}</b>}</button>
+              {k === 'direct' && <button type="button" className="chat-add" aria-label="Message someone" title="Message someone" onClick={onNew}><Icon name="plus" size={16} /></button>}</div>
+            {!closed && list.map(c => (
+              <button key={c.id} type="button" className={'convo' + (c.id === activeId ? ' on' : '') + (c.unread ? ' unread' : '')} onClick={() => { onOpen(c.id); setQ('') }} aria-current={c.id === activeId || undefined} title={title(c)}>
+                <ChatFace c={c} name={title(c)} size={42} />
+                <span className="convo-text"><span><b>{title(c)}</b>{c.preview && <time>{when(c.lastAt)}</time>}</span>
+                  <span><small>{preview(c)}</small>{c.unread > 0 && <span className="count" aria-label={`${c.unread} unread`}>{c.unread > 99 ? '99+' : c.unread}</span>}</span></span>
+              </button>))}
+            {!closed && k === 'direct' && !list.length && <p className="small muted chat-hint">Message anyone in your team, one to one.</p>}
+          </section> })}
+          {strangers.length > 0 && <section aria-label="People"><div className="chat-part"><span>People</span></div>
+            {strangers.map(m => <button key={m.id} type="button" className="convo" onClick={() => { onDirect(m.id); setQ('') }}><Avatar name={m.name} color={m.avatarColor} size={42} /><span className="convo-text"><span><b>{m.name}</b></span><span><small>{m.title || m.role}</small></span></span></button>)}</section>}
+          {find && !shown.length && !strangers.length && <p className="small muted chat-hint">No chat or person matches “{q.trim()}”.</p>}
+        </>}
+      </div>
+    </nav>
+  )
+}
+
+/* ---------------- Panes and popups ---------------- */
+const Waiting = () => <div className="msgs-wrap waiting" aria-busy="true" aria-label="Loading">{[52, 34, 66, 40].map((w, i) => <div key={i} className="convo-wait"><i className="sk round" /><span><i className="sk line thin" /><i className="sk line" style={{ width: `${w}%` }} /></span></div>)}</div>
+
+function ThreadPane({ top, replies, actions, projectId, chat, me, onClose, onSend }: { top: Message | null; replies?: Message[]; actions: MessageActions; projectId?: string | null; chat: string; me?: string; onClose: () => void; onSend: (m: Outgoing) => Promise<boolean> }) {
+  const pane = useRef<HTMLElement>(null)
+  return (
+    <section ref={pane} className="chat-pane thread-side" aria-label="Thread" onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented && pane.current?.contains(e.target as Node)) onClose() }}>
+      <header className="pane-head"><div className="pane-who"><span><h2>Thread</h2><small>{chat}</small></span></div>
+        <button type="button" className="round-btn" onClick={onClose} aria-label="Close thread"><Icon name="x" /></button></header>
+      {!top || !replies ? <Waiting /> : <Scroller label="Replies" first={replies[0]?.id} last={replies[replies.length - 1]?.id} mine={replies[replies.length - 1]?.authorMemberId === me}>
+        <MessageItem m={top} on={actions} projectId={projectId} last={!replies.length} />
+        <div className="day-sep left"><span>{replies.length ? `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : 'No replies yet'}</span></div>
+        {replies.map((r, i) => <MessageItem key={r.id} m={r} on={actions} joined={follows(r, replies[i - 1])} projectId={projectId} last={i === replies.length - 1} />)}
+      </Scroller>}
+      <Composer focus onSend={onSend} dropRef={pane} placeholder="Reply in thread" />
+    </section>
+  )
+}
+
+function Details({ c, name, onClose, onDirect }: { c: Conversation; name: string; onClose: () => void; onDirect: (memberId: string) => void }) {
+  const { me } = useAuth()
+  const { byId } = useDirectory()
+  const people = c.memberIds.map(byId).filter((m): m is Member => !!m).sort((a, b) => a.name.localeCompare(b.name))
+  const other = byId(c.otherMemberId)
+  const row = (m: Member, action?: ReactNode) => <div key={m.id} className="person-line"><Avatar name={m.name} color={m.avatarColor} size={38} /><span><b>{m.name}{m.id === me?.memberId && ' (you)'}</b><small>{m.status === 'Removed' ? 'Left the team' : m.title || m.role}</small></span>{action}</div>
+  return (
+    <Modal title={name} size="small" onClose={onClose}>
+      {c.kind === 'Direct' ? <>{other && row(other)}{other && <Link className="btn ghost" to={`/tasks?assignee=${other.id}`}>See their tasks</Link>}</> : <>
+        {c.projectId && <Link className="btn ghost" to={`/tasks?project=${c.projectId}`}><Icon name="folder" />Open the project</Link>}
+        <div><h3 className="details-h">{people.length} member{people.length === 1 ? '' : 's'}</h3>
+          {people.map(m => row(m, m.id !== me?.memberId && m.status === 'Active' && <button type="button" className="round-btn" aria-label={`Message ${m.name}`} title={`Message ${m.name}`} onClick={() => onDirect(m.id)}><Icon name="chat" size={17} /></button>))}</div></>}
+      <p className="small muted details-note"><Icon name="lock" size={15} />Messages and files are encrypted when stored.</p>
+    </Modal>
+  )
+}
+
+function NewMessage({ people, onClose, onPick }: { people: Member[]; onClose: () => void; onPick: (id: string) => void }) {
+  const [q, setQ] = useState('')
+  const [at, setAt] = useState(0)
+  const list = useRef<HTMLDivElement>(null)
+  const s = q.trim().toLowerCase()
+  const shown = people.filter(m => !s || `${m.name} ${m.title}`.toLowerCase().includes(s))
+  useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }) }, [at])
+  return (
+    <Modal title="New message" size="small" onClose={onClose}>
+      {!people.length ? <p className="muted" style={{ margin: 0 }}>No one else has joined yet. <Link to="/settings/team">Invite your team</Link>.</p> : <>
+        <label className="chat-find"><Icon name="search" size={17} /><input autoFocus value={q} placeholder="Search people" aria-label="Search people" onChange={e => { setQ(e.target.value); setAt(0) }} onKeyDown={e => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setAt(i => Math.min(i + 1, shown.length - 1)) }
+          if (e.key === 'ArrowUp') { e.preventDefault(); setAt(i => Math.max(i - 1, 0)) }
+          if (e.key === 'Enter' && shown[at]) { e.preventDefault(); onPick(shown[at].id) }
+        }} /></label>
+        <div ref={list} className="people-list">
+          {shown.map((m, i) => <button key={m.id} type="button" className={'person-line' + (i === at ? ' at' : '')} onMouseMove={() => setAt(i)} onClick={() => onPick(m.id)}><Avatar name={m.name} color={m.avatarColor} size={38} /><span><b>{m.name}</b><small>{m.title || m.role}</small></span></button>)}
+          {!shown.length && <p className="muted small">No one matches “{q.trim()}”.</p>}
+        </div></>}
+    </Modal>
   )
 }
 
@@ -337,7 +388,7 @@ export function MeetConnected() {
     if (!code || !state) { nav(back, { replace: true }); return }
     run(() => post('/meet/connect', { code, state }), 'Google connected. Calls are one tap now.').finally(() => nav(back, { replace: true }))
   }, [params, nav, run])
-  return <Page compact eyebrow="Messages" title="Connecting Google…"><Loading rows={1} /></Page>
+  return <Page back={{ to: '/messages', label: 'Messages' }} title="Connecting Google…"><Loading rows={1} /></Page>
 }
 
 /** Older notifications linked to /messages/<id>. */

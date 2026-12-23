@@ -1,73 +1,75 @@
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { post } from '../api'
 import { useAi, WeekPanel } from '../ai'
+import { Menu, Segmented } from '../controls'
+import { h, SHEET_LABEL, SHEET_TONE, usePhone, useWeekParam, weekLabel } from '../hours'
+import { fmtDate, isAdmin, isLead, shortDay, todayIso, useAction, useAuth, useData, useDirectory, weekNumber, weekStartOf } from '../lib'
 import { Page } from '../Shell'
-import { addDays, fmtDate, hrs, isAdmin, isLead, todayIso, useAction, useAuth, useData, useDirectory, weekNumber, weekStartOf } from '../lib'
-import type { WeeklyReport } from '../types'
-import { Avatar, Bar, Empty, ErrorState, Icon, Loading, Pill, Section } from '../ui'
+import type { PersonWeek, WeeklyReport } from '../types'
+import { Avatar, Bar, Empty, ErrorState, Icon, Pill, Section } from '../ui'
+import { Stat, WeekPicker } from '../week'
+
+type Key = 'name' | 'hours' | 'done' | 'late' | 'timesheet'
+const COLS: [Key, string][] = [['name', 'Person'], ['hours', 'Hours'], ['done', 'Done'], ['late', 'Late'], ['timesheet', 'Timesheet']]
 
 export default function Report() {
   const { me } = useAuth()
-  const { byId } = useDirectory()
-  const [params, setParams] = useSearchParams()
-  const weekStart = params.get('week') ?? weekStartOf(todayIso())
-  const { data, error, loading, reload } = useData<{ report: WeeklyReport; html: string }>(`/reports/weekly?weekStart=${weekStart}`)
-  const [view, setView] = useState<'report' | 'email'>('report')
-  const { run, busy } = useAction()
+  const { weekStart, setWeek, params, setParams } = useWeekParam()
+  const { data, error, reload } = useData<{ report: WeeklyReport; html: string }>(`/reports/weekly?weekStart=${weekStart}`)
+  const view = params.get('view') === 'email' ? 'email' : 'report'
+  const setView = (v: string) => setParams(p => { const n = new URLSearchParams(p); if (v === 'email') n.set('view', v); else n.delete('view'); return n }, { replace: true })
+  const { run } = useAction()
   const { on: assistant } = useAi()
   const r = data?.report
-  const pct = r?.capacity ? Math.round((r.hours / r.capacity) * 100) : 0
+  const pct = r?.capacity ? Math.round((r.hours / r.capacity) * 100) : 0, diff = r ? r.done - r.doneLastWeek : 0
 
   return (
-    <Page eyebrow={`Weekly report · Week ${weekNumber(weekStart)}`} title={r ? `${r.done} done, ${r.late} late, ${hrs(r.hours)} logged.` : 'Weekly report'}
-      subtitle={`${fmtDate(weekStart)} – ${fmtDate(addDays(weekStart, 6))} · sent by email every week. Change when in Settings.`}
-      actions={<>
-        {isAdmin(me) && <button className="btn light" disabled={busy} onClick={() => run(() => post('/reports/weekly/test'), 'Test report sent to your inbox.')}><Icon name="send" />Send me a test</button>}
-        <Link to="/settings/report" className="btn on-dark-ghost">Report settings</Link>
-      </>}>
-      <div className="spread">
-        <div className="chips">
-          <button className={'chip' + (view === 'report' ? ' on' : '')} onClick={() => setView('report')}>Report</button>
-          <button className={'chip' + (view === 'email' ? ' on' : '')} onClick={() => setView('email')}>Email preview</button>
-        </div>
-        <div className="chips">
-          <button className="chip" onClick={() => setParams({ week: addDays(weekStart, -7) })}>← Prev</button>
-          <button className="chip" disabled={weekStart >= weekStartOf(todayIso())} onClick={() => setParams({ week: addDays(weekStart, 7) })}>Next →</button>
-        </div>
-      </div>
-      {loading && !data ? <Loading /> : error ? <ErrorState error={error} retry={reload} /> : r && (view === 'email' ? (
-        <section className="panel" style={{ alignItems: 'center' }}>
-          <iframe title="Weekly report email preview" srcDoc={data!.html} sandbox="" style={{ width: '100%', maxWidth: 680, height: 1100, border: 0, borderRadius: 20, background: '#fff' }} />
-        </section>
-      ) : <>
-        <div className="row">
-          <div className="tile mint" style={{ minHeight: 0 }}><div className="label">Tasks done</div><div className="big-num">{r.done}</div><div className="small">{r.done - r.doneLastWeek >= 0 ? '+' : ''}{r.done - r.doneLastWeek} vs last week</div></div>
-          <div className={`tile ${r.late ? 'coral' : 'sand'}`} style={{ minHeight: 0 }}><div className="label">Late</div><div className="big-num">{r.late}</div><div className="small">open past their due date</div></div>
-          <div className="tile lavender" style={{ minHeight: 0 }}><div className="label">Hours</div><Bar value={pct} label="Hours of capacity" /><div className="big-num">{hrs(r.hours)}</div><div className="small">of {hrs(r.capacity)} ({pct}%)</div></div>
-          <div className="tile yellow" style={{ minHeight: 0 }}><div className="label">Due next week</div><div className="big-num">{r.dueNextWeek}</div></div>
-        </div>
-        {r.summary.length > 0 && <Section title="In short">{r.summary.map((s, i) => <p key={i} style={{ margin: 0 }}>• {s}</p>)}</Section>}
-        {assistant && isLead(me) && <WeekPanel key={weekStart} weekStart={weekStart} />}
-        <Section title="People" white>
-          {r.people.length === 0 ? <Empty title="No hours to show">Under your privacy settings you can see only your own hours, or no one has logged time yet.</Empty> : (
-            <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Hours by person, scrolls sideways">
-              <p className="small muted phone-only" style={{ margin: 0, position: 'sticky', left: 0 }}>Swipe the table sideways to see more.</p>
-              <table className="grid-week">
-                <thead><tr><th>Person</th><th className="num">Hours</th><th className="num">Done</th><th className="num">Late</th><th>Timesheet</th></tr></thead>
-                <tbody>{r.people.map(p => { const m = byId(p.memberId); return (
-                  <tr key={p.memberId}>
-                    <td><span style={{ display: 'flex', gap: 10, alignItems: 'center' }}><Avatar name={p.name} color={m?.avatarColor} size={28} />{p.name}</span></td>
-                    <td className="num"><Pill tone={p.overtime ? 'coral' : 'lavender'}>{hrs(p.hours)} / {hrs(p.expected)}</Pill></td>
-                    <td className="num">{p.done}</td><td className="num">{p.late ? <Pill tone="coral">{p.late}</Pill> : 0}</td>
-                    <td><Pill tone={p.timesheet === 'Approved' ? 'mint' : p.timesheet === 'Submitted' ? 'lavender' : p.timesheet === 'Returned' ? 'coral' : 'yellow'}>{p.timesheet === 'Draft' ? 'Not sent' : p.timesheet}</Pill></td>
-                  </tr>)})}</tbody>
-              </table>
-            </div>)}
-          <p className="small muted" style={{ margin: 0 }}>Overtime is shown in coral, so managers can step in before people burn out. The limit is set in Settings.</p>
-        </Section>
-        {r.nextWeek.length > 0 && <Section title="Coming up next week">{r.nextWeek.map((n, i) => <div key={i} className="card spread"><span>{n.title} <span className="small muted">· {n.person}</span></span><Pill tone="yellow">{fmtDate(n.due)}</Pill></div>)}</Section>}
-      </>)}
+    <Page eyebrow={`Weekly report · Week ${weekNumber(weekStart)}`} title={r && `${r.done} done, ${r.late} late, ${h(r.hours)} logged`}
+      subtitle={weekLabel(weekStart)}
+      actions={<><button className="btn light" onClick={() => { setView('report'); setTimeout(() => window.print(), 50) }}>Print or save as PDF</button>
+        {isAdmin(me) && <Menu label="More" className="icon-btn" button={<Icon name="more" />} items={[
+          { label: 'Send me a test email', hint: 'This week, to your inbox', icon: 'send', onClick: () => run(() => post('/reports/weekly/test'), 'Test report sent to your inbox.') },
+          { label: 'Report settings', hint: 'Who gets it, and when', icon: 'settings', to: '/settings/report' }]} />}</>}>
+      <div className="tm-tools report"><Segmented label="Report view" value={view} onChange={setView} options={[{ value: 'report', label: 'Report' }, { value: 'email', label: 'Email preview' }]} />
+        <WeekPicker weekStart={weekStart} onChange={setWeek} /></div>
+      {!r ? error ? <ErrorState error={error} retry={reload} /> : <div className="stack" role="group" aria-busy="true" aria-label="Loading"><div className="tm-stats">{[0, 1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 156 }} />)}</div><div className="skeleton" style={{ height: 380 }} /></div>
+        : view === 'email' ? <section className="panel tm-email" aria-label="Email preview"><p className="small muted tm-p">This is what people get in their inbox.</p>
+          <iframe title="Weekly report email preview" srcDoc={data!.html} sandbox="" /></section>
+          : <>
+            <section className="tm-stats" aria-label="The week in numbers">
+              <Stat tone="mint" to="/tasks?status=Done" label="Tasks done" value={r.done} note={diff === 0 ? 'Same as the week before' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than the week before`} />
+              <Stat tone={r.late ? 'coral' : 'sand'} to="/tasks?overdue=1" label="Late now" value={r.late} note={r.late ? 'Open past their due date' : 'Everything is on time'} />
+              <Stat tone="lavender" to={`/time?${isLead(me) ? 'tab=team&' : ''}week=${weekStart}`} label="Hours" value={h(r.hours)} bar={pct} note={`of ${h(r.capacity)}`} />
+              <Stat tone="yellow" to="/calendar" label={weekStart === weekStartOf(todayIso()) ? 'Due next week' : 'Due the week after'} value={r.dueNextWeek} note={r.dueNextWeek ? 'See them in the calendar' : 'Nothing planned yet'} />
+            </section>
+            <div className={r.summary.length && r.nextWeek.length ? 'tm-cols even' : 'tm-cols one'}>
+              {r.summary.length > 0 && <Section title="In short"><ul className="plain tm-points">{r.summary.map((s, i) => <li key={i}>{s}</li>)}</ul></Section>}
+              {r.nextWeek.length > 0 && <Section title="Coming up"><div className="tm-list">{r.nextWeek.map((n, i) => <div key={i} className="tm-row two"><span className="tm-name"><b>{n.title}</b><small>{n.person}</small></span><Pill tone="yellow">{shortDay(n.due)} {fmtDate(n.due)}</Pill></div>)}</div></Section>}
+            </div>
+            <People people={r.people} />
+            {assistant && isLead(me) && <WeekPanel key={weekStart} weekStart={weekStart} />}
+          </>}
     </Page>
   )
+}
+
+function People({ people }: { people: PersonWeek[] }) {
+  const { byId } = useDirectory()
+  const phone = usePhone()
+  const [[key, up], setSort] = useState<[Key, boolean]>(['hours', false])
+  const rows = [...people].sort((a, b) => {
+    const x = a[key], y = b[key], d = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
+    return (up ? d : -d) || a.name.localeCompare(b.name)
+  })
+  const name = (p: PersonWeek) => <Link to={`/tasks?assignee=${p.memberId}`} className="tm-open"><Avatar name={p.name} color={byId(p.memberId)?.avatarColor} size={32} /><span>{p.name}</span></Link>
+  const hours = (p: PersonWeek) => <span className="tm-goal"><Bar value={p.expected ? (p.hours / p.expected) * 100 : 0} grey label={`Hours of ${p.name}`} /><span className="small">{h(p.hours)} of {h(p.expected)}</span>{p.overtime && <Pill tone="coral">Overtime</Pill>}</span>
+  const sheet = (p: PersonWeek) => <Pill tone={SHEET_TONE[p.timesheet]}>{SHEET_LABEL[p.timesheet] ?? p.timesheet}</Pill>
+  return <Section title="People" white>
+    {people.length === 0 ? <Empty title="No hours to show">Under your privacy settings you can see only your own hours, or no one has logged time yet.</Empty>
+      : phone ? <div className="tm-list">{rows.map(p => <div key={p.memberId} className="tm-team-card">{name(p)}{hours(p)}<span className="spread"><span className="small muted">{p.done} done, {p.late} late</span>{sheet(p)}</span></div>)}</div>
+        : <div className="tm-grid-wrap"><table className="tm-grid people"><thead><tr>{COLS.map(([k, label]) => <th key={k} scope="col" className={k} aria-sort={k === key ? (up ? 'ascending' : 'descending') : undefined}>
+          <button type="button" onClick={() => setSort(([o, u]) => [k, o === k ? !u : k === 'name' || k === 'timesheet'])}>{label}<span className={'tm-sort' + (k === key ? ' on' : '') + (up ? ' up' : '')}><Icon name="down" size={14} /></span></button></th>)}</tr></thead>
+          <tbody>{rows.map(p => <tr key={p.memberId}><th scope="row">{name(p)}</th><td className="hours">{hours(p)}</td><td className="done">{p.done}</td><td className="late">{p.late ? <Link to={`/tasks?assignee=${p.memberId}&overdue=1`} className="pill coral tm-pill-link">{p.late}</Link> : 0}</td><td className="timesheet">{sheet(p)}</td></tr>)}</tbody></table></div>}
+  </Section>
 }
