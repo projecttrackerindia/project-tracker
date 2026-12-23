@@ -142,6 +142,14 @@ public sealed class CurrentMember
     public bool IsLeadOrAbove => Member?.Role >= MemberRole.Lead;
 }
 
+/// <summary>The people who run the product itself, by email address: Platform:Admins, comma-separated.</summary>
+public sealed class PlatformAdmins(IConfiguration config)
+{
+    private readonly HashSet<string> _emails = (config["Platform:Admins"] ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(LoginCodeService.Normalize).ToHashSet();
+    public bool Has(string? email) => email is not null && _emails.Contains(LoginCodeService.Normalize(email));
+}
+
 public sealed class CurrentMemberMiddleware(RequestDelegate next)
 {
     public async Task InvokeAsync(HttpContext ctx, TenantContext tenant, CurrentMember current, AppDbContext db)
@@ -153,7 +161,14 @@ public sealed class CurrentMemberMiddleware(RequestDelegate next)
             && Guid.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Sub) ?? principal.FindFirstValue(ClaimTypes.NameIdentifier), out var uid))
         {
             tenant.Set(ws);
-            var member = await db.Members.AsNoTracking().FirstOrDefaultAsync(m => m.Id == mid && m.UserId == uid);
+            var row = await db.Members.AsNoTracking().Where(m => m.Id == mid && m.UserId == uid)
+                .Select(m => new { Member = m, Suspended = db.Workspaces.Any(w => w.Id == m.WorkspaceId && w.SuspendedAt != null) }).FirstOrDefaultAsync();
+            var member = row?.Member;
+            if (row is { Suspended: true } && !ctx.Request.Path.StartsWithSegments("/api/auth") && !ctx.Request.Path.StartsWithSegments("/api/platform"))
+            {
+                await Results.Problem("This workspace is paused. Write to support@projecttracker.in and we will help.", statusCode: 403, title: "WORKSPACE_PAUSED").ExecuteAsync(ctx);
+                return;
+            }
             // Removed people lose access immediately, even with an unexpired token.
             if (member is { Status: MemberStatus.Active })
             {

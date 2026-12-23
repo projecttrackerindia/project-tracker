@@ -18,7 +18,7 @@ export function Plans() {
       <div className="plans">
         {PLANS.map(p => {
           const price = yearly ? p.yearly : p.monthly
-          const href = p.id === 'free' ? SITE.signUp : mailSupport(`Billing details: ${p.name} plan`)
+          const href = p.id !== 'enterprise' ? SITE.signUp : mailSupport(`Billing details: ${p.name} plan`)
           return (
             <article key={p.id} className={'plan' + (p.highlight ? ' hl' : '')}>
               {p.highlight && <span className="pill yellow badge" style={{ color: '#111' }}>Most popular</span>}
@@ -38,7 +38,7 @@ export function Plans() {
           )
         })}
       </div>
-      <p className="muted small" style={{ textAlign: 'center', marginTop: 24 }}>All prices in Indian rupees, before 18% GST. For paid plans, email <a href={mailSupport('Billing details')}><b>{SITE.supportEmail}</b></a> and we&apos;ll send the billing details.</p>
+      <p className="muted small" style={{ textAlign: 'center', marginTop: 24 }}>All prices in Indian rupees, before 18% GST. Upgrade inside the app. Questions? Email <a href={mailSupport('Billing details')}><b>{SITE.supportEmail}</b></a>.</p>
     </>
   )
 }
@@ -80,7 +80,7 @@ export function Calculator() {
           <div className="row" style={{ borderTop: '1px solid #eee', paddingTop: 10 }}><span>Per month, with GST</span><b>{inr(perMonth * (1 + GST))}</b></div>
           <span className="total">{inr(perMonth * 12 * (1 + GST))}<span className="muted small" style={{ fontFamily: 'var(--body)', fontWeight: 500, letterSpacing: 0 }}> a year</span></span>
           {yearly && <span className="small" style={{ background: 'var(--mint)', padding: '6px 12px', borderRadius: 999, alignSelf: 'flex-start' }}>You save {inr((p.monthly! - p.yearly!) * people * 12 * (1 + GST))} a year vs monthly</span>}
-          <a className="btn btn-dark" style={{ marginTop: 6 }} href={mailSupport(`Billing details: ${p.name} plan for ${people} people`)}>Get billing details <Icon name="arrow" /></a>
+          <a className="btn btn-dark" style={{ marginTop: 6 }} href={SITE.signUp}>Start free <Icon name="arrow" /></a>
           <span className="small muted">Opens an email to {SITE.supportEmail}</span>
         </>}
       </div>

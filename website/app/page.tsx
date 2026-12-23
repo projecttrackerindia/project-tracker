@@ -177,7 +177,7 @@ export default function Home() {
               ['Does it track screens or keystrokes?', 'No, never. Hours come only from the timer people start or the hours they type. We think trust makes teams faster than surveillance.'],
               ['Can we bring our data from Excel?', 'Yes. Import tasks from a spreadsheet (saved as CSV from Excel or Google Sheets), and export hours back to Excel whenever you need to.'],
               ['Where is our data stored?', 'In secure data centres in India: the database, backups and encryption keys. The only exception is WhatsApp reminders, which go through Meta, and only for people who turn them on.'],
-              ['How do we buy a paid plan?', `Write to ${SITE.supportEmail} with your company name and team size. We will send the billing details and a GST invoice. Prices are in rupees, plus 18% GST.`],
+              ['How do we buy a paid plan?', `Start free, then choose a plan inside the app under Settings, Plan & billing. Pay by UPI, card or net banking on Razorpay. Prices are in rupees, before 18% GST.`],
             ]} />
           </div>
         </section>

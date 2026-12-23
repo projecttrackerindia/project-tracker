@@ -4,7 +4,7 @@ export type Priority = 'Low' | 'Normal' | 'High'
 
 export interface Me {
   userId: string; memberId: string; name: string; email: string; role: Role; workspaceId: string
-  workspaceName: string; avatarColor: string; themeOptOut: boolean
+  workspaceName: string; avatarColor: string; themeOptOut: boolean; isPlatformAdmin: boolean
 }
 export interface WorkspaceChoice { id: string; name: string; role: Role }
 export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[] }

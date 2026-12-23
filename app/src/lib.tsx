@@ -157,3 +157,9 @@ export function dueLabel(t: { dueDate: string | null; isLate: boolean; daysLate:
 }
 export const STATUS_LABEL: Record<string, string> = { ToDo: 'To do', InProgress: 'In progress', InReview: 'In review', Done: 'Done' }
 export const LEAVE_LABEL: Record<string, string> = { Leave: 'Leave', Sick: 'Sick leave', HalfDay: 'Half day', WorkFromHome: 'Work from home' }
+/** Paise as rupees: whole rupees stay whole. */
+export const inr = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })
+/** A moment, as a date in the reader's own time zone, with the year. */
+export const fmtMoment = (ts: string | null | undefined) => (ts ? new Date(ts).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—')
+export const planName = (p: string) => p.charAt(0).toUpperCase() + p.slice(1)
+export const fileSize = (n: number) => (n < 1048576 ? `${Math.round(n / 1024)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`)

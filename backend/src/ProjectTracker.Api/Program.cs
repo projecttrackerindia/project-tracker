@@ -18,6 +18,10 @@ builder.Services.AddSingleton(authOptions);
 builder.Services.AddSingleton(config.GetSection("Smtp").Get<SmtpOptions>() ?? new SmtpOptions());
 builder.Services.AddSingleton(config.GetSection("WhatsApp").Get<WhatsAppOptions>() ?? new WhatsAppOptions());
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<PlatformAdmins>();
+builder.Services.AddSingleton(config.GetSection("Billing").Get<BillingOptions>() ?? new BillingOptions());
+builder.Services.AddHttpClient<IRazorpay, Razorpay>(c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddScoped<BillingService>();
 
 if (builder.Environment.IsProduction())
 {
@@ -65,6 +69,7 @@ if (config.GetValue("Workers:Enabled", true))
     builder.Services.AddHostedService<OutboxWorker>();
     builder.Services.AddHostedService<SchedulerWorker>();
     builder.Services.AddHostedService<RetentionWorker>();
+    builder.Services.AddHostedService<BillingWorker>();
 }
 
 // ---------- Web ----------
@@ -174,6 +179,8 @@ InsightEndpoints.Map(app);
 ExtrasEndpoints.Map(app);
 FileEndpoints.Map(app);
 CallEndpoints.Map(app);
+BillingEndpoints.Map(app);
+PlatformEndpoints.Map(app);
 
 app.Run();
 

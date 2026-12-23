@@ -34,7 +34,7 @@ export default defineConfig({
         ASPNETCORE_ENVIRONMENT: 'Development', ASPNETCORE_URLS: 'http://localhost:5081',
         ConnectionStrings__Default: DB, Database__AutoMigrate: 'true', Workers__Enabled: 'false',
         App__PublicUrl: 'http://localhost:5174', App__AllowedOrigins: 'http://localhost:5174',
-        Auth__RateLimitPerMinute: '10000', Auth__SessionRateLimitPerMinute: '10000', Auth__CodesPerWindow: '10000',
+        Auth__RateLimitPerMinute: '10000', Auth__SessionRateLimitPerMinute: '10000', Auth__CodesPerWindow: '10000', Platform__Admins: 'boss@e2e.test',
       },
     },
     {

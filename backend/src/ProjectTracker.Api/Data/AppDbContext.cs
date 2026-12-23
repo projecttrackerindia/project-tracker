@@ -47,6 +47,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
     public DbSet<ConsentRecord> ConsentRecords => Set<ConsentRecord>();
     public DbSet<DataRequest> DataRequests => Set<DataRequest>();
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<Payment> Payments => Set<Payment>();
+    public DbSet<ProviderPlan> ProviderPlans => Set<ProviderPlan>();
+    public DbSet<PlatformSetting> PlatformSettings => Set<PlatformSetting>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -94,6 +98,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<DataKey>().HasIndex(x => new { x.WorkspaceId, x.Active });
         b.Entity<OutboxEmail>().HasIndex(x => x.SentAt);
         b.Entity<AuditLog>().HasIndex(x => new { x.WorkspaceId, x.CreatedAt });
+
+        b.Entity<Subscription>().HasIndex(x => x.ProviderId).IsUnique();
+        b.Entity<Subscription>().HasIndex(x => x.WorkspaceId);
+        b.Entity<Payment>().HasIndex(x => x.ProviderPaymentId).IsUnique();
+        b.Entity<Payment>().HasIndex(x => new { x.WorkspaceId, x.PaidAt });
+        b.Entity<ProviderPlan>().HasKey(x => x.Key);
+        b.Entity<PlatformSetting>().HasKey(x => x.Key);
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))

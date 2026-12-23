@@ -668,6 +668,52 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("OutboxEmails");
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.Payment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("AmountPaise")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("PaidAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProviderPaymentId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SubscriptionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProviderPaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId", "PaidAt");
+
+                    b.ToTable("Payments");
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.PlatformSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("PlatformSettings");
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.Project", b =>
                 {
                     b.Property<Guid>("Id")
@@ -738,6 +784,20 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("ProjectMembers");
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.ProviderPlan", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("ProviderPlans");
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -792,6 +852,69 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasKey("MemberId");
 
                     b.ToTable("RunningTimers");
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.Subscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("AmountPaise")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("CancelAtPeriodEnd")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("PaidThrough")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PayUrl")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Period")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Plan")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ProviderId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Seats")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("StartsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("SyncedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("UpfrontPaise")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProviderId")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.ToTable("Subscriptions");
                 });
 
             modelBuilder.Entity("ProjectTracker.Api.Domain.TaskDependency", b =>
@@ -1024,6 +1147,14 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<bool>("AllowThemeOptOut")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("BillingGstin")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("BillingName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1036,6 +1167,15 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.Property<bool>("FestivalThemesEnabled")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("GrantedPlan")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("GrantedSeats")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("GrantedUntil")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("HoursVisibility")
                         .HasColumnType("integer");
@@ -1050,6 +1190,13 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.Property<decimal>("OvertimeThresholdHours")
                         .HasColumnType("numeric");
+
+                    b.Property<DateTimeOffset?>("SuspendedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SuspendedReason")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<string>("TimeZone")
                         .IsRequired()

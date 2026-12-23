@@ -78,7 +78,7 @@ public static class WorkspaceEndpoints
         });
 
         g.MapPost("/members/invite", async (InviteRequest req, CurrentMember me, AppDbContext db, EmailOutbox outbox,
-            Audit audit, IConfiguration config, CancellationToken ct) =>
+            Audit audit, IConfiguration config, BillingService billing, CancellationToken ct) =>
         {
             if (!me.IsAdmin) return Results.Forbid();
             var role = Enum.TryParse<MemberRole>(req.Role, out var r) ? r : MemberRole.Member;
@@ -88,6 +88,12 @@ public static class WorkspaceEndpoints
             if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
             var emails = (req.Emails ?? []).Select(LoginCodeService.Normalize).Where(Validation.IsEmail).Distinct().Take(50).ToList();
             if (emails.Count == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["emails"] = ["Add at least one valid email."] });
+
+            // Only people who aren't here yet need a seat.
+            var here = await db.Members.Where(m => m.Status != MemberStatus.Removed).Select(m => m.User!.Email).ToListAsync(ct);
+            var plan = await billing.CurrentAsync(me.WorkspaceId, ct);
+            if (plan.Seats is { } seats && here.Count + emails.Except(here).Count() > seats)
+                return Results.Problem($"Your {PlanCatalog.Name(plan.Plan)} plan covers {seats} people and you have {here.Count}. Add seats under Settings, Plan & billing.", statusCode: 409, title: "SEATS_FULL");
 
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
             var inviter = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);

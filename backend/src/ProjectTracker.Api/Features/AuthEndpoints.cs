@@ -12,7 +12,7 @@ public record SwitchRequest(Guid WorkspaceId);
 public record WorkspaceChoice(Guid Id, string Name, string Role);
 public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces);
 public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
-    string WorkspaceName, string AvatarColor, bool ThemeOptOut);
+    string WorkspaceName, string AvatarColor, bool ThemeOptOut, bool IsPlatformAdmin);
 
 public static class AuthEndpoints
 {
@@ -37,7 +37,7 @@ public static class AuthEndpoints
         }).RequireRateLimiting("auth");
 
         g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, AppDbContext db,
-            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, Audit audit, TimeProvider clock, CancellationToken ct) =>
+            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, PlatformAdmins platform, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
             var email = LoginCodeService.Normalize(req.Email ?? "");
             if (!Validation.IsEmail(email) || !await codes.VerifyAsync(email, req.Code ?? "", ct))
@@ -56,6 +56,8 @@ public static class AuthEndpoints
                 if (!req.AcceptTerms)
                     return Results.ValidationProblem(new Dictionary<string, string[]> { ["acceptTerms"] = ["Please accept the Terms and Privacy policy."] });
 
+                if (!platform.Has(email) && await db.PlatformSettings.AnyAsync(s => s.Key == "signUps" && s.Value == "closed", ct))
+                    return Results.Problem("New sign-ups are closed for now. Write to support@projecttracker.in.", statusCode: 403);
                 user ??= new User { Email = email, Name = Validation.Clean(req.Name, 120) };
                 if (db.Entry(user).State == EntityState.Detached) db.Users.Add(user);
                 var ws = new Workspace { Name = Validation.Clean(req.WorkspaceName, 120) };
@@ -142,16 +144,16 @@ public static class AuthEndpoints
             return Results.NoContent();
         });
 
-        app.MapGet("/api/me", async (CurrentMember current, AppDbContext db, CancellationToken ct) =>
+        app.MapGet("/api/me", async (CurrentMember current, AppDbContext db, PlatformAdmins platform, CancellationToken ct) =>
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == current.UserId, ct);
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == current.WorkspaceId, ct);
-            return Results.Ok(ToMe(user, current.Member!, ws));
+            return Results.Ok(ToMe(user, current.Member!, ws, platform.Has(user.Email)));
         }).RequireAuthorization("member");
     }
 
-    public static MeResponse ToMe(User u, Member m, Workspace ws) =>
-        new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut);
+    public static MeResponse ToMe(User u, Member m, Workspace ws, bool platformAdmin) =>
+        new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut, platformAdmin);
 
     private static async Task<SessionResponse> IssueSessionAsync(HttpContext http, AppDbContext db, TokenService tokens,
         AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null)
@@ -169,7 +171,7 @@ public static class AuthEndpoints
             .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new WorkspaceChoice(w.Id, w.Name, m.Role.ToString()))
             .ToListAsync(ct);
         var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == member.WorkspaceId, ct);
-        return new SessionResponse(tokens.CreateAccessToken(user, member), ToMe(user, member, ws), workspaces);
+        return new SessionResponse(tokens.CreateAccessToken(user, member), ToMe(user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email)), workspaces);
     }
 }
 

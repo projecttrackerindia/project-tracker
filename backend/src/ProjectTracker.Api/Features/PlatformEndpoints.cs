@@ -1,0 +1,265 @@
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using ProjectTracker.Api.Data;
+using ProjectTracker.Api.Domain;
+using ProjectTracker.Api.Security;
+using ProjectTracker.Api.Services;
+
+namespace ProjectTracker.Api.Features;
+
+public record GrantRequest(string? Plan, int? Seats, DateOnly? Until);
+public record SuspendRequest(string? Reason);
+public record PlatformSettingsRequest(bool SignUpsOpen, string? Announcement);
+
+/// <summary>
+/// The owner's panel, for the people who run the product (Platform:Admins). It shows accounts, plans, payments and health.
+/// It never returns tasks, messages, files, hours or anything else customers write.
+/// </summary>
+public static class PlatformEndpoints
+{
+    public static void Map(WebApplication app)
+    {
+        // Everyone signed in: the announcement banner.
+        app.MapGet("/api/announcement", async (AppDbContext db, CancellationToken ct) =>
+            Results.Ok(new { text = await db.PlatformSettings.AsNoTracking().Where(s => s.Key == "announcement").Select(s => s.Value).FirstOrDefaultAsync(ct) ?? "" })).RequireAuthorization("member");
+
+        var g = app.MapGroup("/api/platform").RequireAuthorization("member").AddEndpointFilter(async (ctx, next) =>
+        {
+            var sp = ctx.HttpContext.RequestServices;
+            var uid = sp.GetRequiredService<CurrentMember>().UserId;
+            var email = await sp.GetRequiredService<AppDbContext>().Users.AsNoTracking().Where(u => u.Id == uid).Select(u => u.Email).FirstOrDefaultAsync();
+            // 404, not 403: other people shouldn't learn that this exists.
+            return sp.GetRequiredService<PlatformAdmins>().Has(email) ? await BillingEndpoints.Guarded(ctx, next) : Results.NotFound();
+        });
+
+        g.MapGet("/overview", async (AppDbContext db, BillingOptions opts, TimeProvider clock, IConfiguration config, CancellationToken ct) =>
+        {
+            var now = clock.GetUtcNow();
+            DateTimeOffset day = now.AddDays(-1), week = now.AddDays(-7), month = now.AddDays(-30), eight = now.AddDays(-56);
+            var spaces = await db.Workspaces.AsNoTracking().ToListAsync(ct);
+            var subs = await db.Subscriptions.AsNoTracking().ToListAsync(ct);
+            var bySpace = subs.ToLookup(s => s.WorkspaceId);
+            var plans = spaces.Select(w => BillingService.Resolve(w, bySpace[w.Id], now)).ToList();
+            // Monthly value, tax included, of what will renew.
+            var renewing = subs.Where(s => s.Status is "active" or "pending" or "authenticated" && !s.CancelAtPeriodEnd);
+            var stuck = now.AddMinutes(-15);
+            return Results.Ok(new
+            {
+                workspaces = spaces.Count, suspended = spaces.Count(w => w.SuspendedAt != null), newWorkspaces = spaces.Count(w => w.CreatedAt > month),
+                people = await db.Members.IgnoreQueryFilters().Where(m => m.Status == MemberStatus.Active).Select(m => m.UserId).Distinct().CountAsync(ct),
+                activeWorkspaces = await db.AuditLogs.Where(a => a.CreatedAt > week && a.WorkspaceId != null && !a.Action.StartsWith("platform.")).Select(a => a.WorkspaceId).Distinct().CountAsync(ct),
+                plans = PlanCatalog.Order.Select(p => new { plan = p, count = plans.Count(e => e.Plan == p) }),
+                paying = plans.Count(e => e.Source == "paid"),
+                monthlyPaise = renewing.Sum(s => s.Period == "yearly" ? s.AmountPaise / 12 : s.AmountPaise),
+                collectedPaise = await db.Payments.Where(p => p.PaidAt > month).SumAsync(p => (long?)p.AmountPaise, ct) ?? 0,
+                failedPayments = subs.Count(s => s.Status is "pending" or "halted"),
+                signUps = Enumerable.Range(0, 8).Select(i => new { from = eight.AddDays(i * 7), count = spaces.Count(w => w.CreatedAt > eight.AddDays(i * 7) && w.CreatedAt <= eight.AddDays(i * 7 + 7)) }),
+                fileBytes = await db.Attachments.IgnoreQueryFilters().SumAsync(a => (long?)a.Size, ct) ?? 0,
+                health = new
+                {
+                    database = true,
+                    emailsWaiting = await db.OutboxEmails.CountAsync(e => e.SentAt == null && e.CreatedAt < stuck, ct),
+                    emailsSentToday = await db.OutboxEmails.CountAsync(e => e.SentAt > day, ct),
+                    lastEmailError = await db.OutboxEmails.Where(e => e.SentAt == null && e.LastError != "").OrderByDescending(e => e.CreatedAt).Select(e => e.LastError).FirstOrDefaultAsync(ct) ?? "",
+                    payments = !opts.Enabled ? "off" : opts.Live ? "live" : "test",
+                    paymentNotices = opts.RazorpayWebhookSecret.Length > 0,
+                    gst = opts.Gstin.Length > 0,
+                    encryption = config["Encryption:Provider"] == "GcpKms" ? "Google Cloud KMS" : "Local key",
+                    openPrivacyRequests = await db.DataRequests.CountAsync(r => r.CompletedAt == null, ct),
+                },
+            });
+        });
+
+        g.MapGet("/workspaces", async (string? q, string? plan, int? page, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        {
+            var now = clock.GetUtcNow();
+            var term = Validation.Clean(q, 100).ToLowerInvariant();
+            var query = db.Workspaces.AsNoTracking();
+            if (term.Length > 0)
+                query = query.Where(w => w.Name.ToLower().Contains(term) || db.Members.IgnoreQueryFilters().Any(m => m.WorkspaceId == w.Id && m.User!.Email.Contains(term)));
+            var rows = await query.OrderByDescending(w => w.CreatedAt).Take(2000).ToListAsync(ct);
+            var subs = (await db.Subscriptions.AsNoTracking().ToListAsync(ct)).ToLookup(s => s.WorkspaceId);
+            var all = rows.Select(w => (w, e: BillingService.Resolve(w, subs[w.Id], now)))
+                .Where(x => plan is null or "" || (plan == "suspended" ? x.w.SuspendedAt != null : x.e.Plan == plan)).ToList();
+            const int size = 25;
+            var slice = all.Skip(Math.Max(0, page ?? 0) * size).Take(size).ToList();
+            var ids = slice.Select(x => x.w.Id).ToList();
+            var members = (await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => ids.Contains(m.WorkspaceId) && m.Status != MemberStatus.Removed)
+                .Select(m => new { m.WorkspaceId, m.Role, m.CreatedAt, m.User!.Email }).ToListAsync(ct)).ToLookup(m => m.WorkspaceId);
+            var seen = await db.AuditLogs.AsNoTracking().Where(a => a.WorkspaceId != null && ids.Contains(a.WorkspaceId.Value) && !a.Action.StartsWith("platform."))
+                .GroupBy(a => a.WorkspaceId!.Value).Select(x => new { x.Key, At = x.Max(a => a.CreatedAt) }).ToDictionaryAsync(x => x.Key, x => x.At, ct);
+            return Results.Ok(new
+            {
+                total = all.Count, size,
+                items = slice.Select(x => new
+                {
+                    x.w.Id, x.w.Name, x.w.CreatedAt, suspended = x.w.SuspendedAt != null, x.e.Plan, x.e.Seats, x.e.Source,
+                    people = members[x.w.Id].Count(), owner = members[x.w.Id].OrderByDescending(m => m.Role).ThenBy(m => m.CreatedAt).FirstOrDefault()?.Email ?? "",
+                    lastActiveAt = seen.TryGetValue(x.w.Id, out var at) ? at : (DateTimeOffset?)null,
+                }),
+            });
+        });
+
+        g.MapGet("/workspaces/{id:guid}", async (Guid id, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        {
+            var w = await db.Workspaces.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (w is null) return Results.NotFound();
+            var subs = await db.Subscriptions.AsNoTracking().Where(s => s.WorkspaceId == id).OrderByDescending(s => s.CreatedAt).ToListAsync(ct);
+            return Results.Ok(new
+            {
+                w.Id, w.Name, w.CreatedAt, w.SuspendedAt, w.SuspendedReason, w.GrantedPlan, w.GrantedSeats, w.GrantedUntil, w.BillingName, w.BillingGstin,
+                current = BillingService.Resolve(w, subs, clock.GetUtcNow()),
+                people = await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => m.WorkspaceId == id && m.Status != MemberStatus.Removed)
+                    .OrderByDescending(m => m.Role).ThenBy(m => m.User!.Name).Take(500)
+                    .Select(m => new { m.UserId, m.User!.Name, m.User.Email, role = m.Role.ToString(), status = m.Status.ToString() }).ToListAsync(ct),
+                projects = await db.Projects.IgnoreQueryFilters().CountAsync(p => p.WorkspaceId == id, ct),
+                tasks = await db.Tasks.IgnoreQueryFilters().CountAsync(t => t.WorkspaceId == id, ct),
+                fileBytes = await db.Attachments.IgnoreQueryFilters().Where(a => a.WorkspaceId == id).SumAsync(a => (long?)a.Size, ct) ?? 0,
+                subscriptions = subs.Where(s => s.Status is not ("created" or "expired")).Select(s => new { s.Id, s.ProviderId, s.Plan, s.Period, s.Seats, s.AmountPaise, s.Status, s.StartsAt, s.PaidThrough, s.CancelAtPeriodEnd }),
+                payments = await db.Payments.AsNoTracking().Where(p => p.WorkspaceId == id).OrderByDescending(p => p.PaidAt).Take(50).Select(p => new { id = p.ProviderPaymentId, p.AmountPaise, p.PaidAt }).ToListAsync(ct),
+            });
+        });
+
+        g.MapPut("/workspaces/{id:guid}/grant", async (Guid id, GrantRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var w = await db.Workspaces.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (w is null) return Results.NotFound();
+            var plan = string.IsNullOrEmpty(req.Plan) ? null : req.Plan;
+            if (plan is not null && (plan == "free" || !PlanCatalog.Order.Contains(plan))) return Refs.Invalid("plan", "Choose Team, Business or Enterprise.");
+            if (req.Seats is < 1 or > 100_000) return Refs.Invalid("seats", "Enter a number of people, or leave it empty for no limit.");
+            w.GrantedPlan = plan; w.GrantedSeats = plan is null ? null : req.Seats;
+            // To the end of that day in India.
+            w.GrantedUntil = plan is null || req.Until is not { } d ? null : new DateTimeOffset(d.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.FromMinutes(330)).ToUniversalTime();
+            Log(db, me, "platform.plan_given", id, plan is null ? "removed" : $"{plan}, {(req.Seats?.ToString() ?? "no limit")} people, {(req.Until is { } u ? $"until {u:yyyy-MM-dd}" : "no end date")}");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapPost("/workspaces/{id:guid}/suspend", async (Guid id, SuspendRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            if (id == me.WorkspaceId) return Results.Problem("You can't pause the workspace you are signed in to.", statusCode: 409);
+            var w = await db.Workspaces.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (w is null) return Results.NotFound();
+            if (Validation.Required(req.Reason, "reason", "Write down why, for your own records.") is { } bad) return bad;
+            w.SuspendedAt = DateTimeOffset.UtcNow; w.SuspendedReason = Validation.Clean(req.Reason, 300);
+            Log(db, me, "platform.workspace_paused", id, w.SuspendedReason);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapPost("/workspaces/{id:guid}/reactivate", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var w = await db.Workspaces.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (w is null) return Results.NotFound();
+            w.SuspendedAt = null; w.SuspendedReason = "";
+            Log(db, me, "platform.workspace_reopened", id, "");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapPost("/workspaces/{id:guid}/billing/refresh", async (Guid id, BillingService billing, BillingOptions opts, CancellationToken ct) =>
+        {
+            if (!opts.Enabled) return Results.Problem("Online payment is off.", statusCode: 409);
+            await billing.SyncWorkspaceAsync(id, ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("heavy");
+
+        g.MapPost("/workspaces/{id:guid}/billing/cancel", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, BillingOptions opts, CancellationToken ct) =>
+        {
+            if (!opts.Enabled) return Results.Problem("Online payment is off.", statusCode: 409);
+            if (await billing.CancelRenewalAsync(id, ct) == 0) return Results.Problem("There is nothing that would renew.", statusCode: 409);
+            Log(db, me, "platform.renewal_cancelled", id, "");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("heavy");
+
+        g.MapGet("/users", async (string? q, AppDbContext db, CancellationToken ct) =>
+        {
+            var term = Validation.Clean(q, 100).ToLowerInvariant();
+            var users = await db.Users.AsNoTracking().Where(u => term == "" || u.Email.Contains(term) || u.Name.ToLower().Contains(term))
+                .OrderByDescending(u => u.CreatedAt).Take(50).ToListAsync(ct);
+            var ids = users.Select(u => u.Id).ToList();
+            var spaces = (await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => ids.Contains(m.UserId) && m.Status != MemberStatus.Removed)
+                .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { m.UserId, w.Id, w.Name, role = m.Role.ToString(), status = m.Status.ToString() }).ToListAsync(ct)).ToLookup(m => m.UserId);
+            var now = DateTimeOffset.UtcNow;
+            var sessions = await db.RefreshTokens.Where(r => ids.Contains(r.UserId) && r.RevokedAt == null && r.ExpiresAt > now).GroupBy(r => r.UserId).Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+            return Results.Ok(users.Select(u => new { u.Id, u.Name, u.Email, u.CreatedAt, sessions = sessions.GetValueOrDefault(u.Id), workspaces = spaces[u.Id].Select(s => new { s.Id, s.Name, s.role, s.status }) }));
+        });
+
+        g.MapPost("/users/{id:guid}/sign-out", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var n = await db.RefreshTokens.Where(r => r.UserId == id && r.RevokedAt == null).ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+            Log(db, me, "platform.user_signed_out", null, $"{n} sessions", id);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { sessions = n });
+        });
+
+        g.MapGet("/payments", async (AppDbContext db, CancellationToken ct) => Results.Ok(await PaymentRows(db).Take(200).ToListAsync(ct)));
+        g.MapGet("/payments.csv", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var sb = new StringBuilder("Paid at (IST),Workspace,Company,GSTIN,Plan,Period,People,Amount (INR),Razorpay payment\n");
+            foreach (var p in await PaymentRows(db).Take(20_000).ToListAsync(ct))
+                sb.AppendLine(string.Join(',', new[] { p.PaidAt.ToOffset(TimeSpan.FromMinutes(330)).ToString("yyyy-MM-dd HH:mm"), p.Workspace, p.Company, p.Gstin, p.Plan, p.Period, p.Seats.ToString(),
+                    (p.AmountPaise / 100m).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), p.Id }.Select(Cell)));
+            Log(db, me, "platform.payments_exported", null, "");
+            await db.SaveChangesAsync(ct);
+            return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"payments-{DateTime.UtcNow:yyyy-MM-dd}.csv");
+        }).RequireRateLimiting("heavy");
+
+        g.MapGet("/privacy-requests", async (AppDbContext db, CancellationToken ct) => Results.Ok(await db.DataRequests.AsNoTracking()
+            .Join(db.Users, r => r.UserId, u => u.Id, (r, u) => new { r.Id, r.Kind, r.CreatedAt, r.CompletedAt, u.Name, u.Email })
+            .OrderBy(r => r.CompletedAt != null).ThenBy(r => r.CreatedAt).Take(200).ToListAsync(ct)));
+        g.MapPost("/privacy-requests/{id:guid}/done", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var r = await db.DataRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+            if (r is null) return Results.NotFound();
+            r.CompletedAt ??= DateTimeOffset.UtcNow; r.Status = "Done";
+            Log(db, me, "platform.privacy_request_done", null, r.Kind, r.UserId);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapGet("/settings", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var s = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value, ct);
+            return Results.Ok(new { signUpsOpen = s.GetValueOrDefault("signUps") != "closed", announcement = s.GetValueOrDefault("announcement") ?? "" });
+        });
+        g.MapPut("/settings", async (PlatformSettingsRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        {
+            var text = Validation.Clean(req.Announcement, 240);
+            foreach (var (key, value) in new[] { ("signUps", req.SignUpsOpen ? "open" : "closed"), ("announcement", text) })
+            {
+                var row = await db.PlatformSettings.FindAsync([key], ct);
+                if (row is null) db.PlatformSettings.Add(new PlatformSetting { Key = key, Value = value }); else row.Value = value;
+            }
+            Log(db, me, "platform.settings_changed", null, $"sign-ups {(req.SignUpsOpen ? "open" : "closed")}; announcement {(text.Length > 0 ? "on" : "off")}");
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        });
+
+        g.MapGet("/audit", async (AppDbContext db, CancellationToken ct) =>
+        {
+            var rows = await db.AuditLogs.AsNoTracking().Where(a => a.Action.StartsWith("platform.")).OrderByDescending(a => a.CreatedAt).Take(200).ToListAsync(ct);
+            var actors = rows.Select(r => r.ActorUserId).OfType<Guid>().Distinct().ToList();
+            var spaces = rows.Select(r => r.WorkspaceId).OfType<Guid>().Distinct().ToList();
+            var names = await db.Users.AsNoTracking().Where(u => actors.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Email, ct);
+            var wsNames = await db.Workspaces.AsNoTracking().Where(w => spaces.Contains(w.Id)).ToDictionaryAsync(w => w.Id, w => w.Name, ct);
+            return Results.Ok(rows.Select(r => new { r.Id, r.Action, at = r.CreatedAt, detail = r.Details, actor = r.ActorUserId is { } a ? names.GetValueOrDefault(a) : "", workspace = r.WorkspaceId is { } w ? wsNames.GetValueOrDefault(w) : "" }));
+        });
+    }
+
+    private sealed record PaymentRow(string Id, DateTimeOffset PaidAt, long AmountPaise, Guid WorkspaceId, string Workspace, string Company, string Gstin, string Plan, string Period, int Seats);
+    private static IQueryable<PaymentRow> PaymentRows(AppDbContext db) =>
+        from p in db.Payments.AsNoTracking()
+        join s in db.Subscriptions on p.SubscriptionId equals s.Id
+        join w in db.Workspaces on p.WorkspaceId equals w.Id
+        orderby p.PaidAt descending
+        select new PaymentRow(p.ProviderPaymentId, p.PaidAt, p.AmountPaise, w.Id, w.Name, w.BillingName, w.BillingGstin, s.Plan, s.Period, s.Seats);
+
+    /// <summary>Quoted, and never started by a character that a spreadsheet would run as a formula.</summary>
+    private static string Cell(string v) => "\"" + (v.Length > 0 && "=+-@\t\r".Contains(v[0]) ? "'" + v : v).Replace("\"", "\"\"") + "\"";
+
+    /// <summary>Kept with the customer's workspace when it concerns one, so its admins see in their own activity log what we did.</summary>
+    private static void Log(AppDbContext db, CurrentMember me, string action, Guid? workspaceId, string details, Guid? target = null) =>
+        db.AuditLogs.Add(new AuditLog { WorkspaceId = workspaceId, ActorUserId = me.UserId, Action = action, TargetType = workspaceId is null ? "Platform" : "Workspace", TargetId = (target ?? workspaceId)?.ToString() ?? "", Details = details });
+}

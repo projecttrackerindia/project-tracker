@@ -4,14 +4,15 @@ import { del, download, get, post, put } from '../api'
 import { Page } from '../Shell'
 import { ago, isAdmin, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Member, Office, Team, WorkspaceSettings } from '../types'
+import Billing from './Billing'
 import { Avatar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
 const MENU = [
   ['', 'Workspace'], ['team', 'Team & hours'], ['offices', 'Teams & offices'], ['report', 'Weekly report & reminders'],
-  ['profile', 'Your profile'], ['privacy', 'Privacy & your data'],
+  ['billing', 'Plan & billing'], ['profile', 'Your profile'], ['privacy', 'Privacy & your data'],
 ] as const
 /** Sections only admins can change; others go straight to their profile. */
-const ADMIN_ONLY = ['', 'offices', 'report']
+const ADMIN_ONLY = ['', 'offices', 'report', 'billing']
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const STATES: [string, string][] = [['AN', 'Andaman & Nicobar'], ['AP', 'Andhra Pradesh'], ['AR', 'Arunachal Pradesh'], ['AS', 'Assam'], ['BR', 'Bihar'], ['CH', 'Chandigarh'], ['CT', 'Chhattisgarh'], ['DL', 'Delhi'], ['GA', 'Goa'], ['GJ', 'Gujarat'], ['HR', 'Haryana'], ['HP', 'Himachal Pradesh'], ['JK', 'Jammu & Kashmir'], ['JH', 'Jharkhand'], ['KA', 'Karnataka'], ['KL', 'Kerala'], ['LA', 'Ladakh'], ['MP', 'Madhya Pradesh'], ['MH', 'Maharashtra'], ['MN', 'Manipur'], ['ML', 'Meghalaya'], ['MZ', 'Mizoram'], ['NL', 'Nagaland'], ['OD', 'Odisha'], ['PY', 'Puducherry'], ['PB', 'Punjab'], ['RJ', 'Rajasthan'], ['SK', 'Sikkim'], ['TN', 'Tamil Nadu'], ['TS', 'Telangana'], ['TR', 'Tripura'], ['UP', 'Uttar Pradesh'], ['UK', 'Uttarakhand'], ['WB', 'West Bengal']]
 
@@ -21,7 +22,7 @@ export default function Settings() {
   const section = param ?? (isAdmin(me) ? '' : 'profile')
   const title = MENU.find(m => m[0] === section)?.[1] ?? 'Settings'
   const body: Record<string, ReactNode> = {
-    '': <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, profile: <ProfileSection />, privacy: <PrivacySection />,
+    '': <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <AdminOnly><Billing /></AdminOnly>, profile: <ProfileSection />, privacy: <PrivacySection />,
   }
   return (
     <Page compact eyebrow="Settings" title={title} subtitle={me?.workspaceName}>

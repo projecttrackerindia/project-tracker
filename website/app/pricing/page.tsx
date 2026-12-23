@@ -62,7 +62,7 @@ export default function Pricing() {
           <div className="wrap" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             <span className="eyebrow"><i />Simple, per-person pricing in rupees</span>
             <h1 style={{ marginTop: 22 }}>Pay for people, not features you&apos;ll never use.</h1>
-            <p>Start free with up to 5 people. For a paid plan, email <a href={mailSupport('Billing details')} style={{ color: '#fff', fontWeight: 600 }}>{SITE.supportEmail}</a> and we&apos;ll send the billing details.</p>
+            <p>Start free with up to 5 people. Upgrade inside the app whenever you need more people. Questions? Email <a href={mailSupport('Billing details')} style={{ color: '#fff', fontWeight: 600 }}>{SITE.supportEmail}</a>.</p>
           </div>
         </section>
         <section className="block" style={{ paddingTop: 72 }}><div className="wrap"><Plans /></div></section>
@@ -89,7 +89,7 @@ export default function Pricing() {
             <Faq items={[
               ['Who counts as a person?', 'Anyone who can sign in to your workspace. People you remove stop counting from the next billing cycle, and their past hours and tasks stay.'],
               ['Is GST included?', 'No. Prices are shown before 18% GST, which is added at checkout. Add your GSTIN to get a GST invoice and claim input tax credit.'],
-              ['How do we pay?', `Email ${SITE.supportEmail} with your company name, GSTIN and team size. We reply with the billing details and a GST invoice. Enterprise customers can pay against a purchase order.`],
+              ['How do we pay?', 'Inside the app, under Settings, Plan & billing: UPI, card or net banking on Razorpay\'s secure page. Card and UPI details never reach us. Enterprise customers can pay against a purchase order.'],
               ['Can we try the paid features first?', `Yes. Write to ${SITE.supportEmail} and we will turn on the plan for your workspace so your team can try it before you pay.`],
               ['Can we switch plans later?', 'Yes, any time. Upgrades apply straight away and you pay the difference for the rest of the period. Downgrades apply at the next renewal.'],
               ['Do you offer discounts?', `Yearly billing gives you two months free. We also offer discounts for registered non-profits and educational institutions. Write to ${SITE.supportEmail}.`],

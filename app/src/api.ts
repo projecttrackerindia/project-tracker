@@ -70,7 +70,11 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     if (await refresh()) res = await go()
     else { accessToken = null; listeners.forEach(l => l()) }
   }
-  if (!res.ok) throw await readError(res)
+  if (!res.ok) {
+    const e = await readError(res)
+    if (e.code === 'WORKSPACE_PAUSED') dispatchEvent(new Event('pt:paused'))
+    throw e
+  }
   if (res.status === 202 || res.status === 204) return undefined as T
   const type = res.headers.get('content-type') ?? ''
   return (type.includes('json') ? res.json() : res.text()) as Promise<T>

@@ -107,7 +107,7 @@ export function Cta() {
     <section className="block" style={{ paddingTop: 0 }}>
       <div className="cta">
         <h2>See your whole team's week in one place.</h2>
-        <p style={{ fontSize: 19, maxWidth: 560 }}>Free for up to 5 people. For paid plans and billing details, write to us at <a href={mailSupport('Billing details')}><b>{SITE.supportEmail}</b></a>.</p>
+        <p style={{ fontSize: 19, maxWidth: 560 }}>Free for up to 5 people. Upgrade inside the app when you grow. Questions? Write to <a href={mailSupport('Billing details')}><b>{SITE.supportEmail}</b></a>.</p>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
           <a className="btn btn-dark" href={SITE.signUp}>Start free <Icon name="arrow" /></a>
           <a className="btn btn-ghost" href={mailSupport('Project Tracker demo')}>Contact support</a>

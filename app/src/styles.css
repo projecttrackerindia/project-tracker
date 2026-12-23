@@ -420,3 +420,19 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
 }
 /* While typing on a touch screen the keyboard needs the room, so the menu steps aside. */
 @media (max-width: 760px) and (pointer: coarse) { body:has(.composer textarea:focus) .tabbar { display: none; } }
+
+/* Billing and the owner admin panel */
+.plan-card { flex: 1 1 260px; display: flex; flex-direction: column; gap: 10px; padding: 22px; }
+.plan-card h3 { font-size: 24px; margin: 0; }
+.plan-card .btn { align-self: flex-start; margin-top: auto; }
+.plan-price { font-size: 34px; font-weight: 800; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.stat { display: flex; flex-direction: column; gap: 4px; }
+.stat b { font-size: 28px; line-height: 1.15; }
+.mini-bars { display: flex; align-items: flex-end; gap: 8px; height: 130px; }
+.mini-bars > div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
+.mini-bars i { width: 100%; max-width: 40px; background: #cdbeff; border-radius: 8px 8px 3px 3px; }
+.health { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; }
+.announce { display: flex; align-items: center; gap: 10px; max-width: 1504px; margin: 20px 48px 0; padding: 12px 18px; border-radius: 16px; background: var(--yellow); color: var(--ink); }
+.announce span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .announce { margin: 12px 14px 0; } }

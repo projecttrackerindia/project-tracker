@@ -44,15 +44,44 @@ ENV
   mv "$NEW/api.env.part" "$NEW/api.env"
 }
 
+extras() { # KEY=VALUE lines on standard input replace those keys in api.env; nothing is printed or put on a command line
+  local line; umask 077
+  while IFS= read -r line; do
+    case "$line" in [A-Z]*__*=*) ;; *) continue;; esac
+    { grep -v "^${line%%=*}=" "$NEW/api.env" || true; printf '%s\n' "$line"; } > "$NEW/api.env.part"
+    mv "$NEW/api.env.part" "$NEW/api.env"
+    echo "Set ${line%%=*}"
+  done
+}
+
+free_mb() { df -Pm / | awk 'NR==2{print $4}'; }
+
+trim() { # trim <name part> <keep>: removes older release images that no container uses. They stay in Google's registry.
+  local repo
+  for repo in $(docker images --format '{{.Repository}}' | grep "^$IMAGES/$1" | sort -u); do
+    docker images "$repo" --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | sort -r | tail -n "+$(($2 + 1))" | cut -f2 | grep -v '<none>' |
+      while IFS= read -r image; do docker rmi "$image" >/dev/null 2>&1 && echo "Removed $image" || true; done # one in use is refused by Docker, and stays
+  done
+}
+
+clean() {
+  echo "Free disk space before: $(free_mb) MB"; echo "In use now, not touched:"; docker ps --format '  {{.Image}}'
+  trim "" 3
+  echo "Free disk space now: $(free_mb) MB"
+}
+
 start() {
   cd "$NEW"
+  local disk; disk=$(free_mb); echo "Free disk space: ${disk} MB"
+  # A full disk would stop the current site too. Not even FORCE skips this.
+  [ "$disk" -ge 4000 ] || { echo "The server's disk is too full to add the new app safely (4000 MB needed). Remove old releases first: ./go-live.sh clean" >&2; exit 1; }
   local free; free=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
   echo "Free memory: ${free} MB"
   [ "$free" -ge 450 ] || [ "${FORCE:-}" = 1 ] || { echo "Too little memory to add the new app safely. Use a larger server (e2-standard-2), or run again with FORCE=1." >&2; exit 1; }
   docker compose --profile migrate pull -q
   docker compose run --rm pt2-migrate
   docker compose up -d pt2-api pt2-app
-  for _ in $(seq 30); do old exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && { echo "The new app is healthy."; return; }; sleep 3; done
+  for _ in $(seq 30); do old exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && { echo "The new app is healthy."; trim pt2- 2; return; }; sleep 3; done
   docker compose stop; docker compose ps -a
   echo "The new app did not start, so it was stopped. The current site was not touched. Its log: Logs Explorer, container pt2-pt2-api-1" >&2; exit 1
 }
@@ -71,6 +100,6 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
 }
 
 case "$1" in
-  settings) settings;; start) start;; publish) publish;;
+  settings) settings;; extras) extras;; clean) clean;; start) start;; publish) publish;;
   off) publish off; cd "$NEW" && docker compose stop; echo "The new app is off. Its data is kept.";;
 esac

@@ -47,6 +47,16 @@ public class Workspace
     public bool AllowThemeOptOut { get; set; } = true;
     /// <summary>Comma-separated festival keys the workspace switched off.</summary>
     public string DisabledFestivals { get; set; } = "";
+    /// <summary>Set by a platform admin: everyone is locked out until it is cleared. Nothing is deleted.</summary>
+    public DateTimeOffset? SuspendedAt { get; set; }
+    public string SuspendedReason { get; set; } = "";
+    /// <summary>A plan given without payment (trial, partner, purchase order), until GrantedUntil or for good when that is empty.</summary>
+    public string? GrantedPlan { get; set; }
+    public int? GrantedSeats { get; set; }
+    public DateTimeOffset? GrantedUntil { get; set; }
+    /// <summary>Company name and GSTIN for invoices.</summary>
+    public string BillingName { get; set; } = "";
+    public string BillingGstin { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -398,4 +408,52 @@ public class DataRequest
     public string Status { get; set; } = "Received";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
+}
+
+/// <summary>One Razorpay subscription. Not tenant-filtered: Razorpay's notices arrive without a signed-in workspace, so every query names the workspace.</summary>
+public class Subscription
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public required string ProviderId { get; set; }
+    public required string Plan { get; set; }
+    public required string Period { get; set; }
+    public int Seats { get; set; }
+    /// <summary>For one whole cycle, tax included.</summary>
+    public long AmountPaise { get; set; }
+    /// <summary>Razorpay's own word: created, authenticated, active, pending, halted, cancelled, completed, expired.</summary>
+    public string Status { get; set; } = "created";
+    /// <summary>Set when it replaces a running subscription: its first full charge waits until that one ends.</summary>
+    public DateTimeOffset? StartsAt { get; set; }
+    /// <summary>The part charged at once for moving up in the middle of a cycle. Zero means the change waits for StartsAt.</summary>
+    public long UpfrontPaise { get; set; }
+    public DateTimeOffset? PaidThrough { get; set; }
+    public bool CancelAtPeriodEnd { get; set; }
+    public string PayUrl { get; set; } = "";
+    public DateTimeOffset? SyncedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public class Payment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid SubscriptionId { get; set; }
+    public required string ProviderPaymentId { get; set; }
+    public long AmountPaise { get; set; }
+    public DateTimeOffset PaidAt { get; set; }
+}
+
+/// <summary>A price already set up at Razorpay, so it is created there only once.</summary>
+public class ProviderPlan
+{
+    public required string Key { get; set; }
+    public required string ProviderId { get; set; }
+}
+
+/// <summary>A switch for the whole product, changed in the owner admin panel.</summary>
+public class PlatformSetting
+{
+    public required string Key { get; set; }
+    public string Value { get; set; } = "";
 }

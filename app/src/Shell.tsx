@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, Suspense, lazy } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { get } from './api'
-import { firstName, useAuth, useFestival } from './lib'
+import { firstName, useAuth, useData, useFestival } from './lib'
 import { Avatar, Icon, Logo } from './ui'
 
 const TABS = [
@@ -99,6 +99,15 @@ function useUnread() {
   return n
 }
 
+/** A message from the people who run Project Tracker (planned maintenance, news). Hidden once closed, until the text changes. */
+function Announcement() {
+  const { data } = useData<{ text: string }>('/announcement')
+  const [closed, setClosed] = useState(() => { try { return localStorage.getItem('pt:announcement') ?? '' } catch { return '' } })
+  if (!data?.text || closed === data.text) return null
+  return <div className="announce" role="status"><Icon name="bell" size={16} /><span>{data.text}</span>
+    <button className="link-btn" onClick={() => { setClosed(data.text); try { localStorage.setItem('pt:announcement', data.text) } catch { /* closed for this page only */ } }}>Close</button></div>
+}
+
 function MeMenu() {
   const { me, workspaces, signOut, switchTo } = useAuth()
   const [open, setOpen] = useState(false)
@@ -117,7 +126,7 @@ function MeMenu() {
       {open && (
         <div className="search-results" role="menu" style={{ width: 260 }}>
           <div style={{ padding: '8px 10px 10px' }}><div style={{ fontWeight: 700 }}>{me?.name}</div><div className="small muted">{me?.email}</div></div>
-          {[['/settings/profile', 'Your profile'], ['/leave', 'Leave & time off'], ['/org', 'Org chart'], ['/holidays', 'Holidays & festivals'], ['/notifications', 'Notifications'], ['/settings', 'Settings'], ['/settings/privacy', 'Privacy & your data'], ['/help', 'Help & support']].map(([to, label]) => (
+          {[['/settings/profile', 'Your profile'], ['/leave', 'Leave & time off'], ['/org', 'Org chart'], ['/holidays', 'Holidays & festivals'], ['/notifications', 'Notifications'], ['/settings', 'Settings'], ['/settings/privacy', 'Privacy & your data'], ['/help', 'Help & support'], ...(me?.isPlatformAdmin ? [['/admin', 'Owner admin panel']] : [])].map(([to, label]) => (
             <Link key={to} to={to} role="menuitem" onClick={() => setOpen(false)}>{label}</Link>
           ))}
           {workspaces.length > 1 && <h4>Switch workspace</h4>}
@@ -177,6 +186,7 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact, cha
           </div>
         )}
       </header>
+      {!compact && !chatting && <Announcement />}
       <main id="main" className="main">{children}</main>
       <nav className="tabbar" aria-label="Main">
         {TABS.filter(t => t.to !== '/report').map(t => (

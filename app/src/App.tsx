@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { afterSignIn, AuthProvider, DirectoryProvider, ThemeProvider, ToastProvider, useAuth } from './lib'
 import { Loading } from './ui'
@@ -21,6 +21,8 @@ const Report = lazy(() => import('./pages/Report'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Leave = lazy(() => import('./pages/Leave'))
 const Settings = lazy(() => import('./pages/Settings'))
+const Admin = lazy(() => import('./pages/Admin'))
+const Paused = lazy(() => import('./pages/Static').then(m => ({ default: m.Paused })))
 const OrgChart = lazy(() => import('./pages/Org').then(m => ({ default: m.OrgChart })))
 const Holidays = lazy(() => import('./pages/Org').then(m => ({ default: m.Holidays })))
 const Help = lazy(() => import('./pages/Static').then(m => ({ default: m.Help })))
@@ -30,8 +32,11 @@ const NotFound = lazy(() => import('./pages/Static').then(m => ({ default: m.Not
 function SignedIn({ children }: { children: ReactNode }) {
   const { me, ready } = useAuth()
   const loc = useLocation()
+  const [paused, setPaused] = useState(false)
+  useEffect(() => { const on = () => setPaused(true); addEventListener('pt:paused', on); return () => removeEventListener('pt:paused', on) }, [])
   if (!ready) return <div className="main"><Loading rows={2} /></div>
   if (!me) return <Navigate to={`/sign-in?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
+  if (paused && !loc.pathname.startsWith('/admin')) return <Paused />
   return <DirectoryProvider><ThemeProvider>{children}</ThemeProvider></DirectoryProvider>
 }
 
@@ -70,6 +75,9 @@ export default function App() {
                 <Route path="leave" element={<Leave />} />
                 <Route path="settings" element={<Settings />} />
                 <Route path="settings/:section" element={<Settings />} />
+                <Route path="admin" element={<Admin />} />
+                <Route path="admin/:tab" element={<Admin />} />
+                <Route path="admin/workspaces/:id" element={<Admin />} />
                 <Route path="org" element={<OrgChart />} />
                 <Route path="holidays" element={<Holidays />} />
                 <Route path="help" element={<Help />} />

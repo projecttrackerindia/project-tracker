@@ -5,6 +5,12 @@
 #   Run in Google Cloud Shell, signed in as the owner of the project:
 #     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh          go live, or update
 #     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh off      take the new app off again (data is kept)
+#     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh clean    free disk space: removes old release images
+#                                                                          nobody uses, keeping the 3 newest of each
+#   Options, set in front of the command:
+#     ADMINS=a@x.in,b@x.in   who may open the owner admin panel (default support@projecttracker.in)
+#     PAYMENTS=off           go live without online payment (default: the Razorpay key in Secret Manager)
+#     GSTIN=...              your GST number. Only then is 18% GST added to prices.
 set -euo pipefail
 cd "$(dirname "$0")"
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
@@ -18,11 +24,19 @@ TAG=$(git rev-parse --short HEAD)
 G=(gcloud --project "$PROJECT_ID" --quiet)
 server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' bash /opt/pt2/on-server.sh $1"; }
 
+upload() {
+  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml Caddyfile.app on-server.sh "$VM":/tmp/
+  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml Caddyfile.app on-server.sh /opt/pt2/'
+}
 if [ "${1:-}" = off ]; then server off; exit 0; fi
+if [ "${1:-}" = clean ]; then upload; server clean; exit 0; fi
 
 echo "== 1/6 Checking the current server"
 "${G[@]}" compute instances describe "$VM" --zone "$ZONE" --format='value(status)'
 IP=$("${G[@]}" compute addresses describe pt-ip --region "$REGION" --format='value(address)')
+FREE=$("${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "df -Pm / | awk 'NR==2{print \$4}'" | tr -dc '0-9')
+echo "Free disk space on the server: ${FREE:-unknown} MB"
+[ "${FREE:-0}" -ge 4000 ] || { echo "Too little to add the new app safely (4000 MB needed). Nothing was changed. Free some first: $0 clean" >&2; exit 1; }
 
 echo "== 2/6 Backing up the current database, then making the new app's own database, key and file store"
 "${G[@]}" services enable cloudkms.googleapis.com storage.googleapis.com sqladmin.googleapis.com
@@ -47,8 +61,7 @@ build pt2-migrate --target migrate ../../backend
 build pt2-app ../../app
 
 echo "== 4/6 Settings (email is taken from the current site; keys are made on the server and never shown)"
-"${G[@]}" compute scp --zone "$ZONE" docker-compose.yml Caddyfile.app on-server.sh "$VM":/tmp/
-"${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml Caddyfile.app on-server.sh /opt/pt2/'
+upload
 if [ "$("${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo test -s /opt/pt2/api.env && echo yes || echo no' | tr -d '\r' | tail -1)" = yes ]; then
   server settings </dev/null
 else
@@ -56,6 +69,20 @@ else
   "${G[@]}" sql users create pt2 --instance "$SQL" --password "$PASS" 2>/dev/null || "${G[@]}" sql users set-password pt2 --instance "$SQL" --password "$PASS"
   printf '%s\n' "$PASS" | server settings
 fi
+# Payment keys go from Secret Manager straight into ssh's standard input: never printed, never on a command line.
+secret() { "${G[@]}" secrets versions access latest --secret "$1" 2>/dev/null || true; }
+{
+  echo "Platform__Admins=${ADMINS:-support@projecttracker.in}"
+  [ -z "${GSTIN:-}" ] || echo "Billing__Gstin=$GSTIN"
+  if [ "${PAYMENTS:-on}" = off ]; then printf 'Billing__RazorpayKeyId=\nBilling__RazorpayKeySecret=\n'
+  else
+    ID=$(secret razorpay-key-id); KEY=$(secret razorpay-key-secret); HOOK=$(secret razorpay-webhook-secret)
+    if [ -n "$ID" ] && [ -n "$KEY" ]; then
+      printf 'Billing__RazorpayKeyId=%s\nBilling__RazorpayKeySecret=%s\nBilling__RazorpayWebhookSecret=%s\n' "$ID" "$KEY" "$HOOK"
+      case "$ID" in rzp_live_*) echo "Razorpay: LIVE key, customers are really charged." >&2;; *) echo "Razorpay: test key." >&2;; esac
+    else echo "No Razorpay key in Secret Manager: plans are sold by email." >&2; fi
+  fi
+} | server extras
 
 echo "== 5/6 Creating the tables and starting the new app"
 server start

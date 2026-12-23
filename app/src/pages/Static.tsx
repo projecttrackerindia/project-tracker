@@ -23,7 +23,7 @@ export function Help() {
           {FAQ.map(([q, a]) => <details key={q} className="card" style={{ border: '1px solid var(--line)' }}><summary style={{ fontWeight: 600, cursor: 'pointer' }}>{q}</summary><p style={{ margin: '10px 0 0' }}>{a}</p></details>)}
         </Section>
         <Section title="Talk to us" style={{ flex: '1 1 320px' }}>
-          <p style={{ margin: 0 }}>Write to <b>support@projecttracker.in</b> and a person replies within one working day (Mon–Sat, 9am–7pm IST). For billing details or to change your plan, email the same address.</p>
+          <p style={{ margin: 0 }}>Write to <b>support@projecttracker.in</b> and a person replies within one working day (Mon–Sat, 9am–7pm IST). Workspace admins can change the plan under Settings, Plan & billing.</p>
           <a className="btn" href="mailto:support@projecttracker.in"><Icon name="send" size={16} />Email support</a>
           <a className="btn ghost" href="mailto:support@projecttracker.in?subject=Billing%20details">Billing details</a>
           <p className="small muted" style={{ margin: 0 }}>Please don't send passwords or sign-in codes. We will never ask for them.</p>
@@ -47,7 +47,7 @@ export function Legal() {
       <h3>Where and how it is kept</h3><p>In secure data centres in India. Messages, files, comments and leave reasons are encrypted with a key unique to your workspace, held in Google Cloud KMS. Connections use TLS 1.3 with post-quantum key exchange where your browser supports it. Backups are encrypted and kept for [7] days.</p>
       <h3>How long</h3><p>Sign-in codes: 1 day. Delivered email copies: 30 days. Read notifications: 90 days. Activity logs: 1 year. Work data: as long as your company keeps its workspace, then deleted within [30] days of closing it.</p>
       <h3>Your rights</h3><p>You can see and download your data (Privacy & your data → Download), correct it (Your profile), ask for erasure, withdraw consent, and nominate someone to act for you. WhatsApp reminders are opt-in and you can turn them off any time.</p>
-      <h3>Who else processes data</h3><p>Google Cloud (hosting, in India), our email provider [EMAIL PROVIDER] (sending emails), Meta WhatsApp Business (only if you opt in to reminders). Calls take place in Google Meet under Google&apos;s own terms. If you connect your Google account, we keep a permission that can only create meeting links; you can remove it in the call window at any time.</p>
+      <h3>Who else processes data</h3><p>Google Cloud (hosting, in India), our email provider [EMAIL PROVIDER] (sending emails), Razorpay (payments for paid plans; card and UPI details go only to them), Meta WhatsApp Business (only if you opt in to reminders). Calls take place in Google Meet under Google&apos;s own terms. If you connect your Google account, we keep a permission that can only create meeting links; you can remove it in the call window at any time.</p>
       <h3>Grievance Officer</h3><p>[NAME], support@projecttracker.in, [PHONE]. We reply within [7] days. If you are not satisfied, you may complain to the Data Protection Board of India.</p>
     </>
   ) : (
@@ -57,13 +57,25 @@ export function Legal() {
       <h3>Who can use it</h3><p>People aged 18 or over, invited by their company.</p>
       <h3>Acceptable use</h3><p>Don't use the service to monitor people covertly, to store unlawful content, or to attempt to break its security.</p>
       <h3>Your content</h3><p>Your company owns its data. We process it only to provide the service, as described in the Privacy policy.</p>
-      <h3>Plans and payment</h3><p>Plans and prices are listed on our pricing page, in Indian rupees plus GST. To buy or change a paid plan, email support@projecttracker.in and we send the billing details and a GST invoice.</p>
+      <h3>Plans and payment</h3><p>Plans and prices are listed on our pricing page, in Indian rupees plus GST. Workspace admins buy or change a plan under Settings, Plan & billing, and pay on Razorpay's secure page. Paid plans renew automatically until cancelled; after cancelling, the plan works until the end of the period already paid for. Refunds: [REFUND POLICY].</p>
       <h3>Liability and law</h3><p>[LIABILITY TERMS]. These terms are governed by the laws of India; courts at [CITY] have jurisdiction.</p>
     </>
   )
   const content = <article className="panel white" style={{ maxWidth: 820, lineHeight: 1.6 }}>{body}</article>
   if (!me) return <main className="main" style={{ margin: '0 auto' }}><Link to="/sign-in">← Back</Link><h1 style={{ fontSize: 40 }}>{privacy ? 'Privacy policy' : 'Terms'}</h1>{content}</main>
   return <Page compact eyebrow="Legal" title={privacy ? 'Privacy policy' : 'Terms'}>{content}</Page>
+}
+
+/** The whole workspace was paused by the people who run the product. */
+export function Paused() {
+  const { me, workspaces, switchTo, signOut } = useAuth()
+  const others = workspaces.filter(w => w.id !== me?.workspaceId)
+  return <main className="main" style={{ margin: '0 auto', maxWidth: 640, paddingTop: 80 }}>
+    <h1 style={{ fontSize: 40 }}>{me?.workspaceName} is paused</h1>
+    <p>Nothing has been deleted. Write to <a href="mailto:support@projecttracker.in?subject=Our%20workspace%20is%20paused">support@projecttracker.in</a> and we will help you get back in.</p>
+    <div className="chips">{others.map(w => <button key={w.id} className="btn ghost" onClick={() => switchTo(w.id)}>Go to {w.name}</button>)}
+      <button className="btn" onClick={() => signOut()}>Sign out</button></div>
+  </main>
 }
 
 export function NotFound() {

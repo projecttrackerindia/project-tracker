@@ -20,6 +20,18 @@ The current site is not changed. In Google Cloud Shell, as the project owner:
     cd ~/project-tracker && git fetch origin rebuild/v2-foundation && git worktree add --detach ~/pt2 FETCH_HEAD
     cd ~/pt2 && ./deploy/side-by-side/go-live.sh
 
+The server's disk must have 4 GB free; the script stops before touching anything if it doesn't. `./deploy/side-by-side/go-live.sh clean`
+removes old release images that nothing uses (the 3 newest of each stay, and all stay in Google's registry).
+
+**Payments.** The script takes the Razorpay key from Secret Manager (`razorpay-key-id`, `razorpay-key-secret`) without printing it. With a
+live key, customers are really charged. `PAYMENTS=off` in front of the command goes live without online payment. Set `GSTIN=…` to add 18%
+GST; without it no GST is charged, because an unregistered business must not collect it. Optional, for instant updates: in the Razorpay
+dashboard add a webhook to `https://app.projecttracker.in/api/webhooks/razorpay` with the secret stored in `razorpay-webhook-secret` and
+the `subscription.*` events. Without it the app checks by itself: while someone is paying, and every few hours.
+
+**Owner admin panel.** Sign in with support@projecttracker.in (or the addresses in `ADMINS=…`) and open Owner admin panel in your menu.
+Whoever can read that mailbox can open the panel, so turn on two-step verification for it.
+
 - Update: `cd ~/pt2 && git fetch origin rebuild/v2-foundation && git checkout --detach FETCH_HEAD && ./deploy/side-by-side/go-live.sh`
 - Take it off again: `./deploy/side-by-side/go-live.sh off` (data is kept).
 - A release of the **current** site replaces its Caddyfile and so drops `app.projecttracker.in`: run the script again afterwards.
@@ -182,7 +194,7 @@ Not legal advice: have a lawyer check these before you charge customers.
   Tracker is their processor; a short data processing agreement for paid plans helps sales.
 - **Retention:** the app already deletes sign-in codes, sessions, sent emails, read notifications and old
   audit entries on a schedule (docs/PRIVACY.md); state the same periods in the privacy policy.
-- **GST registration and invoicing** before the first paid plan (billing runs by email to support@ for now).
+- **GST registration and invoicing** before the first paid plan (the app takes the payment; tax invoices are still made by you, from the payments download in the owner admin panel).
 
 ## 12. After launch (Owner + Engineer)
 
