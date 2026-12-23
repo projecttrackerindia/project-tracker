@@ -348,3 +348,5 @@
 .person-name b, .s-two > b { font-weight: 600; }
 @media (min-width: 640px) { .s-three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .org-grid .org-fold { display: none; }
+/* A low window: the words stay whole, the sample tiles step aside. */
+@media (max-height: 700px) and (min-width: 1001px) { .auth-demo { display: none; } .auth-side { justify-content: space-between; } }
