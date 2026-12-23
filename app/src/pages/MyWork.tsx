@@ -6,6 +6,7 @@ import { days, h, num, SHEET_LABEL, SHEET_TONE, useDailyTarget, useSendTimesheet
 import { addDays, ago, can, dueLabel, firstName, fmtDay, parseDate, shortDay, todayIso, useAction, useAuth, useData, useToast, greeting } from '../lib'
 import { useCreate } from '../popups'
 import { Page } from '../Shell'
+import { useSaveTask } from '../task-parts'
 import type { MyWork as MyWorkData, Task, Timer } from '../types'
 import { ErrorState, Icon, Section } from '../ui'
 import { TimerCard } from '../timer'
@@ -22,6 +23,7 @@ export default function MyWork() {
   const create = useCreate()
   const toast = useToast()
   const { run } = useAction()
+  const save = useSaveTask()
   const { send, busy: sending } = useSendTimesheet()
   // Ticked tasks stay where they are until you leave the page, so nothing slides under the pointer and a slip can be undone.
   const [done, setDone] = useState<Record<string, Task>>({})
@@ -41,7 +43,7 @@ export default function MyWork() {
     setDone(x => { const n = { ...x }; if (was) delete n[t.id]; else n[t.id] = t; return n })
     if (was) setOpen(l => (l?.some(x => x.id === t.id) ? l : [...(l ?? []), was]))
     run(async () => {
-      try { await patch(`/tasks/${t.id}`, { status: was ? was.status : 'Done' }); reload() }
+      try { await save(t.id, { status: was ? was.status : 'Done' }); reload() }
       catch (e) { setDone(x => { const n = { ...x }; if (was) n[t.id] = was; else delete n[t.id]; return n }); throw e }
     }, was ? 'Task is open again.' : 'Task done.')
   }

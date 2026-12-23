@@ -125,7 +125,7 @@ public static class PlatformEndpoints
                     .OrderByDescending(m => m.Role).ThenBy(m => m.User!.Name).Take(500)
                     .Select(m => new { m.UserId, m.User!.Name, m.User.Email, role = m.Role.ToString(), status = m.Status.ToString() }).ToListAsync(ct),
                 projects = await db.Projects.IgnoreQueryFilters().CountAsync(p => p.WorkspaceId == id, ct),
-                tasks = await db.Tasks.IgnoreQueryFilters().CountAsync(t => t.WorkspaceId == id, ct),
+                tasks = await db.Tasks.IgnoreQueryFilters().CountAsync(t => t.WorkspaceId == id && t.DeletedAt == null, ct),
                 fileBytes = await db.Attachments.IgnoreQueryFilters().Where(a => a.WorkspaceId == id).SumAsync(a => (long?)a.Size, ct) ?? 0,
                 subscriptions = subs.Where(s => s.Status is not ("created" or "expired")).Select(s => new { s.Id, s.ProviderId, s.Plan, s.Period, s.Seats, s.AmountPaise, s.Status, s.StartsAt, s.PaidThrough, s.CancelAtPeriodEnd }),
                 payments = await db.Payments.AsNoTracking().Where(p => p.WorkspaceId == id).OrderByDescending(p => p.PaidAt).Take(50).Select(p => new { id = p.ProviderPaymentId, p.AmountPaise, p.PaidAt }).ToListAsync(ct),

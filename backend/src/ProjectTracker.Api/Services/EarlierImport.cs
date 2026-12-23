@@ -246,7 +246,10 @@ public sealed class EarlierImport(IServiceScopeFactory scopes, NpgsqlDataSource 
             if (text.Length > 0 && details.Length > 0 && details != text) about.Add($"First version: {details}");
             if (w.Text("Status") == "OnHold") about.Add("On hold.");
             if (orphan) about.Add("The project it was linked to was deleted.");
-            if (w.IdOrNull("ParentTaskId") is { } parent && items.FirstOrDefault(x => x.Id("Id") == parent) is { } big) about.Add($"Part of: {project.Key}-{big.Int("Number")} {big.Text("Title")}");
+            // A real sub-task where that is possible here: one level deep, in the same project. Otherwise a line in the text.
+            var big = w.IdOrNull("ParentTaskId") is { } parent ? items.FirstOrDefault(x => x.Id("Id") == parent) : null;
+            var fits = big is not null && big.Id("Id") != w.Id("Id") && !orphan && pid is not null && big.IdOrNull("ScopeProjectId") == pid && (big.IdOrNull("ParentTaskId") is not { } above || items.All(x => x.Id("Id") != above));
+            if (big is not null && !fits) about.Add($"Part of: {project.Key}-{big.Int("Number")} {big.Text("Title")}");
             if (w.DueTime() is { } at) about.Add($"Due at {at:HH:mm}.");
             if (w.Date("DueDate") < w.Date("StartDate")) about.Add($"Start date there: {w.Date("StartDate"):yyyy-MM-dd}, after the due date.");
             if (w.IdOrNull("StageId") is { } st && stageNames.TryGetValue(st, out var stage)) about.Add($"Stage: {stage}");
@@ -255,7 +258,7 @@ public sealed class EarlierImport(IServiceScopeFactory scopes, NpgsqlDataSource 
             var created = w.Time("CreatedAt") ?? DateTimeOffset.UtcNow;
             var task = new TaskItem
             {
-                Id = w.Id("Id"), WorkspaceId = ws, ProjectId = project.Id, Number = Number(project, w.Text("ItemType") == "Task" ? w.Int("Number") : 0),
+                Id = w.Id("Id"), WorkspaceId = ws, ProjectId = project.Id, ParentTaskId = fits ? big!.Id("Id") : null, Number = Number(project, w.Text("ItemType") == "Task" ? w.Int("Number") : 0),
                 Title = Validation.Clean((cancelled ? "Cancelled: " : "") + w.Text("Title"), 300) is { Length: > 0 } title ? title : "Untitled",
                 Description = string.Join("\n\n", about.Where(a => a.Length > 0)), Status = status,
                 Priority = w.Text("Priority") switch { "Low" => TaskPriority.Low, "High" or "Critical" => TaskPriority.High, _ => TaskPriority.Normal },

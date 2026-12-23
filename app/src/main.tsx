@@ -15,6 +15,7 @@ import './css/files.css'
 import './daily'
 import './css/presence.css'
 import './css/roles.css'
+import './css/tasks.css'
 import App from './App'
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

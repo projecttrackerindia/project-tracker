@@ -8,7 +8,7 @@ using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
 namespace ProjectTracker.Api.Features;
 
 /// <summary>What a list of tasks can be narrowed down by. The same for the list, the board and the calendar.</summary>
-public record TaskFilter(Guid? ProjectId, Guid? AssigneeId, bool? Mine, string? Status, bool? Overdue, bool? DueThisWeek, bool? Open, string? Q, DateOnly? From, DateOnly? To);
+public record TaskFilter(Guid? ProjectId, Guid? AssigneeId, bool? Mine, string? Status, bool? Overdue, bool? DueThisWeek, bool? Open, string? Q, DateOnly? From, DateOnly? To, Guid? ParentId = null, Guid? Label = null);
 /// <summary>One heading of the list or column of the board: how many there are, and the first of them. Name and Color only for people and projects.</summary>
 public record TaskGroupDto(string Key, string? Name, string? Color, int Count, IReadOnlyList<TaskDto> Items);
 public record TaskGroupsDto(int Total, int Open, int Late, IReadOnlyList<TaskGroupDto> Groups);
@@ -43,6 +43,8 @@ public static class TaskLists
     {
         var q = db.Tasks.Where(t => t.Project!.ArchivedAt == null);
         if (f.ProjectId is { } pid) q = q.Where(t => t.ProjectId == pid);
+        if (f.ParentId is { } up) q = q.Where(t => t.ParentTaskId == up);
+        if (f.Label is { } label) q = q.Where(t => db.TaskLabels.Any(l => l.TaskId == t.Id && l.LabelId == label));
         if (f.Mine == true) q = q.Where(t => t.AssigneeMemberId == me.Id);
         else if (f.AssigneeId is { } aid) q = q.Where(t => t.AssigneeMemberId == aid);
         if (Enum.TryParse<TaskStatus>(f.Status, out var st)) q = q.Where(t => t.Status == st);

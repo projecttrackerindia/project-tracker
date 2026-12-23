@@ -144,7 +144,7 @@ public sealed class MailGroups(AppDbContext db, EmailLinks links)
         var items = rows.SelectMany(r => JsonSerializer.Deserialize<MailItem[]>(r.Data) ?? []).ToList();
         var ids = items.Select(i => i.TaskId).Distinct().ToList();
         var tasks = await db.Tasks.IgnoreQueryFilters().AsNoTracking().Include(t => t.Project!.Members)
-            .Where(t => ids.Contains(t.Id) && t.WorkspaceId == m.WorkspaceId && t.Project!.ArchivedAt == null).ToListAsync(ct);
+            .Where(t => ids.Contains(t.Id) && t.WorkspaceId == m.WorkspaceId && t.DeletedAt == null && t.Project!.ArchivedAt == null).ToListAsync(ct);
         // Things may have changed while the email waited: a project closed to this person stays out of it.
         tasks = ProjectAccess.Seen(m, tasks, await db.Members.IgnoreQueryFilters().AsNoTracking().Where(x => x.WorkspaceId == m.WorkspaceId).ToListAsync(ct));
         Mail? mail;

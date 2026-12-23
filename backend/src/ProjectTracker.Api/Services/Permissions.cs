@@ -132,7 +132,8 @@ public static class Perm
     }
 
     /// <summary>A refusal people can act on. The app shows who to ask.</summary>
-    public static IResult Denied(string key) => Results.Problem($"Your role doesn't include this: {ByKey[key].Label.ToLowerInvariant()}. Ask an owner or admin of your workspace.", statusCode: 403, title: "NOT_ALLOWED");
+    public static IResult Denied(string key) => Results.Problem(DeniedText(key), statusCode: 403, title: "NOT_ALLOWED");
+    public static string DeniedText(string key) => $"Your role doesn't include this: {ByKey[key].Label.ToLowerInvariant()}. Ask an owner or admin of your workspace.";
     public static IResult? Refuse(this CurrentMember me, string key) => me.Can(key) ? null : Denied(key);
 }
 

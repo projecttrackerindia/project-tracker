@@ -91,6 +91,8 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
     // ---------- Fresh things to act on, so one call never spoils the next ----------
     private Task<Guid> NewTask(Guid project, char creator = 'O', char? to = 'D', string title = "Paint the door") =>
         Add(new TaskItem { ProjectId = project, Number = 1000 + ++n, Title = title, CreatedByMemberId = id[creator], AssigneeMemberId = to is { } t ? id[t] : null, DueDate = Today }, t => t.Id);
+    private async Task<Guid> Binned(Guid project) { var t = await NewTask(project); await Db(db => db.Tasks.Where(x => x.Id == t).ExecuteUpdateAsync(s => s.SetProperty(x => x.DeletedAt, DateTimeOffset.UtcNow))); return t; }
+    private async Task<Guid> NewComment(Guid project, char by) => await Add(new Comment { TaskId = await NewTask(project), AuthorMemberId = id[by], BodyCipher = await factory.Services.GetRequiredService<IFieldCipher>().EncryptAsync(ws, "Good", default) }, c => c.Id);
     private Task<Guid> NewSheet() => Add(new Timesheet { MemberId = id['D'], WeekStart = Week.AddDays(-700 - 7 * ++n), Status = TimesheetStatus.Submitted }, t => t.Id);
     private Task<Guid> NewLeave() { var d = Today.AddDays(-2000 - ++n); return Add(new LeaveRequest { MemberId = id['D'], StartDate = d, EndDate = d, Type = LeaveType.Leave }, l => l.Id); }
     private async Task<Guid> NewMessage(Guid chat, char by, string text = "Hello") => await Add(new Message { ConversationId = chat, AuthorMemberId = id[by], BodyCipher = await factory.Services.GetRequiredService<IFieldCipher>().EncryptAsync(ws, text, default) }, m => m.Id);
@@ -148,6 +150,22 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST " + task + "/dependencies/{dependsOn:guid}", edits, async _ => ($"/api/tasks/{await NewTask(open)}/dependencies/{await NewTask(open)}", null)),
             R("POST " + task + "/dependencies/{dependsOn:guid} #on a team-only task", "OAJD", async _ => ($"/api/tasks/{await NewTask(open)}/dependencies/{await NewTask(closed)}", null)),
             R("DELETE " + task + "/dependencies/{dependsOn:guid}", edits, async _ => ($"/api/tasks/{await NewTask(open)}/dependencies/{Guid.NewGuid()}", null)),
+            // History, deleted tasks, comments, many at once, copies, moves, repeats, labels, spreadsheets
+            R("GET " + task + "/history", Everyone, _ => T(open, "/history")), R("GET " + task + "/history #team-only", sees, _ => T(closed, "/history")),
+            R("GET /api/projects/{id:guid}/deleted-tasks", Everyone, $"/api/projects/{open}/deleted-tasks"), R("GET /api/projects/{id:guid}/deleted-tasks #team-only", sees, $"/api/projects/{closed}/deleted-tasks"),
+            R("POST " + task + "/restore", "OALJ", async _ => ($"/api/tasks/{await Binned(open)}/restore", null)), R("POST " + task + "/restore #team-only", "OAJ", async _ => ($"/api/tasks/{await Binned(closed)}/restore", null)),
+            R("PATCH /api/comments/{id:guid}", "D", async _ => ($"/api/comments/{await NewComment(open, 'D')}", new { body = "Better" })), R("PATCH /api/comments/{id:guid} #own, in a project since closed to them", "OAJBMD", async c => ($"/api/comments/{await NewComment(closed, c)}", new { body = "Better" })),
+            R("DELETE /api/comments/{id:guid}", "OAJD", async _ => ($"/api/comments/{await NewComment(open, 'D')}", null)), R("DELETE /api/comments/{id:guid} #team-only", "OAJD", async _ => ($"/api/comments/{await NewComment(closed, 'D')}", null)),
+            R("POST /api/tasks/bulk", Everyone, async _ => ("/api/tasks/bulk", new { ids = new[] { await NewTask(open) }, priority = "High" })), // each task has its own answer: see TaskTests
+            R("POST /api/tasks/bulk #into a team-only project", sees, async _ => ("/api/tasks/bulk", new { ids = new[] { await NewTask(open) }, projectId = closed })),
+            R("POST " + task + "/duplicate", Everyone, _ => T(open, "/duplicate")), R("POST " + task + "/duplicate #team-only", sees, _ => T(closed, "/duplicate")),
+            R("POST " + task + "/move", "OAJD", _ => T(open, "/move", new { projectId = closed })), R("POST " + task + "/move #out of a team-only project", "OAJD", _ => T(closed, "/move", new { projectId = open })),
+            R("PUT " + task + "/repeat", edits, _ => T(open, "/repeat", new { every = "Week", days = 1 })), R("PUT " + task + "/repeat #team-only", "OAJD", _ => T(closed, "/repeat", new { every = "Week", days = 1 })),
+            R("DELETE " + task + "/repeat", edits, _ => T(open, "/repeat")), R("DELETE " + task + "/repeat #team-only", "OAJD", _ => T(closed, "/repeat")),
+            R("GET /api/labels", Everyone), R("POST /api/labels", Staff, body: new { name = "Bug" }),
+            R("PUT /api/labels/{id:guid}", "OAL", async _ => ($"/api/labels/{await Add(new Label { Name = $"L{++n}" }, l => l.Id)}", new { color = "#FFD54A" })), R("DELETE /api/labels/{id:guid}", "OAL", $"/api/labels/{Guid.NewGuid()}"),
+            R("PUT " + task + "/labels", edits, _ => T(open, "/labels", new { ids = Array.Empty<Guid>() })), R("PUT " + task + "/labels #team-only", "OAJD", _ => T(closed, "/labels", new { ids = Array.Empty<Guid>() })),
+            R("GET /api/tasks/export.csv", Everyone), R("GET /api/tasks/export.xlsx", Everyone),
             // Time
             R("GET /api/timer", Everyone),
             R("POST /api/timer/start", Everyone, async _ => ("/api/timer/start", new { taskId = await NewTask(open) })),
@@ -342,7 +360,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         string[] places =
         [
             "/api/projects", "/api/projects?archived=true", "/api/tasks", $"/api/tasks?projectId={closed}", $"/api/tasks?assigneeId={id['D']}", "/api/tasks?overdue=true", $"/api/tasks/{opened}", "/api/search?q=zebra", "/api/search?q=ZEB-",
-            "/api/tasks/groups", "/api/tasks/groups?by=project", "/api/tasks/groups?by=person", "/api/tasks/groups?by=due", "/api/tasks/groups?board=true", "/api/tasks/groups?q=zebra", "/api/tasks?take=100", "/api/tasks/groups?sizes=InProgress:500",
+            "/api/tasks/groups", "/api/tasks/groups?by=project", "/api/tasks/groups?by=person", "/api/tasks/groups?by=due", "/api/tasks/groups?board=true", "/api/tasks/groups?q=zebra", "/api/tasks?take=100", "/api/tasks/export.csv", "/api/labels", "/api/tasks/groups?sizes=InProgress:500",
             $"/api/tasks/calendar?from={Today.AddDays(-20):yyyy-MM-dd}&to={Today.AddDays(20):yyyy-MM-dd}&withLate=true", "/api/me/first-steps", "/api/ai/suggestions",
             "/api/dashboard", "/api/my-work", "/api/reports/weekly", $"/api/time/week?memberId={id['D']}", "/api/time/team", $"/api/time/export.csv?from={Week:yyyy-MM-dd}&to={Week.AddDays(6):yyyy-MM-dd}",
             "/api/conversations", "/api/notifications", "/api/timer", "/api/members", "/api/me/export", $"/api/leave?year={Today.Year}&month={Today.Month}",
@@ -379,7 +397,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         }
 
         // The hours still count, without saying on what. Its own people and the managers above them see all of it.
-        Assert.Contains("Private project", await (await http['L'].GetAsync(places.First(p => p.Contains("export.csv")))).Content.ReadAsStringAsync());
+        Assert.Contains("Private project", await (await http['L'].GetAsync(places.First(p => p.Contains("time/export.csv")))).Content.ReadAsStringAsync());
         Assert.Contains("Private project", await (await http['L'].GetAsync(places.First(p => p.Contains("/time/week")))).Content.ReadAsStringAsync());
         Assert.Equal(1, (await Json(await http['P'].GetAsync($"/api/tasks/{opened}"))).GetProperty("hiddenBlockers").GetInt32());
         var blocked = await http['P'].PatchAsJsonAsync($"/api/tasks/{opened}", new { status = "Done" });

@@ -175,7 +175,7 @@ public static class TimeEndpoints
             // Work on a project this person can't see still counts, without saying what it was.
             var closed = db.HiddenProjects.ToHashSet();
             bool Hidden(TimeEntry e) => e.ProjectId is { } p && closed.Contains(p);
-            var rows = entries.GroupBy(e => (TaskId: Hidden(e) ? null : e.TaskId, Private: Hidden(e))).Select(grp =>
+            var rows = entries.GroupBy(e => (TaskId: Hidden(e) || e.TaskId is { } on && !tasks.ContainsKey(on) ? null : e.TaskId, Private: Hidden(e))).Select(grp =>
             {
                 var perDay = new decimal[7];
                 foreach (var e in grp) perDay[e.Date.DayNumber - start.DayNumber] += e.Minutes / 60m;

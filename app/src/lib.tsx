@@ -126,6 +126,8 @@ export function useData<T>(path: string | null, deps: unknown[] = []) {
   return { data, setData, error, loading, reload }
 }
 
+/** The person changed their mind in a question that came up while saving: undo it, say nothing. */
+export class Cancelled extends Error {}
 /** Runs an action, shows errors as a toast, returns whether it worked. */
 export function useAction() {
   const toast = useToast()
@@ -133,7 +135,7 @@ export function useAction() {
   const run = useCallback(async <T,>(fn: () => Promise<T>, success?: string): Promise<T | undefined> => {
     setBusy(true)
     try { const r = await fn(); if (success) toast(success); return r }
-    catch (e) { toast(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.', true); return undefined }
+    catch (e) { if (!(e instanceof Cancelled)) toast(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.', true); return undefined }
     finally { setBusy(false) }
   }, [toast])
   return { run, busy }

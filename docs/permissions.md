@@ -62,7 +62,15 @@ Everything on a team-only project is also limited to people who can see it (othe
 | `POST /projects/{id}/import` | Lead and up | Create tasks and Edit other people's tasks, its lead |
 | `POST /tasks`, `/tasks/batch` | Any member | Create tasks; someone else as assignee needs Give tasks to others |
 | `PATCH /tasks/{id}`, checklist, dependencies | Assignee, creator, project lead, Lead and up | Task people; a new assignee needs Give tasks to others |
-| `DELETE /tasks/{id}` | Creator, Lead and up | Creator, project lead, Delete other people's tasks |
+| `DELETE /tasks/{id}`, `/tasks/{id}/restore` | Creator, Lead and up | Creator, project lead, Delete other people's tasks. Kept 30 days |
+| `GET /tasks/{id}/history`, `/projects/{id}/deleted-tasks` | new | Anyone who sees the project. Names of hidden projects are left out |
+| `POST /tasks/bulk` | new | Each task by its own rule above; the answer lists the ones left alone and why |
+| `POST /tasks/{id}/duplicate` | new | Create tasks |
+| `POST /tasks/{id}/move` | new | Task people, with Create tasks in the other project. An assignee who may not be let in there is taken off |
+| `PUT`, `DELETE /tasks/{id}/repeat`; `PUT /tasks/{id}/labels` | new | Task people |
+| `POST /labels`; `PUT`, `DELETE /labels/{id}` | new | Create tasks; Edit other people's tasks. Never guests |
+| `GET /tasks/export.csv`, `.xlsx` | new | The tasks they see; the hours column needs Download hours |
+| `PATCH`, `DELETE /comments/{id}` | new | Its author; deleting also the project lead, owners and admins |
 | `POST /tasks/{id}/comments` | Any member | Anyone who sees the project |
 | Timer, `POST /time`, `DELETE /time/{id}` | Own | Own, on projects they can see |
 | `GET /time/week`, `/time/history`, `/timesheets/{id}` | Own, managers, admins, or all by setting | Own, line, See everyone's hours, whoever was asked to approve |
