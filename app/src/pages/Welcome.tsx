@@ -21,7 +21,7 @@ function Cheer({ title, children }: { title: string; children: ReactNode }) {
   return <section className="wel-cheer">
     <div className="wel-paper" aria-hidden="true">{Array.from({ length: 26 }, (_, i) =>
       <i key={i} className={TONES[i % 5]} style={{ left: `${(i * 61.8 + 4) % 97}%`, top: `${(i * i * 29 + i * 11 + 6) % 86}%`, animationDelay: `${(i % 9) * 70}ms`, rotate: `${(i * 47) % 180}deg` }} />)}</div>
-    <svg className="wel-tick" viewBox="0 0 72 72" width="72" height="72" aria-hidden="true"><circle cx="36" cy="36" r="36" /><path d="M21 37.5 32 48l20-23" /></svg>
+    <svg className="wel-tick" viewBox="0 0 72 72" width="56" height="56" aria-hidden="true"><circle cx="36" cy="36" r="36" /><path d="M21 37.5 32 48l20-23" /></svg>
     <div><h2>{title}</h2><p>{children}</p></div>
   </section>
 }
@@ -59,7 +59,7 @@ function Founder({ steps }: { steps: Steps | null }) {
   ]
   const count = todo.filter(t => t.done).length, next = todo.findIndex(t => !t.done)
   return (
-    <Page eyebrow="Welcome" title={`Hi ${firstName(me?.name)}, your workspace is ready.`} subtitle="Four small steps and your team can start."
+    <Page title={`Hi ${firstName(me?.name)}, your workspace is ready.`} subtitle="Four small steps and your team can start."
       actions={<Link to="/" className="btn on-dark-ghost">{count === 4 ? 'Go to Home' : 'Skip for now'}</Link>}>
       <Cheer title={count === 4 ? "You're all set" : `Congratulations, ${me?.workspaceName} is up and running`}>{count === 4 ? 'All four steps are done. Home shows what needs you each day.' : "You've done the hard part. We sent these steps to your email too, so you can come back to them."}</Cheer>
       <div className="tm-cols even">
@@ -91,7 +91,7 @@ function Joined({ steps }: { steps: Steps | null }) {
   const { me } = useAuth()
   const create = useCreate()
   return (
-    <Page eyebrow="Welcome" title={`Welcome, ${firstName(me?.name)}.`} subtitle={`You're now part of ${me?.workspaceName}.`} actions={<Link to="/" className="btn on-dark-ghost">Go to Home</Link>}>
+    <Page title={`Welcome, ${firstName(me?.name)}.`} subtitle={`You're now part of ${me?.workspaceName}.`} actions={<Link to="/" className="btn on-dark-ghost">Go to Home</Link>}>
       <Cheer title={`You're in, ${firstName(me?.name)}`}>{steps?.tasks ? `Your team can see you now, and ${steps.tasks === 1 ? 'one task is' : `${steps.tasks} tasks are`} waiting for you.` : 'Your team can see you now. New tasks will show up here and in your email.'}</Cheer>
       <div className="tm-cols even">
         <section className="panel tm-step">

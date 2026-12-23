@@ -82,18 +82,18 @@ export function AiOff() {
 /* ---------------- On Home ---------------- */
 export const hintLink = (x: AiHint) => `/assistant?do=${x.agent}${x.projectId ? `&project=${x.projectId}` : ''}${x.weekStart ? `&week=${x.weekStart}` : ''}`
 /** Two or three agents worth opening now. The server picks them by simple rules; no request is spent. */
+/** One quiet line on Home: the most useful thing an agent can do now. Closed for the day with the cross. */
 export function AiForYou() {
   const { me } = useAuth()
   const { status, on } = useAi()
-  const { data, error } = useData<AiHint[]>(on && !status?.paused ? '/ai/suggestions' : null)
-  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('pt:ai-later') === '1' } catch { return false } })
-  if (status?.available && !on && allowed(me, 'workspace.settings') && !hidden) return <section className="ai-meet" aria-label="AI agents"><AgentMark agent="risks" size={44} /><span><b>AI agents can plan projects, spot risks and draft timesheets</b><small>They are off. You decide after reading what is sent.</small></span>
-    <span className="chips"><Link to="/assistant" className="btn small">See what they do</Link><button type="button" className="btn small ghost" onClick={() => { setHidden(true); try { localStorage.setItem('pt:ai-later', '1') } catch { /* hidden for this visit only */ } }}>Not now</button></span></section>
-  if (!on || status?.paused || (error && !data) || data?.length === 0) return null
-  return <Section title="What can AI do for you now" action={<Link to="/assistant" className="btn ghost small">All AI agents</Link>}>
-    <div className="ai-now">{!data ? [0, 1, 2].map(i => <span key={i} className="ai-now-wait" aria-hidden="true" />)
-      : data.map(x => <Link key={x.agent} to={hintLink(x)} className="card"><AgentMark agent={x.agent as AgentKey} size={44} /><span><b>{x.title}</b><small>{x.text}</small></span><Icon name="arrow" size={17} /></Link>)}</div>
-  </Section>
+  const { data } = useData<AiHint[]>(on && !status?.paused ? '/ai/suggestions' : null)
+  const [closed, setClosed] = useState(() => { try { return localStorage.getItem('pt:ai-later') ?? '' } catch { return '' } })
+  const offer = !!status?.available && !on && allowed(me, 'workspace.settings'), hint = on && !status?.paused ? data?.[0] : undefined
+  if ((!offer && !hint) || closed === (offer ? '1' : todayIso())) return null
+  const close = () => { const v = offer ? '1' : todayIso(); setClosed(v); try { localStorage.setItem('pt:ai-later', v) } catch { /* hidden for this visit only */ } }
+  return <section className="ai-line" aria-label="AI agents"><Icon name="spark" size={16} />
+    <Link to={hint ? hintLink(hint) : '/assistant'}>{hint ? <><b>{hint.title}</b><span>{hint.text}</span></> : <><b>AI agents can plan projects and spot risks</b><span>They are off until you turn them on.</span></>}</Link>
+    <button type="button" className="ai-line-x" aria-label="Hide AI suggestions" title={offer ? 'Hide' : 'Hide for today'} onClick={close}><Icon name="x" size={14} /></button></section>
 }
 
 /* ---------------- Risk scout ---------------- */

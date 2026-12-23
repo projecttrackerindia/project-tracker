@@ -1,8 +1,8 @@
 /* Welcome page (after sign-up or joining) and the unsubscribe page */
-.wel-cheer { position: relative; overflow: hidden; display: flex; align-items: center; gap: 24px; min-height: 136px; padding: 28px 32px; border-radius: var(--radius-xl); background: var(--mint); }
+.wel-cheer { position: relative; overflow: hidden; display: flex; align-items: center; gap: 20px; min-height: 104px; padding: 18px 24px; border-radius: var(--radius-xl); background: var(--mint-soft); }
 .wel-cheer > div:last-child { position: relative; max-width: 620px; }
-.wel-cheer h2 { font-size: clamp(22px, 2.4vw, 30px); font-weight: 800; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
-.wel-cheer p { margin: 8px 0 0; font-size: 16px; }
+.wel-cheer h2 { font-size: var(--t-h2); font-weight: 800; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
+.wel-cheer p { margin: 4px 0 0; }
 .wel-tick { position: relative; flex: none; }
 .wel-tick circle { fill: var(--ink); } .wel-tick path { fill: none; stroke: var(--mint); stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 48; animation: wel-draw .5s .15s ease-out backwards; }
 /* The paper stays on the right, away from the words. */
@@ -13,19 +13,19 @@
 @keyframes wel-draw { from { stroke-dashoffset: 48; } }
 @keyframes wel-fall { from { opacity: 0; transform: translateY(-150px) rotate(260deg); } }
 .wel-head h2 { margin: 0; }
-.wel-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.wel-steps li { display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 10px 16px; border-radius: 18px; background: #fff; }
+.wel-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; } .wel-steps li + li { border-top: 1px solid var(--sand-2); }
+.wel-steps li { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 0; }
 .wel-steps .tm-step-no { flex: none; }
 .wel-text { flex: 1; min-width: 0; } .wel-text small, .wel-person small { display: block; font-size: 13px; color: var(--muted); }
 .wel-steps .done b { font-weight: 500; color: var(--muted); }
 .wel-steps .btn { min-width: 76px; min-height: 40px; }
 .wel-invite .tm-step-foot [role=status]:empty { position: absolute; }
 .wel-link { display: inline-flex; align-items: center; min-height: 40px; padding: 0; border: 0; background: none; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.wel-fit { padding: 14px 18px; border-radius: 18px; background: #fff; min-height: 88px; }
+.wel-fit { padding: 0 0 12px; min-height: 80px; border-bottom: 1px solid var(--sand-2); }
 .wel-fit > small { display: block; margin-bottom: 8px; font-size: 13px; color: var(--muted); } .wel-fit p { margin: 0; }
 .wel-person { display: flex; align-items: center; gap: 12px; }
 .wel-projects { display: flex; flex-wrap: wrap; gap: 8px; }
-.wel-projects a { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; max-width: 100%; padding: 6px 14px; border-radius: 999px; background: var(--sand); font-weight: 600; text-decoration: none; }
+.wel-projects a { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; max-width: 100%; padding: 6px 14px; border-radius: 999px; background: #fff; font-weight: 600; text-decoration: none; }
 .wel-projects i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 
 .unsub { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 32px 16px; background: var(--sand); }
@@ -43,6 +43,5 @@
 @media (max-width: 760px) {
   .wel-cheer { padding: 22px 20px 46px; gap: 16px; align-items: flex-start; }
   .wel-tick { width: 48px; height: 48px; }
-  .wel-steps li { padding: 10px 12px; gap: 12px; }
   .unsub-card { padding: 24px; }
 }

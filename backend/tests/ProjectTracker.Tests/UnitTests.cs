@@ -223,3 +223,21 @@ public class CsvTests
         Assert.Contains(app + "/tasks/1", EmailTemplates.PlainText(all["11-new-task"]));
     }
 }
+
+public class HeadlineTests
+{
+    [Theory]
+    [InlineData(2, 3, 9, 1, null, 0, 160, 23, "2 tasks and 3 projects are late.", "/tasks?overdue=1")]
+    [InlineData(1, 0, 9, 1, "Asha", 10, 160, 23, "1 task is late.", "/tasks?overdue=1")]
+    [InlineData(0, 7, 30, 0, null, 0, 160, 23, "7 projects are past their finish dates.", "/projects?show=late")]
+    [InlineData(0, 0, 9, 0, "Asha", 50, 160, 23, "Nothing is late, but Asha has too much.", null)]
+    [InlineData(0, 0, 9, 3, null, 0, 160, 24, "No hours logged this week.", "/time")] // Thursday
+    [InlineData(0, 0, 9, 3, null, 0, 160, 23, "3 tasks due this week.", "/tasks?dueThisWeek=1")] // Wednesday
+    [InlineData(0, 0, 9, 0, null, 0, 0, 24, "Nothing is late or due this week.", null)] // everyone is away
+    [InlineData(0, 0, 0, 0, null, 0, 160, 24, "Ready when you are.", null)]
+    public void Home_says_the_most_important_true_thing(int tasks, int projects, int all, int due, string? busy, int logged, int expected, int day, string text, string? link)
+    {
+        var h = ProjectTracker.Api.Features.InsightEndpoints.Headline(tasks, projects, all, due, busy, logged, expected, new DateOnly(2026, 12, day));
+        Assert.Equal(text, h.Text); Assert.Equal(link, h.Link);
+    }
+}
