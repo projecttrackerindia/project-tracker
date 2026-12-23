@@ -155,6 +155,7 @@ public static class InsightEndpoints
                 timesheets = await db.Timesheets.AsNoTracking().Where(s => s.MemberId == me.Id).ToListAsync(ct),
                 leave, messages, comments, files,
                 notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).ToListAsync(ct),
+                assistantUse = await db.AiUsage.AsNoTracking().Where(u => u.MemberId == me.Id).OrderBy(u => u.Day).Select(u => new { u.Day, u.Requests }).ToListAsync(ct),
                 consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),
                 activity = await db.AuditLogs.AsNoTracking().Where(a => a.ActorUserId == me.UserId && a.WorkspaceId == me.WorkspaceId).OrderByDescending(a => a.CreatedAt).Take(500).ToListAsync(ct),
             });

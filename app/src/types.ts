@@ -105,3 +105,15 @@ export interface WeeklyReport {
   workspaceName: string; weekStart: string; hours: number; capacity: number; done: number; doneLastWeek: number; late: number
   dueNextWeek: number; people: PersonWeek[]; nextWeek: { title: string; person: string; due: string }[]; summary: string[]
 }
+
+export interface AiStatus { available: boolean; enabled: boolean; paused: boolean; used: number; allowance: number; perPerson: boolean; renewsOn: string }
+export interface TaskLink { id: string; key: string; title: string; status: TaskStatus }
+export interface TaskDraft {
+  title: string; description: string; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null
+  estimateHours: number | null; after: number[]
+}
+export interface TaskDrafts { tasks: TaskDraft[]; note: string }
+export interface DayPlan { items: { task: TaskLink; reason: string }[]; standup: string }
+export interface AiAnswer { answer: string; tasks: TaskLink[] }
+export interface WeekLine { text: string; tasks: TaskLink[] }
+export interface WeekSummary { moved: WeekLine[]; stuck: WeekLine[]; risks: WeekLine[]; next: WeekLine[] }

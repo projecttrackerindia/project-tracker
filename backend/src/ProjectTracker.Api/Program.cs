@@ -22,6 +22,11 @@ builder.Services.AddSingleton<PlatformAdmins>();
 builder.Services.AddSingleton(config.GetSection("Billing").Get<BillingOptions>() ?? new BillingOptions());
 builder.Services.AddHttpClient<IRazorpay, Razorpay>(c => c.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddScoped<BillingService>();
+builder.Services.AddSingleton(config.GetSection("Ai").Get<AiOptions>() ?? new AiOptions());
+builder.Services.AddHttpClient<IAiClient, AnthropicClient>(c => c.Timeout = TimeSpan.FromSeconds(120));
+builder.Services.AddScoped<AiMeter>();
+builder.Services.AddScoped<AiFacts>();
+builder.Services.AddScoped<AiAssistant>();
 
 if (builder.Environment.IsProduction())
 {
@@ -134,6 +139,9 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:ChatPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
     o.AddPolicy("files", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:FilesPerMinute", 30), Window = TimeSpan.FromMinutes(1) }));
+    // The assistant costs money per request; its monthly and daily limits are in AiMeter.
+    o.AddPolicy("ai", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:AiPerMinute", 8), Window = TimeSpan.FromMinutes(1) }));
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
         http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new SlidingWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
@@ -181,6 +189,7 @@ FileEndpoints.Map(app);
 CallEndpoints.Map(app);
 BillingEndpoints.Map(app);
 PlatformEndpoints.Map(app);
+AiEndpoints.Map(app);
 
 app.Run();
 
@@ -200,6 +209,7 @@ public static class ProductionGuard
         if (!auth.SecureCookies) problems.Add("Auth:SecureCookies must be true");
         if (config["Encryption:Provider"] != "GcpKms" && (config["Encryption:LocalMasterKey"] ?? "").StartsWith("DEV")) problems.Add("Encryption (use GcpKms)");
         if (config["Files:Provider"] != "Gcs" && string.IsNullOrWhiteSpace(config["Files:LocalPath"])) problems.Add("Files (use Gcs, or set Files:LocalPath to a lasting private folder)");
+        if (config["Ai:BaseUrl"] is { Length: > 0 } ai && !ai.StartsWith("https://")) problems.Add("Ai:BaseUrl must be https");
         if (config["Email:Provider"] != "Smtp") problems.Add("Email:Provider must be Smtp");
         if (problems.Count > 0) throw new InvalidOperationException("Not safe for production: " + string.Join(", ", problems));
     }

@@ -9,6 +9,7 @@ Google Cloud HTTPS load balancer ── Cloud Armor (edge rate limits)
   │                                   ├── Cloud SQL PostgreSQL 16 (India region, daily backups, point-in-time recovery)
   │                                   ├── Cloud KMS (wraps per-workspace data keys)
   │                                   ├── Secret Manager (DB password, token keys, SMTP, WhatsApp)
+  │                                   ├── Anthropic Claude API (the assistant, outside India, off until a workspace turns it on)
   │                                   ├── SMTP provider (sign-in codes, reports)
   │                                   └── WhatsApp Business Cloud API (opt-in reminders)
   └── everything else ────────────▶ Cloud Run "pt-app"  (static React app on nginx)
@@ -24,6 +25,7 @@ Google Cloud HTTPS load balancer ── Cloud Armor (edge rate limits)
 | `Services/Rules.cs` | Business rules: work calendar, fair-hours calculator, approval routing, org chart, hours privacy, festival catalogue |
 | `Services/Messaging.cs` | Email outbox and senders, WhatsApp, notifications, audit log, email templates |
 | `Services/Reports.cs` | Weekly report builder and email, the scheduler (weekly report, timesheet reminders), data retention |
+| `Services/Ai.cs`, `AiFacts.cs`, `AiAssistant.cs` | The assistant: Claude client, prices, limits and usage; the facts and read-only tools it may use; its jobs, instructions and checks on answers. Tests use a fake `IAiClient` |
 | `Features/*Endpoints.cs` | HTTP endpoints grouped by area: auth, workspace and people, work (projects, tasks), time, people (leave, messages, notifications), insights (dashboard, reports, privacy), extras (search, sample project, CSV) |
 | `Program.cs` | Wiring: services, authentication, rate limits, security headers, SignalR, health check, production guard |
 
@@ -44,5 +46,5 @@ React 19 + TypeScript + Vite, no UI framework. The design system is in `src/styl
 `Users` (people, across companies) → `Members` (a person in a workspace: role, manager, backup, team, office, weekly hours) → `Workspaces`.
 Work: `Projects`, `ProjectMembers`, `Tasks`, `ChecklistItems`, `TaskDependencies`, `Comments`* .
 Time: `TimeEntries`, `RunningTimers`, `Timesheets`. People: `LeaveRequests`*, `Holidays`, `Offices`, `Teams`.
-Chat: `Conversations`, `ConversationMembers`, `Messages`*. System: `Notifications`, `AuditLogs`, `LoginCodes`, `RefreshTokens`, `DataKeys`, `OutboxEmails`, `ConsentRecords`, `DataRequests`.
+Chat: `Conversations`, `ConversationMembers`, `Messages`*. System: `Notifications`, `AuditLogs`, `LoginCodes`, `RefreshTokens`, `DataKeys`, `OutboxEmails`, `ConsentRecords`, `DataRequests`, `AiUsage` (counts and cost only).
 \* has encrypted fields.

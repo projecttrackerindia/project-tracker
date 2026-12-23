@@ -1,34 +1,36 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useParams } from 'react-router-dom'
 import { del, download, get, post, put } from '../api'
+import { useAi } from '../ai'
 import { Page } from '../Shell'
-import { ago, isAdmin, useAction, useAuth, useData, useDirectory } from '../lib'
+import { ago, fmtDate, isAdmin, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Member, Office, Team, WorkspaceSettings } from '../types'
 import Billing from './Billing'
-import { Avatar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
+import { Avatar, Bar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
 const MENU = [
   ['', 'Workspace'], ['team', 'Team & hours'], ['offices', 'Teams & offices'], ['report', 'Weekly report & reminders'],
-  ['billing', 'Plan & billing'], ['profile', 'Your profile'], ['privacy', 'Privacy & your data'],
+  ['billing', 'Plan & billing'], ['assistant', 'Assistant'], ['profile', 'Your profile'], ['privacy', 'Privacy & your data'],
 ] as const
 /** Sections only admins can change; others go straight to their profile. */
-const ADMIN_ONLY = ['', 'offices', 'report', 'billing']
+const ADMIN_ONLY = ['', 'offices', 'report', 'billing', 'assistant']
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const STATES: [string, string][] = [['AN', 'Andaman & Nicobar'], ['AP', 'Andhra Pradesh'], ['AR', 'Arunachal Pradesh'], ['AS', 'Assam'], ['BR', 'Bihar'], ['CH', 'Chandigarh'], ['CT', 'Chhattisgarh'], ['DL', 'Delhi'], ['GA', 'Goa'], ['GJ', 'Gujarat'], ['HR', 'Haryana'], ['HP', 'Himachal Pradesh'], ['JK', 'Jammu & Kashmir'], ['JH', 'Jharkhand'], ['KA', 'Karnataka'], ['KL', 'Kerala'], ['LA', 'Ladakh'], ['MP', 'Madhya Pradesh'], ['MH', 'Maharashtra'], ['MN', 'Manipur'], ['ML', 'Meghalaya'], ['MZ', 'Mizoram'], ['NL', 'Nagaland'], ['OD', 'Odisha'], ['PY', 'Puducherry'], ['PB', 'Punjab'], ['RJ', 'Rajasthan'], ['SK', 'Sikkim'], ['TN', 'Tamil Nadu'], ['TS', 'Telangana'], ['TR', 'Tripura'], ['UP', 'Uttar Pradesh'], ['UK', 'Uttarakhand'], ['WB', 'West Bengal']]
 
 export default function Settings() {
   const { section: param } = useParams()
   const { me } = useAuth()
+  const { status: ai } = useAi()
   const section = param ?? (isAdmin(me) ? '' : 'profile')
   const title = MENU.find(m => m[0] === section)?.[1] ?? 'Settings'
   const body: Record<string, ReactNode> = {
-    '': <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <AdminOnly><Billing /></AdminOnly>, profile: <ProfileSection />, privacy: <PrivacySection />,
+    '': <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, billing: <AdminOnly><Billing /></AdminOnly>, assistant: <AdminOnly><AssistantSection /></AdminOnly>, profile: <ProfileSection />, privacy: <PrivacySection />,
   }
   return (
     <Page compact eyebrow="Settings" title={title} subtitle={me?.workspaceName}>
       <div className="row" style={{ alignItems: 'flex-start' }}>
         <nav aria-label="Settings sections" className="stack set-nav">
-          {MENU.filter(([k]) => isAdmin(me) || !ADMIN_ONLY.includes(k)).map(([k, l]) => <NavLink key={k} to={`/settings${k ? '/' + k : ''}`} end className={({ isActive }) => 'chip' + (isActive ? ' on' : '')} style={{ textDecoration: 'none', border: 0 }}>{l}</NavLink>)}
+          {MENU.filter(([k]) => (isAdmin(me) || !ADMIN_ONLY.includes(k)) && (k !== 'assistant' || ai?.available)).map(([k, l]) => <NavLink key={k} to={`/settings${k ? '/' + k : ''}`} end className={({ isActive }) => 'chip' + (isActive ? ' on' : '')} style={{ textDecoration: 'none', border: 0 }}>{l}</NavLink>)}
           <NavLink to="/org" className="chip" style={{ textDecoration: 'none', border: 0 }}>Org chart</NavLink>
           <NavLink to="/holidays" className="chip" style={{ textDecoration: 'none', border: 0 }}>Holidays & festivals</NavLink>
         </nav>
@@ -83,6 +85,39 @@ function WorkspaceSection() {
     </Section>
     <button className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => save(form)}>Save changes</button>
   </AdminOnly>
+}
+
+/** Off until an owner or admin has read what is sent, to whom and where. */
+function AssistantSection() {
+  const { status: s, reload } = useAi()
+  const { run, busy } = useAction()
+  const [asking, setAsking] = useState(false)
+  const [read, setRead] = useState(false)
+  if (!s) return <Loading rows={2} />
+  if (!s.available) return <Empty title="The assistant isn't set up yet">It will show up here once it is ready.</Empty>
+  const set = (enabled: boolean) => run(async () => { await put('/ai/enabled', { enabled, understood: enabled }); setAsking(false); setRead(false); reload() }, enabled ? 'The assistant is on.' : 'The assistant is off. Nothing more is sent.')
+  const notice = <ul className="plain">
+    <li><b>What is sent:</b> what a person types to the assistant, and the projects, tasks, comments, names, job titles, dates away and that person's own time notes needed to answer. Hours only if that person may already see them.</li>
+    <li><b>What is never sent:</b> chat messages, files, leave reasons, and the email addresses and phone numbers in people's profiles.</li>
+    <li><b>To whom:</b> Anthropic, the company that makes Claude. It does not train its models on this. It normally deletes it within 30 days, and keeps it longer only if it suspects misuse or the law requires it.</li>
+    <li><b>Where:</b> outside India. Your data is still stored in India, but these requests leave the country.</li>
+    <li><b>What we keep:</b> how many requests each person made and what they cost. Never the questions or the answers.</li>
+  </ul>
+  return <>
+    <Section title="Assistant" white>
+      <SwitchRow title="Let people use the assistant" desc="It plans projects, turns notes into tasks, helps start the day and answers questions about the work." checked={s.enabled} onChange={v => (v ? setAsking(true) : set(false))} />
+      <p style={{ margin: 0 }}>It only suggests. A person checks everything before it is saved. It does not score or compare people.</p>
+      {s.enabled && <div><div className="spread" style={{ marginBottom: 8 }}><b>{s.used} request{s.used === 1 ? '' : 's'} this month</b><span className="muted">of {s.allowance}</span></div>
+        <Bar label="Assistant requests used" grey value={(s.used / Math.max(1, s.allowance)) * 100} />
+        <p className="small muted" style={{ margin: '8px 0 0' }}>Shared by everyone in the workspace. It starts again on {fmtDate(s.renewsOn)}.{!s.perPerson && ' Paid plans get more.'}</p></div>}
+      {s.paused && <div className="card yellow">The assistant is resting for now. Everything else works as usual.</div>}
+    </Section>
+    <Section title="What happens to your data" white>{notice}<p className="small muted" style={{ margin: 0 }}>Turning it on or off is written to the activity log. More in our <a href="/legal/privacy">Privacy policy</a>.</p></Section>
+    {asking && <Modal title="Turn on the assistant?" onClose={() => setAsking(false)} footer={<><button className="btn ghost" onClick={() => setAsking(false)}>Not now</button><button className="btn" disabled={busy || !read} onClick={() => set(true)}>Turn it on</button></>}>
+      {notice}
+      <label style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}><input type="checkbox" checked={read} onChange={e => setRead(e.target.checked)} style={{ width: 20, height: 20, flex: 'none' }} /><span>I have read this and agree for my workspace. I will tell my team.</span></label>
+    </Modal>}
+  </>
 }
 
 function TeamSection() {
@@ -262,13 +297,14 @@ function ProfileForm({ m }: { m: Member }) {
 
 function PrivacySection() {
   const { me } = useAuth()
+  const { status: ai } = useAi()
   const { run, busy } = useAction()
   const [audit, setAudit] = useState<{ id: number; action: string; at: string; detail: string; actorName?: string }[] | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   return <>
     <Section title="How we protect your data" white>
       {[
-        ['shield', 'Stored in India', 'Your data stays in secure data centres in India, with daily encrypted backups.'],
+        ['shield', 'Stored in India', `Your data is stored in secure data centres in India, with daily encrypted backups.${ai?.enabled ? ' The assistant is on in your workspace: what it needs for an answer is processed outside India by Anthropic.' : ''}`],
         ['lock', 'Encrypted, with quantum-safe connections', 'Messages, files, comments and leave reasons are encrypted with a key unique to your workspace. Connections use post-quantum key exchange where your browser supports it.'],
         ['user', 'No spying', 'We never record screens, keystrokes, apps or location. Hours come only from what people log or the timer they start.'],
         ['check', 'Your rights (DPDP Act 2023)', 'Download everything about you, correct it, or ask us to delete it. We never sell data or use it for ads.'],

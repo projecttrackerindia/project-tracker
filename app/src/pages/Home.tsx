@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom'
 import { post } from '../api'
+import { useAi } from '../ai'
 import { Page } from '../Shell'
 import { fmtDay, fmtRange, firstName, hrs, isAdmin, isLead, shortDay, useAction, useAuth, useData, useDirectory, weekNumber } from '../lib'
 import type { Dashboard, Project } from '../types'
@@ -17,11 +18,14 @@ export default function Home() {
   const { data: d, error, loading, reload } = useData<Dashboard>('/dashboard')
   const { run, busy } = useAction()
   const nav = useNavigate()
+  const { on: assistant } = useAi()
 
+  const day = assistant && <Link to="/assistant?do=day" state={{ go: true }} className="btn on-dark-ghost"><Icon name="sun" />Start my day</Link>
   const actions = isLead(me) ? <>
     <Link to="/tasks/new" className="btn light"><Icon name="plus" />New task</Link>
     <Link to="/report" className="btn on-dark-ghost">Weekly report</Link>
-  </> : <Link to="/time" className="btn light"><Icon name="clock" />Log time</Link>
+    {day}
+  </> : <><Link to="/time" className="btn light"><Icon name="clock" />Log time</Link>{day}</>
 
   if (loading && !d) return <Page eyebrow="Loading" title="Good to see you." compact><Loading rows={2} /></Page>
   if (error || !d) return <Page title="Home" compact>{error && <ErrorState error={error} retry={reload} />}</Page>

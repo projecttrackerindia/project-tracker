@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { post } from '../api'
+import { useAi, WeekPanel } from '../ai'
 import { Page } from '../Shell'
-import { addDays, fmtDate, hrs, isAdmin, todayIso, useAction, useAuth, useData, useDirectory, weekNumber, weekStartOf } from '../lib'
+import { addDays, fmtDate, hrs, isAdmin, isLead, todayIso, useAction, useAuth, useData, useDirectory, weekNumber, weekStartOf } from '../lib'
 import type { WeeklyReport } from '../types'
 import { Avatar, Bar, Empty, ErrorState, Icon, Loading, Pill, Section } from '../ui'
 
@@ -14,6 +15,7 @@ export default function Report() {
   const { data, error, loading, reload } = useData<{ report: WeeklyReport; html: string }>(`/reports/weekly?weekStart=${weekStart}`)
   const [view, setView] = useState<'report' | 'email'>('report')
   const { run, busy } = useAction()
+  const { on: assistant } = useAi()
   const r = data?.report
   const pct = r?.capacity ? Math.round((r.hours / r.capacity) * 100) : 0
 
@@ -46,6 +48,7 @@ export default function Report() {
           <div className="tile yellow" style={{ minHeight: 0 }}><div className="label">Due next week</div><div className="big-num">{r.dueNextWeek}</div></div>
         </div>
         {r.summary.length > 0 && <Section title="In short">{r.summary.map((s, i) => <p key={i} style={{ margin: 0 }}>• {s}</p>)}</Section>}
+        {assistant && isLead(me) && <WeekPanel key={weekStart} weekStart={weekStart} />}
         <Section title="People" white>
           {r.people.length === 0 ? <Empty title="No hours to show">Under your privacy settings you can see only your own hours, or no one has logged time yet.</Empty> : (
             <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Hours by person, scrolls sideways">

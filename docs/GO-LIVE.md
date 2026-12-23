@@ -29,6 +29,28 @@ GST; without it no GST is charged, because an unregistered business must not col
 dashboard add a webhook to `https://app.projecttracker.in/api/webhooks/razorpay` with the secret stored in `razorpay-webhook-secret` and
 the `subscription.*` events. Without it the app checks by itself: while someone is paying, and every few hours.
 
+**Assistant (Claude).** The script takes the key from the Secret Manager secret `ANTHROPIC_API_KEY` without printing it. Without that secret
+the assistant stays hidden, and `AI=off` in front of the command removes a key that was set before. To set it up:
+
+1. At platform.claude.com make a separate workspace and API key for this product, and set a monthly spend limit there too.
+2. In Google Cloud, Secret Manager, create a secret named `ANTHROPIC_API_KEY` and paste the key as its value. Never put it in chat, email or git.
+3. Run `go-live.sh` again. Each customer workspace still starts with the assistant off, until its owner or admin turns it on in Settings.
+
+It pauses by itself when the month's estimated cost reaches the budget: $25 for the whole product unless you change it (free workspaces
+pause at half of it). To change a setting, add a line to `/opt/pt2/api.env` on the server and run the script again:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `Ai__MonthlyBudgetUsd` | `25` | Budget for all workspaces together, in US dollars |
+| `Ai__FreeShareOfBudget` | `0.5` | Part of the budget that free workspaces may use |
+| `Ai__FreePerMonth` | `30` | Requests a month for a whole free workspace |
+| `Ai__TeamPerPerson`, `Ai__BusinessPerPerson`, `Ai__EnterprisePerPerson` | `25`, `50`, `50` | Requests a month per person, shared by the workspace |
+| `Ai__PerPersonPerDay` | `40` | Most requests one person can make in a day |
+| `Ai__QuickModel`, `Ai__SmartModel` | `claude-haiku-5-5`, `claude-sonnet-5-5` | The smart model plans and answers questions; the quick one does the rest |
+
+Prices for the cost estimate are in `AiOptions` (`Services/Ai.cs`). Check them against platform.claude.com/docs when you change a model. The
+owner admin panel shows this month's requests, estimated cost and budget left, and has one switch that turns the assistant off for everyone.
+
 **Owner admin panel.** Sign in with support@projecttracker.in (or the addresses in `ADMINS=…`) and open Owner admin panel in your menu.
 Whoever can read that mailbox can open the panel, so turn on two-step verification for it.
 

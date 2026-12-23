@@ -12,12 +12,21 @@ How the Digital Personal Data Protection Act maps to the product. Under the Act,
 | **Right to correction** | Your profile (name, phone). Admins can correct titles, teams and managers. |
 | **Right to erasure** | *Ask to delete my account* (`POST /api/me/delete-request`) records the request and notifies the workspace owners. Fulfil within 30 days; work records needed by law can be kept without the name. |
 | **Withdraw consent** | WhatsApp reminders turn off in one tap; festival themes too. Deleting the account withdraws all consent. |
-| **Retention** | A daily job removes sign-in codes (1 day), expired sessions (7 days), delivered emails (30 days), read notifications (90 days) and audit entries (1 year). Workspace data is deleted within 30 days of the company closing its workspace. |
+| **Retention** | A daily job removes sign-in codes (1 day), expired sessions (7 days), delivered emails (30 days), read notifications (90 days) and audit entries and assistant usage counts (1 year). Workspace data is deleted within 30 days of the company closing its workspace. |
 | **Security safeguards** (Section 8(5)) | See [SECURITY.md](SECURITY.md): India-only hosting, encryption, isolation, audit log, least privilege. |
 | **Breach notification** | Alerts on downtime and server errors reach the on-call email. Runbook: inform affected customers and the Data Protection Board without delay, as the DPDP Rules require. |
 | **Grievance redressal** | Grievance Officer contact in the Privacy policy and the Help page. |
-| **Data localisation** | Everything is in one Google Cloud region in India: database, backups, secrets, encryption keys and containers. Calls take place in Google Meet, outside our service. The other exception is WhatsApp messages, which go through Meta, and only for people who opt in. |
+| **Data localisation** | Everything is in one Google Cloud region in India: database, backups, secrets, encryption keys and containers. Calls take place in Google Meet, outside our service. WhatsApp messages go through Meta, only for people who opt in. **The assistant sends data out of India** to Anthropic, only in workspaces where an owner or admin turned it on (see below). |
 | **Children's data** | The product is for workplaces. The Terms require users to be 18 or older. |
+
+## The assistant (Claude, by Anthropic)
+
+- **Off by default, per workspace.** An owner or admin turns it on in Settings after a notice that says what is sent, to whom, and that it leaves India. The choice is in the audit log. Members see a short note wherever they use it.
+- **Sent:** what the person types, and the projects, tasks, checklists, comments, names, job titles and dates away needed for the answer. The person's own time notes for *Start my day*. Hours only where the hours-visibility setting lets that person see them.
+- **Never sent:** chat messages, files, the type of leave or its reason, and the email addresses and phone numbers in profiles. People can still type such things into a task, a comment or a question.
+- **Where and how long:** the Claude API offers no processing in India (only "global" or "us"). By Anthropic's published terms, inputs and outputs are normally deleted within 30 days, kept longer for suspected misuse or legal reasons, and not used for training without permission. Anthropic is a sub-processor: name it in customer agreements, and have a lawyer confirm the cross-border transfer.
+- **Kept by us:** requests, tokens and estimated cost per person and day, for one year. Never questions or answers, not in the database and not in the logs.
+- **No judging people.** It is told never to rate, rank or compare people and to offer workload or blocked work instead. Done and late counts per person are not sent for the weekly summary.
 
 ## Hours visibility
 

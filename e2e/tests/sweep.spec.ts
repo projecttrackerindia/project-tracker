@@ -7,7 +7,7 @@ import { Api, seedTeam, signInUI, uniqueEmail } from './helpers'
 // Fails on console errors, sideways scrolling, or serious accessibility problems; saves a screenshot of each.
 const ROUTES = ['/', '/welcome', '/my-work', '/tasks', '/board', '/tasks/new', '/projects/new', '/time', '/time?tab=team', '/time/review',
   '/messages', '/report', '/notifications', '/leave', '/org', '/holidays', '/settings', '/settings/team', '/settings/offices',
-  '/settings/report', '/settings/profile', '/settings/privacy', '/help', '/legal/privacy', '/legal/terms', '/does-not-exist']
+  '/settings/report', '/settings/profile', '/settings/privacy', '/assistant', '/assistant?do=ask', '/assistant?do=plan', '/assistant?do=notes', '/help', '/legal/privacy', '/legal/terms', '/does-not-exist']
 
 type Finding = { route: string; size: string; kind: string; detail: string }
 const findings: Finding[] = []
@@ -53,6 +53,7 @@ test.describe.configure({ mode: 'serial' })
 test('sweep: admin with data', async ({ page, browser }) => {
   test.setTimeout(900_000)
   const t = await seedTeam('sweep')
+  await t.owner.call('PUT', '/ai/enabled', { enabled: true, understood: true })
   await t.dev.call('POST', '/time', { taskId: t.task.id, date: new Date().toISOString().slice(0, 10), hours: 4, note: 'Sync queue' })
   await t.lead.call('POST', `/tasks/${t.task.id}/comments`, { body: 'Looks good @Arjun' })
   // Long names, as real teams write them.

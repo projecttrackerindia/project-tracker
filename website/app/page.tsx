@@ -176,7 +176,7 @@ export default function Home() {
               ['Will my team find it hard to use?', 'Each person sees "My work" first: the three things to do, and their hours. Logging time takes one tap. It works in any phone browser, so there is nothing to install.'],
               ['Does it track screens or keystrokes?', 'No, never. Hours come only from the timer people start or the hours they type. We think trust makes teams faster than surveillance.'],
               ['Can we bring our data from Excel?', 'Yes. Import tasks from a spreadsheet (saved as CSV from Excel or Google Sheets), and export hours back to Excel whenever you need to.'],
-              ['Where is our data stored?', 'In secure data centres in India: the database, backups and encryption keys. The only exception is WhatsApp reminders, which go through Meta, and only for people who turn them on.'],
+              ['Where is our data stored?', 'In secure data centres in India: the database, backups and encryption keys. There are two exceptions, both off until someone turns them on: WhatsApp reminders go through Meta, and the assistant sends the work details it needs to Anthropic, outside India.'],
               ['How do we buy a paid plan?', `Start free, then choose a plan inside the app under Settings, Plan & billing. Pay by UPI, card or net banking on Razorpay. Prices are in rupees, before 18% GST.`],
             ]} />
           </div>

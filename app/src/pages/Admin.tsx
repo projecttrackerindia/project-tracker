@@ -3,12 +3,13 @@ import { Link, NavLink, useParams } from 'react-router-dom'
 import { download, post, put } from '../api'
 import { Page } from '../Shell'
 import { ago, fileSize, fmtMoment, inr, planName, useAction, useAuth, useData } from '../lib'
-import { Empty, ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
+import { Bar, Empty, ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 import type { Sub } from './Billing'
 import { NotFound } from './Static'
 
 const TABS = [['', 'Overview'], ['workspaces', 'Workspaces'], ['people', 'People'], ['payments', 'Payments'], ['privacy', 'Privacy requests'], ['controls', 'Controls'], ['activity', 'Activity']] as const
 const TONE: Record<string, string> = { free: 'sand', team: 'lavender', business: 'mint', enterprise: 'yellow' }
+const usd = (n: number) => '$' + n.toFixed(2)
 const PLANS = ['free', 'team', 'business', 'enterprise']
 
 export default function Admin() {
@@ -39,17 +40,19 @@ function Table({ label, head, children }: { label: string; head: string[]; child
 interface OverviewData {
   workspaces: number; suspended: number; newWorkspaces: number; people: number; activeWorkspaces: number; plans: { plan: string; count: number }[]; paying: number
   monthlyPaise: number; collectedPaise: number; failedPayments: number; signUps: { from: string; count: number }[]; fileBytes: number
+  assistant: { configured: boolean; on: boolean; budgetUsd: number; spentUsd: number; requests: number; workspaces: number }
   health: { emailsWaiting: number; emailsSentToday: number; lastEmailError: string; payments: 'off' | 'test' | 'live'; paymentNotices: boolean; gst: boolean; encryption: string; openPrivacyRequests: number }
 }
 function Overview() {
   const { data: d, error, reload } = useData<OverviewData>('/platform/overview')
   if (error) return <ErrorState error={error} retry={reload} />
   if (!d) return <Loading rows={3} />
-  const max = Math.max(1, ...d.signUps.map(s => s.count)), h = d.health
+  const max = Math.max(1, ...d.signUps.map(s => s.count)), h = d.health, a = d.assistant
   const checks: [string, boolean, string][] = [
     ['Sign-in and report emails', h.emailsWaiting === 0, h.emailsWaiting ? `${h.emailsWaiting} stuck for over 15 minutes. ${h.lastEmailError}` : `${h.emailsSentToday} sent in the last day, none stuck.`],
     ['Payments', h.payments === 'live' && d.failedPayments === 0, h.payments === 'off' ? 'Switched off: no Razorpay key is set.' : h.payments === 'test' ? 'Test key: no real money moves.' : d.failedPayments ? `${d.failedPayments} renewal${d.failedPayments === 1 ? '' : 's'} failing.` : 'Live key, no failing renewals.'],
     ['Payment notices from Razorpay', h.paymentNotices, h.paymentNotices ? 'A webhook secret is set.' : 'No webhook secret: changes are picked up by a regular check instead, within a few hours.'],
+    ['Assistant', a.configured && a.on && a.spentUsd < a.budgetUsd * 0.8, !a.configured ? 'Switched off: no Claude key is set.' : !a.on ? 'Switched off by you under Controls.' : a.spentUsd >= a.budgetUsd ? "This month's budget is used up, so it is paused until next month." : `Working. ${usd(Math.max(0, a.budgetUsd - a.spentUsd))} of this month's budget is left.`],
     ['GST', h.gst, h.gst ? 'Added to every price.' : 'Not charged, because your GST number is not set.'],
     ['Encryption keys', h.encryption.startsWith('Google'), h.encryption],
     ['Privacy requests', h.openPrivacyRequests === 0, h.openPrivacyRequests ? `${h.openPrivacyRequests} waiting. Act within 30 days.` : 'None waiting.'],
@@ -70,6 +73,11 @@ function Overview() {
       <Section title="Plans" white style={{ flex: '1 1 260px' }}>{d.plans.map(p => <Link key={p.plan} to={`/admin/workspaces?plan=${p.plan}`} className="spread" style={{ color: 'inherit', textDecoration: 'none' }}><Pill tone={TONE[p.plan]}>{planName(p.plan)}</Pill><b>{p.count}</b></Link>)}
         {d.suspended > 0 && <div className="spread"><Pill tone="coral">Paused</Pill><b>{d.suspended}</b></div>}</Section>
     </div>
+    {a.configured && <Section title="Assistant this month" white action={<Pill tone={a.on ? 'mint' : 'sand'}>{a.on ? 'On' : 'Off'}</Pill>}>
+      <div className="stats"><Stat tone="sand" label="Requests" value={a.requests} note={`${a.workspaces} workspace${a.workspaces === 1 ? '' : 's'} turned it on`} /><Stat tone="sand" label="Estimated cost" value={usd(a.spentUsd)} note={`of ${usd(a.budgetUsd)} a month`} /><Stat tone="sand" label="Budget left" value={usd(Math.max(0, a.budgetUsd - a.spentUsd))} /></div>
+      <Bar label="Assistant budget used" grey value={(a.spentUsd / Math.max(0.01, a.budgetUsd)) * 100} />
+      <span className="small muted">Counted from Anthropic's list prices, in US dollars before tax. Your Anthropic bill is the exact figure. Questions and answers are not stored, so they can't be shown.</span>
+    </Section>}
     <Section title="Health" white>{checks.map(([t, ok, text]) => <div key={t} style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
       <span className="health" style={{ background: ok ? 'var(--mint)' : 'var(--yellow)' }}><Icon name={ok ? 'check' : 'alert'} size={15} /></span><div style={{ minWidth: 0 }}><b>{t}</b><div className="small muted" style={{ overflowWrap: 'anywhere' }}>{text}</div></div></div>)}</Section>
   </>
@@ -104,7 +112,7 @@ function Workspaces() {
 interface Detail {
   id: string; name: string; createdAt: string; suspendedAt: string | null; suspendedReason: string; grantedPlan: string | null; grantedSeats: number | null; grantedUntil: string | null; billingName: string; billingGstin: string
   current: { plan: string; seats: number | null; until: string | null; source: string }; people: { userId: string; name: string; email: string; role: string; status: string }[]
-  projects: number; tasks: number; fileBytes: number; subscriptions: (Sub & { providerId: string })[]; payments: { id: string; amountPaise: number; paidAt: string }[]
+  projects: number; tasks: number; fileBytes: number; assistantOn: boolean; assistantRequests: number; assistantCostUsd: number; subscriptions: (Sub & { providerId: string })[]; payments: { id: string; amountPaise: number; paidAt: string }[]
 }
 function Workspace({ id }: { id: string }) {
   const { me } = useAuth()
@@ -119,7 +127,7 @@ function Workspace({ id }: { id: string }) {
     <Link to="/admin/workspaces" className="small">← All workspaces</Link>
     <Section title={w.name} white action={<Pill tone={w.suspendedAt ? 'coral' : TONE[w.current.plan]}>{w.suspendedAt ? 'Paused' : planName(w.current.plan)}</Pill>}>
       {w.suspendedAt && <p style={{ margin: 0 }}>Paused {fmtMoment(w.suspendedAt)}: {w.suspendedReason}</p>}
-      <div className="stats"><Stat tone="sand" label="People" value={w.people.length} note={w.current.seats === null ? 'No limit' : `of ${w.current.seats} seats`} /><Stat tone="sand" label="Projects" value={w.projects} note={`${w.tasks} task${w.tasks === 1 ? '' : 's'}`} /><Stat tone="sand" label="Files" value={fileSize(w.fileBytes)} /></div>
+      <div className="stats"><Stat tone="sand" label="People" value={w.people.length} note={w.current.seats === null ? 'No limit' : `of ${w.current.seats} seats`} /><Stat tone="sand" label="Projects" value={w.projects} note={`${w.tasks} task${w.tasks === 1 ? '' : 's'}`} /><Stat tone="sand" label="Files" value={fileSize(w.fileBytes)} /><Stat tone="sand" label="Assistant" value={w.assistantOn ? 'On' : 'Off'} note={`${w.assistantRequests} request${w.assistantRequests === 1 ? '' : 's'} this month, ${usd(w.assistantCostUsd)}`} /></div>
       <p className="small muted" style={{ margin: 0 }}>Created {fmtMoment(w.createdAt)}. {w.current.source === 'granted' ? `Plan given by you${w.current.until ? ` until ${fmtMoment(w.current.until)}` : ', no end date'}.` : w.current.source === 'paid' ? `Paid until ${fmtMoment(w.current.until)}.` : ''} {w.billingName && `Invoices to ${w.billingName}${w.billingGstin && `, GSTIN ${w.billingGstin}`}.`}</p>
       <div className="chips">
         <button className="btn small" onClick={() => setDialog('plan')}>Give a plan</button>
@@ -203,7 +211,7 @@ function Privacy() {
 }
 
 function Controls() {
-  const { data, error, reload } = useData<{ signUpsOpen: boolean; announcement: string }>('/platform/settings')
+  const { data, error, reload } = useData<{ signUpsOpen: boolean; announcement: string; assistantOn: boolean }>('/platform/settings')
   const [text, setText] = useState<string | null>(null)
   const { run, busy } = useAction()
   if (error) return <ErrorState error={error} retry={reload} />
@@ -212,6 +220,7 @@ function Controls() {
   const value = text ?? data.announcement
   return <>
     <Section title="Sign-ups" white><SwitchRow title="Let new companies sign up" desc="When off, invited people can still join their team." checked={data.signUpsOpen} onChange={v => save({ signUpsOpen: v })} /></Section>
+    <Section title="Assistant" white><SwitchRow title="Assistant for all workspaces" desc="When off, no workspace can use it and nothing is sent to Anthropic. Their own setting is kept." checked={data.assistantOn} onChange={v => save({ assistantOn: v })} /></Section>
     <Section title="Announcement" white>
       <Field label="Message to everyone" hint="Shows at the top of the main pages. Leave empty to remove it.">{i => <input id={i} className="input" value={value} maxLength={240} placeholder="Planned maintenance on Sunday, 6 to 7 am" onChange={e => setText(e.target.value)} />}</Field>
       <button className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy || value === data.announcement} onClick={() => save({ announcement: value })}>Save announcement</button>
