@@ -8,6 +8,7 @@ using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Features;
 using ProjectTracker.Api.Security;
 using ProjectTracker.Api.Services;
+using ProjectTracker.Api.Services.Files;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
@@ -55,6 +56,9 @@ builder.Services.AddScoped<CurrentMember>();
 // ---------- Files and calls ----------
 if (config["Files:Provider"] == "Gcs") builder.Services.AddSingleton<IBlobStore, GcsBlobStore>();
 else builder.Services.AddSingleton<IBlobStore, LocalBlobStore>();
+builder.Services.AddSingleton<FileVault>();
+builder.Services.AddFileChecks();
+builder.Services.AddSingleton<FileChecker>();
 builder.Services.AddHttpClient("google", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddSingleton<GoogleMeet>();
 builder.Services.AddScoped<MeetHost>();
@@ -79,6 +83,7 @@ if (config.GetValue("Workers:Enabled", true))
     builder.Services.AddHostedService<SchedulerWorker>();
     builder.Services.AddHostedService<RetentionWorker>();
     builder.Services.AddHostedService<BillingWorker>();
+    builder.Services.AddHostedService<FileSweeper>();
 }
 
 // ---------- Web ----------
@@ -88,7 +93,7 @@ var signalR = builder.Services.AddSignalR();
 // With more than one API instance, live chat events must travel between them: set Redis:ConnectionString (Memorystore).
 if (config["Redis:ConnectionString"] is { Length: > 0 } redis) signalR.AddStackExchangeRedis(redis, o => o.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal("pt"));
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
-// Bodies are small JSON; CSV import raises its own limit below.
+// Bodies are small JSON; CSV import and the 5 MB parts of files raise their own limits.
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 2 * 1024 * 1024);
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
@@ -142,7 +147,12 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("chat", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:ChatPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
     o.AddPolicy("files", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:FilesPerMinute", 30), Window = TimeSpan.FromMinutes(1) }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:FilesPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
+    // Parts of files: 240 of 5 MB is more than a gigabyte a minute. The app waits and goes on when told to slow down.
+    o.AddPolicy("parts", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:FilePartsPerMinute", 240), Window = TimeSpan.FromMinutes(1) }));
+    o.AddPolicy("downloads", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:DownloadsPerMinute", 120), Window = TimeSpan.FromMinutes(1) }));
     // The assistant costs money per request; its monthly and daily limits are in AiMeter.
     o.AddPolicy("ai", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:AiPerMinute", 8), Window = TimeSpan.FromMinutes(1) }));

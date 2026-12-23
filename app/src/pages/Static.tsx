@@ -13,6 +13,8 @@ const FAQ: [string, [string, string][]][] = [
     ['How do I bring tasks from Excel?', 'Open a project in Tasks, press Import, and choose a CSV saved from Excel or Google Sheets.'],
   ]],
   ['Messages and calls', [
+    ['What files can I send?', 'Any kind, up to 99 MB each, in a chat or on a task. Drop them in, paste a screenshot, or press + or Add files. If the connection breaks or the page closes, the upload goes on where it stopped.'],
+    ['Why was my file blocked, or marked “Be careful”?', 'We look inside every file before anyone else can open it. Dangerous ones are erased and you are told why. Programs are not allowed unless an admin changes that under Settings, General. “Be careful” means it is allowed but could do something when opened, like a document with macros.'],
     ['How do I send a file with a password?', 'In a chat, press +, pick the file, then Protect. It is locked on your device before it is sent, so tell the person the password on a call. We never receive it and cannot recover it.'],
     ['How do I start a call?', 'Open any chat, or a project in Tasks, and press Call. Google Meet opens for you, and everyone else in the chat gets a Join button.'],
   ]],

@@ -24,6 +24,7 @@ const OldChatLink = lazy(() => import('./pages/Messages').then(m => ({ default: 
 const Report = lazy(() => import('./pages/Report'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Assistant = lazy(() => import('./pages/Assistant'))
+const Files = lazy(() => import('./pages/Files'))
 const Leave = lazy(() => import('./pages/Leave'))
 const Unsubscribe = lazy(() => import('./pages/Emails').then(m => ({ default: m.Unsubscribe })))
 const Settings = lazy(() => import('./pages/Settings'))
@@ -98,6 +99,7 @@ export default function App() {
                 <Route path="report" element={<Report />} />
                 <Route path="assistant" element={<Assistant />} />
                 <Route path="notifications" element={<Notifications />} />
+                <Route path="files" element={<Files />} />
                 <Route path="leave" element={<Leave />} />
                 <Route path="settings" element={<Settings />} />
                 <Route path="settings/:section" element={<Settings />} />

@@ -68,6 +68,7 @@ export function FilterBar({ projects, view }: { projects: Project[]; view: 'list
         <Link to={`/tasks?${keep}`} aria-current={view === 'list' ? 'page' : undefined}><Icon name="list" size={15} />List</Link>
         <Link to={`/board?${keep}`} aria-current={view === 'board' ? 'page' : undefined}><Icon name="board" size={15} />Board</Link>
         <Link to={`/calendar${project ? `?project=${project}` : ''}`}><Icon name="calendar" size={15} />Calendar</Link>
+        {project && <Link to={`/files?project=${project}`}><Icon name="clip" size={15} />Files</Link>}
       </nav>
       {group('hide-phone')}
       <div className="filters" role="group" aria-label="Filters">
@@ -156,6 +157,7 @@ export function ProjectMenu({ project: p, here, className = 'round-btn' }: { pro
       here !== 'board' && { label: 'Board', icon: 'board', to: `/board?project=${p.id}` },
       { label: 'Calendar', icon: 'calendar', to: `/calendar?project=${p.id}` },
       { label: 'Project chat', icon: 'chat', to: `/messages?p=${p.id}` },
+      { label: 'Files', icon: 'clip', to: `/files?project=${p.id}` },
       assistant && { label: 'Risk scout', hint: 'AI looks for late and stuck work', icon: 'spark', to: `/assistant?do=risks&project=${p.id}` },
       assistant && canIn(me, p, 'tasks.create') && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan&project=${p.id}` },
       canIn(me, p, 'tasks.create') && canIn(me, p, 'tasks.edit') && { label: 'Import tasks', icon: 'upload', onClick: () => setOpen('import') },

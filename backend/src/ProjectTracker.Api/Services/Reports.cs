@@ -299,14 +299,14 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         n += await db.Set<PushDevice>().IgnoreQueryFilters().Where(d => d.LastUsedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.AuditLogs.IgnoreQueryFilters().Where(a => a.CreatedAt < now.AddYears(-1)).ExecuteDeleteAsync(ct);
         n += await db.AiUsage.IgnoreQueryFilters().Where(u => u.Day < DateOnly.FromDateTime(now.AddYears(-1).UtcDateTime)).ExecuteDeleteAsync(ct);
-        // Expired files, and files that were added but never sent.
-        var blobs = scope.ServiceProvider.GetRequiredService<IBlobStore>();
+        // Expired files, and files that were added to a chat but never sent. Unfinished uploads go every minute (FileSweeper).
+        var vault = scope.ServiceProvider.GetRequiredService<ProjectTracker.Api.Services.Files.FileVault>();
         foreach (var a in await db.Attachments.IgnoreQueryFilters().AsNoTracking()
-            .Where(a => (a.ExpiresAt < now && a.Size > 0) || (a.MessageId == null && a.CreatedAt < now.AddDays(-1))).Take(5000).ToListAsync(ct))
+            .Where(a => (a.ExpiresAt < now && a.Size > 0) || (a.MessageId == null && a.TaskId == null && a.CreatedAt < now.AddDays(-1))).Take(5000).ToListAsync(ct))
         {
-            await blobs.DeleteAsync(ProjectTracker.Api.Features.FileEndpoints.BlobName(a), ct);
+            await vault.DeleteAsync(a, ct);
             // A sent file keeps its row, so the chat can say it expired; its size stops counting.
-            n += a.MessageId is null
+            n += a.MessageId is null && a.TaskId is null
                 ? await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a.Id).ExecuteDeleteAsync(ct)
                 : await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a.Id && x.Size > 0).ExecuteUpdateAsync(s => s.SetProperty(x => x.Size, 0), ct);
         }

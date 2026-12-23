@@ -31,7 +31,7 @@ export interface Task {
   status: TaskStatus; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null
   estimateHours: number | null; loggedHours: number; checklistDone: number; checklistTotal: number; isLate: boolean
   daysLate: number; sortOrder: number; completedAt: string | null
-  createdByMemberId: string; /** The server's own rule: assignee, creator, project lead, leads and admins. */ canEdit: boolean
+  createdByMemberId: string; /** The server's own rule: assignee, creator, project lead, leads and admins. */ canEdit: boolean; fileCount: number
 }
 export interface ChecklistItem { id: string; text: string; done: boolean; sortOrder: number }
 export interface Comment { id: string; authorMemberId: string; body: string; createdAt: string }
@@ -67,7 +67,17 @@ export interface Conversation {
   id: string; kind: 'Project' | 'Direct'; projectId: string | null; otherMemberId: string | null; title: string
   color: string | null; memberIds: string[]; unread: number; preview: string; lastAt: string
 }
-export interface Attachment { id: string; name: string; contentType: string; size: number; protected: boolean; expiresAt: string | null; expired: boolean }
+export interface Attachment {
+  id: string; name: string; contentType: string; size: number; protected: boolean; expiresAt: string | null; expired: boolean
+  /** Careful: allowed, with a warning in `note`. Blocked: erased, `note` says why. */
+  state: 'Ready' | 'Uploading' | 'Checking' | 'Careful' | 'Blocked'; note: string; realType: string; hasThumb: boolean
+  /** No antivirus engine has seen it (yet), only our own rules. */ rulesOnly: boolean
+  uploaderMemberId: string; createdAt: string
+}
+/** Something about a file changed, sent to everyone who may have it on screen. */
+export interface FileNews { conversationId: string | null; messageId: string | null; taskId: string | null; file: Attachment }
+export interface FileRow { file: Attachment; place: string; link: string; canRemove: boolean }
+export interface FileSpace { used: number; files: number; quota: number; maxFile: number; programs: 'NotAllowed' | 'LockedZipOnly' | 'Warn'; antivirus: boolean }
 export interface Reaction { emoji: string; memberIds: string[] }
 export interface Message {
   id: string; conversationId: string; authorMemberId: string; body: string; parentMessageId: string | null
@@ -91,6 +101,7 @@ export interface WorkspaceSettings {
   overtimeThresholdHours: number; workDays: number; timesheetDueDay: string; timesheetDueTime: string
   weeklyReportEnabled: boolean; weeklyReportDay: string; weeklyReportTime: string; weeklyReportAudience: string
   festivalThemesEnabled: boolean; allowThemeOptOut: boolean; disabledFestivals: string[]
+  programFiles?: FileSpace['programs']
   /** Read only here; set under Roles & permissions. */ newProjects: Visibility
 }
 

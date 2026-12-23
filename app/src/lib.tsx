@@ -33,7 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthState>(() => ({
     me, workspaces, ready, signedIn, reloadMe,
-    signOut: async () => { await Promise.allSettled(beforeSignOut.map(f => f())); try { await post('/auth/logout') } finally { forget(); setToken(null); setMe(null) } },
+    signOut: async () => { await Promise.allSettled(beforeSignOut.map(f => f())); try { await post('/auth/logout') } finally { dispatchEvent(new Event('pt:signed-out')); forget(); setToken(null); setMe(null) } },
     switchTo: async (id: string) => { signedIn(await post<Session>('/auth/switch', { workspaceId: id })); location.assign('/') },
   }), [me, workspaces, ready, signedIn, reloadMe])
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>

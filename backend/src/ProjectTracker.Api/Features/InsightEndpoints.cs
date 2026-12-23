@@ -151,8 +151,8 @@ public static class InsightEndpoints
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
             var files = new List<object>();
-            foreach (var a in await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(a => a.UploaderMemberId == me.Id && a.MessageId != null).ToListAsync(ct))
-                files.Add(new { a.Id, a.ConversationId, name = await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct), a.Size, a.Protected, a.CreatedAt });
+            foreach (var a in await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(a => a.UploaderMemberId == me.Id && (a.MessageId != null || a.TaskId != null)).ToListAsync(ct))
+                files.Add(new { a.Id, a.ConversationId, a.TaskId, name = await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct), a.Size, a.Protected, a.CreatedAt });
             var messages = new List<object>();
             foreach (var m in await db.Messages.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(m => m.AuthorMemberId == me.Id && m.DeletedAt == null).ToListAsync(ct))
                 messages.Add(new { m.Id, m.ConversationId, m.CreatedAt, body = await cipher.DecryptAsync(m.WorkspaceId, m.BodyCipher, ct) });

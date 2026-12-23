@@ -15,6 +15,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Features;
 using ProjectTracker.Api.Services;
+using ProjectTracker.Api.Services.Files;
 
 namespace ProjectTracker.Tests;
 
@@ -80,12 +81,12 @@ public sealed class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactor
         using var scope = factory.Services.CreateScope();
         var row = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Attachments.IgnoreQueryFilters().SingleAsync(x => x.Id == id);
         var blobs = scope.ServiceProvider.GetRequiredService<IBlobStore>();
-        var stored = await blobs.GetAsync(FileEndpoints.BlobName(row));
-        Assert.DoesNotContain("top secret", Encoding.UTF8.GetString(stored!));
+        var part = $"{FileVault.Folder(row)}/{(await scope.ServiceProvider.GetRequiredService<AppDbContext>().FileParts.IgnoreQueryFilters().SingleAsync(x => x.AttachmentId == id)).Blob:N}";
+        Assert.DoesNotContain("top secret", Encoding.UTF8.GetString((await blobs.GetAsync(part))!));
 
         // Deleting the message erases the file itself.
         (await a.DeleteAsync($"/api/messages/{msg.GetProperty("id").GetGuid()}")).EnsureSuccessStatusCode();
-        Assert.Null(await blobs.GetAsync(FileEndpoints.BlobName(row)));
+        Assert.Null(await blobs.GetAsync(part));
         Assert.Equal(HttpStatusCode.NotFound, (await b.GetAsync($"/api/attachments/{id}")).StatusCode);
     }
 
@@ -98,7 +99,9 @@ public sealed class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactor
         Assert.Equal(HttpStatusCode.BadRequest, (await Upload(a, conv, "a.txt", [])).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Upload(a, conv, "a.txt", [1], "&expiresInDays=9999")).StatusCode);
 
-        var id = (await Ok(Upload(a, conv, "a.txt", [1, 2, 3], "&expiresInDays=1&locked=true"))).GetProperty("id").GetGuid();
+        // "Locked" is only believed of a file our own lock made.
+        Assert.Equal(HttpStatusCode.BadRequest, (await Upload(a, conv, "a.txt", new byte[80], "&locked=true")).StatusCode);
+        var id = (await Ok(Upload(a, conv, "a.txt", [.. "PTLOCK1"u8, .. new byte[80]], "&expiresInDays=1&locked=true"))).GetProperty("id").GetGuid();
         await Ok(a.PostAsJsonAsync($"/api/conversations/{conv}/messages", new { body = "one day only", attachmentIds = new[] { id } }));
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -106,8 +109,9 @@ public sealed class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactor
         Assert.Equal(HttpStatusCode.Gone, (await b.GetAsync($"/api/attachments/{id}")).StatusCode);
 
         var row = await db.Attachments.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == id);
+        var part = $"{FileVault.Folder(row)}/{(await db.FileParts.IgnoreQueryFilters().SingleAsync(x => x.AttachmentId == id)).Blob:N}";
         await new RetentionWorker(factory.Services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, NullLogger<RetentionWorker>.Instance).RunOnceAsync(default);
-        Assert.Null(await scope.ServiceProvider.GetRequiredService<IBlobStore>().GetAsync(FileEndpoints.BlobName(row)));
+        Assert.Null(await scope.ServiceProvider.GetRequiredService<IBlobStore>().GetAsync(part));
         var shown = (await Ok(b.GetAsync($"/api/conversations/{conv}/messages")))[0].GetProperty("attachments")[0];
         Assert.True(shown.GetProperty("expired").GetBoolean());
         Assert.True(shown.GetProperty("protected").GetBoolean());

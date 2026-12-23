@@ -46,6 +46,8 @@ COPY --from=build /out .
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_GCHeapHardLimitPercent=75 \
+    DOTNET_gcServer=0 \
+    DOTNET_GCgen0size=0x1000000 \
     DOTNET_EnableDiagnostics=0
 EXPOSE 8080
 USER 1654:1654

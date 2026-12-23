@@ -45,6 +45,10 @@ const PATHS: Record<string, ReactNode> = {
   org: <><rect x="9" y="3.5" width="6" height="5" rx="1.5" /><rect x="3.5" y="15.5" width="6" height="5" rx="1.5" /><rect x="14.5" y="15.5" width="6" height="5" rx="1.5" /><path d="M12 8.5V12M6.5 15.5V12h11v3.5" /></>,
   leave: <><path d="M4 18h16M12 18V7" /><path d="M4.5 11a7.5 7.5 0 0 1 15 0z" /></>,
   signout: <path d="M14 5H7a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7M11 12h9m-3.5-3.5L20 12l-3.5 3.5" />,
+  clip: <path d="m19.5 11-7.6 7.600a5 5 0 0 1-7-7.100l7.800-7.700a3.300 3.300 0 0 1 4.700 4.700l-7.800 7.700a1.700 1.700 0 0 1-2.400-2.400l7-6.900" />,
+  pause: <path d="M9 6v12M15 6v12" strokeWidth="3" />,
+  camera: <><path d="M4 8.500a2 2 0 0 1 2-2h2l1.500-2h5l1.500 2h2a2 2 0 0 1 2 2v8.500a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><circle cx="12" cy="12.500" r="3.500" /></>,
+  again: <path d="M19.500 12a7.500 7.500 0 1 1-2.200-5.300L20 9.300M20 4.500v4.800h-4.800" />,
   trash: <path d="M5 7h14M10 11v6M14 11v6M7 7l1 13h8l1-13M9 7V4h6v3" />,
 }
 export function Icon({ name, size = 18, stroke = 2 }: { name: keyof typeof PATHS | string; size?: number; stroke?: number }) {

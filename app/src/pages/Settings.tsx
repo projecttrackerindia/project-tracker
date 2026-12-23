@@ -12,9 +12,11 @@ import { useShown } from '../lists'
 import { managerOptions, peopleOptions, PersonCell, SaveBar, SearchBox, SetRow, Table, useDraft, useParam, usePhone } from '../settings-ui'
 import { NotificationSettings, WorkHoursRow } from '../notify-settings'
 import type { Me, Member, Office, Role, Team, WorkspaceSettings } from '../types'
+import { useSpace } from '../files/parts'
 import { above, AccessCard, roleOptions } from '../access'
 import type { Permission } from '../lib'
 import Billing from './Billing'
+import { SpaceUsed } from './Files'
 import { EmailSettings } from './Emails'
 import Roles from './Roles'
 import { Avatar, Bar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
@@ -114,6 +116,11 @@ function zoneOptions(now: string): Option[] {
   return !now || zones.some(z => z.value === now) ? zones : [{ value: now, label: now }, ...zones]
 }
 
+const PROGRAMS = [
+  { value: 'NotAllowed', label: 'Not allowed', about: 'Recommended. Installers, programs and scripts that run on a double-click are refused.' },
+  { value: 'LockedZipOnly', label: 'Only inside a locked zip', about: 'Nobody can start one by accident: it needs a password to open.' },
+  { value: 'Warn', label: 'Warn before opening', about: 'People can share them. Everyone sees a warning first.' },
+]
 const SEE = [
   ['AdminsOnly', 'Only admins', 'Each person sees their own hours. Admins see all.'],
   ['ManagersSeeTeam', 'Managers see their own team', 'Recommended. Managers see the people below them in the org chart.'],
@@ -122,6 +129,7 @@ const SEE = [
 function WorkspaceSection() {
   const { me } = useAuth()
   const { form: f, set, bar } = useWorkspace()
+  const { data: space } = useSpace()
   const tz = useMemo(() => zoneOptions(f?.timeZone ?? ''), [f?.timeZone])
   if (!f) return <Loading rows={3} />
   return <>
@@ -139,6 +147,11 @@ function WorkspaceSection() {
       <div className="s-choices" role="radiogroup" aria-label="Who can see hours">{SEE.map(([v, t, d]) => <label key={v} className={f.hoursVisibility === v ? 'on' : ''}>
         <input type="radio" name="vis" checked={f.hoursVisibility === v} onChange={() => set({ hoursVisibility: v })} /><span><b>{t}</b><small>{d}</small></span></label>)}</div>
     </Section>}
+    <Section title="Files" white><div className="set-rows">
+      <SetRow label="Programs and scripts" hint={PROGRAMS.find(p => p.value === (f.programFiles ?? 'NotAllowed'))!.about}>{id => <Select id={id} value={f.programFiles ?? 'NotAllowed'} onChange={v => set({ programFiles: v as WorkspaceSettings['programFiles'] })} options={PROGRAMS} />}</SetRow>
+    </div>
+      <p className="small muted s-flat">Every file is checked before anyone else can open it, and dangerous ones are erased. Source code can always be shared.</p>
+      {space && <SpaceUsed used={space.used} quota={space.quota} />}</Section>
     <Section title="Festival themes" white><div className="set-rows">
       <SwitchRow title="Show festival themes" desc="The header changes on Diwali, Onam, Pongal and more, based on each office's state. Status colours never change." checked={f.festivalThemesEnabled} onChange={v => set({ festivalThemesEnabled: v })} />
       <SwitchRow title="Let people turn themes off for themselves" checked={f.allowThemeOptOut} onChange={v => set({ allowThemeOptOut: v })} />

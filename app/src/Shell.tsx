@@ -35,6 +35,7 @@ const needs = (to: string, lead: boolean): string[] => {
     case '/messages': return ['/conversations']
     case '/report': return [`/reports/weekly?weekStart=${week}`]
     case '/notifications': return ['/notifications']
+    case '/files': return ['/files?', '/files/space', '/projects']
     case '/org': return ['/teams']
     case '/settings': return ['/workspace', '/teams', '/offices']
     default: return []
@@ -45,7 +46,7 @@ const useAhead = () => { const lead = runsTeam(useAuth().me); return (to: string
 const useTabs = () => { const { me } = useAuth(); return TABS.filter(t => t.to !== '/report' || can(me, 'report.see')) }
 
 /** Inside one project (its list or board) the menu shows Projects, where its back link leads. */
-const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
+const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board|files)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
 const lit = (path: string, t: (typeof TABS)[number]) => (t.end ? path === t.to : path === t.to || path.startsWith(t.to + '/')) || !!t.also?.some(x => path.startsWith(x))
 
 interface SearchResults {
@@ -148,7 +149,7 @@ function usePlaces() {
   const { status: ai, on: aiOn } = useAi()
   return [
     ...(ai?.available && (aiOn || can(me, 'workspace.settings')) ? [{ to: '/assistant', label: 'AI agents', icon: 'spark' }] : []),
-    { to: '/leave', label: 'Leave & time off', icon: 'leave' }, { to: '/holidays', label: 'Holidays & festivals', icon: 'sun' },
+    { to: '/files', label: 'Files', icon: 'clip' }, { to: '/leave', label: 'Leave & time off', icon: 'leave' }, { to: '/holidays', label: 'Holidays & festivals', icon: 'sun' },
     ...(isGuest(me) ? [] : [{ to: '/org', label: 'Org chart', icon: 'org' }]), { to: '/notifications', label: 'Notifications', icon: 'bell' },
     { to: '/settings', label: 'Settings', icon: 'settings' }, { to: '/help', label: 'Help & support', icon: 'help' },
     ...(me?.isPlatformAdmin ? [{ to: '/admin', label: 'Owner admin panel', icon: 'shield' }] : []),
