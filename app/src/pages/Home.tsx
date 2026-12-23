@@ -57,7 +57,7 @@ export default function Home() {
           {d.overdueCount || !lateProjects ? <Stat tone="coral" to="/tasks?overdue=1" label="Late tasks" value={d.overdueCount} note={d.overdueCount ? `Oldest by ${d.oldestOverdueDays} day${d.oldestOverdueDays === 1 ? '' : 's'}${lateProjects ? `, ${lateProjects} project${lateProjects === 1 ? '' : 's'} late` : ''}` : 'Everything is on time'} />
             : <Stat tone="coral" to="/projects?show=late" label="Late projects" value={lateProjects} note="No single task is late" />}
           <Stat tone="yellow" to="/tasks?dueThisWeek=1" label="Due this week" value={d.dueThisWeek} note={d.nextDue ? (d.nextDue === d.today ? 'Next one is today' : `Next on ${shortDay(d.nextDue)}`) : 'Nothing more due'} />
-          <Stat tone="lavender" to={lead ? '/time?tab=team' : '/time'} label="Hours logged" value={h(d.hours)} bar={pct} note={`of ${h(d.capacity)}`} />
+          <Stat tone="lavender" to={lead ? '/time?tab=team' : '/time'} label="Hours" value={h(d.hours)} bar={pct} note={`of ${h(d.capacity)}`} />
           <Stat tone="mint" to="/tasks?status=Done" label="Done this week" value={d.done} note={d.doneDiff === 0 ? 'Same as last week' : `${Math.abs(d.doneDiff)} ${d.doneDiff > 0 ? 'more' : 'fewer'} than last week`} />
         </section>}
 

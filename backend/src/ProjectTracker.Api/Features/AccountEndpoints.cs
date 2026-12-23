@@ -1,3 +1,4 @@
+using ProjectTracker.Api.Services.Files;
 using System.IO.Compression;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -222,13 +223,13 @@ public static class AccountEndpoints
             return Results.NoContent();
         }).RequireRateLimiting("heavy");
 
-        g.MapGet("/workspace/export", async (HttpContext http, CurrentMember me, AppDbContext db, IFieldCipher cipher, IBlobStore blobs, Audit audit, TimeProvider clock, CancellationToken ct) =>
+        g.MapGet("/workspace/export", async (HttpContext http, CurrentMember me, AppDbContext db, IFieldCipher cipher, FileVault vault, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
             if (!IsOwner(me)) return OwnersOnly();
             audit.Log(me.UserId, "workspace.exported", "Workspace", me.WorkspaceId);
             await db.SaveChangesAsync(ct);
             var name = $"workspace-{WorkCalendar.Today(me.Workspace!, clock):yyyy-MM-dd}.zip";
-            return Results.Stream(async stream => await WorkspaceExport.WriteAsync(stream, me, db, cipher, blobs, ct), "application/zip", name);
+            return Results.Stream(async stream => await WorkspaceExport.WriteAsync(stream, me, db, cipher, vault, ct), "application/zip", name);
         }).RequireRateLimiting("heavy");
     }
 
@@ -264,14 +265,14 @@ public static class WorkspaceExport
         public override void SetLength(long value) => throw new NotSupportedException();
     }
 
-    public static async Task WriteAsync(Stream to, CurrentMember me, AppDbContext db, IFieldCipher cipher, IBlobStore blobs, CancellationToken ct)
+    public static async Task WriteAsync(Stream to, CurrentMember me, AppDbContext db, IFieldCipher cipher, FileVault vault, CancellationToken ct)
     {
         var patient = new Patient(to);
-        await FillAsync(patient, me, db, cipher, blobs, ct);
+        await FillAsync(patient, me, db, cipher, vault, ct);
         await patient.FlushAsync(ct);
     }
 
-    private static async Task FillAsync(Stream to, CurrentMember me, AppDbContext db, IFieldCipher cipher, IBlobStore blobs, CancellationToken ct)
+    private static async Task FillAsync(Stream to, CurrentMember me, AppDbContext db, IFieldCipher cipher, FileVault vault, CancellationToken ct)
     {
         await using var zip = await ZipArchive.CreateAsync(to, ZipArchiveMode.Create, leaveOpen: true, Encoding.UTF8, ct);
         var ws = me.WorkspaceId;
@@ -293,7 +294,7 @@ public static class WorkspaceExport
             Everything in {me.Workspace!.Name}, downloaded by {Who(me.Id)}.
 
             The .csv files open in Excel and Google Sheets.
-            Messages and files: only from chats that {Who(me.Id)} is in. Private chats between other people are not included.
+            Messages, and files in chats: only from chats that {Who(me.Id)} is in. Private chats between other people are not included.
             Files locked with a password are still locked, and need that password in Project Tracker to open.
             Reasons people gave for time off are not included.
             """);
@@ -316,13 +317,16 @@ public static class WorkspaceExport
         var mine = names.Keys.ToList();
         async IAsyncEnumerable<string[]> Messages() { await foreach (var m in db.Messages.AsNoTracking().Where(m => mine.Contains(m.ConversationId) && m.DeletedAt == null).OrderBy(m => m.CreatedAt).AsAsyncEnumerable()) yield return [names[m.ConversationId], Who(m.AuthorMemberId), At(m.CreatedAt), await cipher.DecryptAsync(ws, m.BodyCipher, ct)]; }
         await Sheet("messages", "Chat,Person,When,Message", Messages());
-        foreach (var a in await db.Attachments.AsNoTracking().Where(a => mine.Contains(a.ConversationId) && a.MessageId != null && a.Size > 0).OrderBy(a => a.CreatedAt).ToListAsync(ct))
+        var parts = (await db.FileParts.AsNoTracking().ToListAsync(ct)).ToLookup(p => p.AttachmentId);
+        foreach (var a in await db.Attachments.AsNoTracking().Where(a => (a.TaskId != null ? db.Tasks.Any(t => t.Id == a.TaskId) : a.ConversationId != null && mine.Contains(a.ConversationId.Value) && a.MessageId != null)
+            && a.Size > 0 && (a.State == FileState.Ready || a.State == FileState.Careful)).OrderBy(a => a.CreatedAt).ToListAsync(ct))
         {
-            if (await blobs.GetAsync(FileEndpoints.BlobName(a), ct) is not { } box) continue;
+            await using var plain = await vault.OpenAsync(a, [.. parts[a.Id]], ct);
+            if (plain is null) continue;
             var file = await cipher.DecryptAsync(ws, a.NameCipher, ct);
             // Our own id in front keeps two files with one name apart, and nothing a name contains can lead out of the folder.
             await using var e = await zip.CreateEntry($"files/{a.Id.ToString("N")[..8]}-{FileEndpoints.CleanName(file)}{(a.Protected ? ".locked" : "")}", CompressionLevel.NoCompression).OpenAsync(ct);
-            await e.WriteAsync(await cipher.DecryptBytesAsync(ws, box, ct), ct);
+            await plain.CopyToAsync(e, ct);
         }
     }
 }

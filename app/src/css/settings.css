@@ -359,3 +359,5 @@
 .ac-rules { display: flex; flex-direction: column; } .ac-rules > div { display: flex; flex-direction: column; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); } .ac-rules > :last-child { border-bottom: 0; }
 .ac-rule { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } .ac-save { display: flex; gap: 10px; min-height: 48px; }
 @media (max-width: 760px) { .ac-two, .ac-rule { grid-template-columns: minmax(0, 1fr); } }
+/* A low window: the words stay whole, the sample tiles step aside. */
+@media (max-height: 700px) and (min-width: 1001px) { .auth-demo { display: none; } .auth-side { justify-content: space-between; } }
