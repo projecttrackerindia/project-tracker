@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Prepares one-press Google Meet calls: gives the new app a Google client and switches the Meet API on.
-# It reuses the client the earlier site already has; without one it takes the Secret Manager secrets
-# meet-client-id and meet-client-secret. Their values are never printed. Safe to run again.
+# It takes the Secret Manager secrets meet-client-id and meet-client-secret; without them it reuses the client the
+# earlier site has. Their values are never printed. Safe to run again.
 #
 #   In Google Cloud Shell, after go-live.sh:   PROJECT_ID=your-project-id ./deploy/side-by-side/google-meet.sh
 #   Then follow google-meet.md (next to this file) for the clicks in Google's console.

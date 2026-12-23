@@ -55,17 +55,17 @@ extras() { # KEY=VALUE lines on standard input replace those keys in api.env; no
   done
 }
 
-meet() { # the Google client for calls: the earlier site's own, else KEY=VALUE lines on standard input. Only the client's public number is printed.
-  local id secret line prefix
-  for prefix in GoogleCalendar__ Auth__Google__; do
-    id=$(bare "$(get "${prefix}ClientId")"); secret=$(bare "$(get "${prefix}ClientSecret")")
-    [ -z "$id" ] || [ -z "$secret" ] || { echo "Using the earlier site's Google client."; break; }
-    id=; secret=
-  done
-  if [ -z "$id" ]; then
-    while IFS= read -r line; do case "$line" in Google__ClientId=?*) id=$(bare "${line#*=}");; Google__ClientSecret=?*) secret=$(bare "${line#*=}");; esac; done
-    [ -n "$id" ] && [ -n "$secret" ] || { echo "No Google client on the earlier site or in Secret Manager. See google-meet.md." >&2; exit 1; }
-    echo "Using the Google client from Secret Manager."
+meet() { # the Google client for calls: KEY=VALUE lines on standard input (from Secret Manager), else the earlier site's own. Only the client's public number is printed.
+  local id= secret= line prefix
+  while IFS= read -r line; do case "$line" in Google__ClientId=?*) id=$(bare "${line#*=}");; Google__ClientSecret=?*) secret=$(bare "${line#*=}");; esac; done
+  if [ -n "$id" ] && [ -n "$secret" ]; then echo "Using the Google client from Secret Manager."
+  else
+    for prefix in GoogleCalendar__ Auth__Google__; do
+      id=$(bare "$(get "${prefix}ClientId")"); secret=$(bare "$(get "${prefix}ClientSecret")")
+      [ -z "$id" ] || [ -z "$secret" ] || { echo "Using the earlier site's Google client."; break; }
+      id=; secret=
+    done
+    [ -n "$id" ] || { echo "No Google client in Secret Manager or on the earlier site. See google-meet.md." >&2; exit 1; }
   fi
   [[ "$id" =~ ^([0-9]+)-([a-z0-9]+)\.apps\.googleusercontent\.com$ ]] || { echo "That Google client ID doesn't look right, so nothing was changed." >&2; exit 1; }
   echo "CLIENT ${BASH_REMATCH[1]} ${BASH_REMATCH[2]: -6}"
