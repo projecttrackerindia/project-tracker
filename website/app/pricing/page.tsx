@@ -88,7 +88,7 @@ export default function Pricing() {
             <div className="head center"><span className="kicker">Billing questions</span><h2>Pricing FAQ</h2></div>
             <Faq items={[
               ['Who counts as a person?', 'Anyone who can sign in to your workspace. People you remove stop counting from the next billing cycle, and their past hours and tasks stay.'],
-              ['Is GST included?', 'No. Prices are shown before 18% GST, which is added at checkout. Add your GSTIN to get a GST invoice and claim input tax credit.'],
+              ['Is GST included?', 'No. Prices are shown before 18% GST, which is added at checkout. Add your GSTIN in Plan and billing, and write to support@projecttracker.in for your GST invoice.'],
               ['How do we pay?', 'Inside the app, under Settings, Plan & billing: UPI, card or net banking on Razorpay\'s secure page. Card and UPI details never reach us. Enterprise customers can pay against a purchase order.'],
               ['Can we try the paid features first?', `Yes. Write to ${SITE.supportEmail} and we will turn on the plan for your workspace so your team can try it before you pay.`],
               ['Can we switch plans later?', 'Yes, any time. Upgrades apply straight away and you pay the difference for the rest of the period. Downgrades apply at the next renewal.'],

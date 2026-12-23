@@ -13,7 +13,7 @@ const LAYERS: [string, string, string, string][] = [
   ['Password-locked files', 'AES-256-GCM in the sender\'s browser. We never receive the password and cannot open the file', 'Quantum-safe', 'mint'],
   ['Messages, files, comments, leave reasons', 'AES-256-GCM with a separate key for each company, bound to that company', 'Quantum-safe', 'mint'],
   ['Company encryption keys', 'Locked by a master key in a hardware security module (Google Cloud KMS), rotated every 90 days', 'Quantum-safe', 'mint'],
-  ['Database and nightly backups', 'AES-256 disk encryption, kept in India for 7 days, restorable to any second', 'Quantum-safe', 'mint'],
+  ['Database and backups', 'AES-256 disk encryption. A backup every 6 hours, kept in India for 30 days', 'Quantum-safe', 'mint'],
   ['Sign-in sessions', 'One-time email codes, 15-minute tokens, refresh tokens that rotate on every use', 'Quantum-safe', 'mint'],
   ['Website certificate', 'RSA, the only kind browsers and Google support today. It can\'t be broken later from recorded traffic.', 'Upgrading when available', 'yellow'],
 ]
