@@ -1,0 +1,3 @@
+select 'stage plans', "Status", count(*), count(*) filter (where "CompletedAt" > now() - interval '7 days') as done_this_week, count(*) filter (where "DueDate" - "StartDate" > 21) as longer_than_3_weeks from "Tasks" where "Title" = 'Project stages' group by 2 order by 2;
+select 'others', "Status", count(*), count(*) filter (where "CompletedAt" > now() - interval '7 days'), count(*) filter (where "DueDate" - "StartDate" > 21) from "Tasks" where "Title" <> 'Project stages' group by 2 order by 2;
+select 'done days', "CompletedAt"::date, count(*) from "Tasks" where "CompletedAt" > now() - interval '30 days' group by 2 order by 2;
