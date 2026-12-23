@@ -5,6 +5,7 @@ import { TaskHelper, useAi, type Help } from '../ai'
 import { DatePicker, Dot, Menu, NumberField, Segmented, Select, useConfirm } from '../controls'
 import { addDays, ago, changed, dueLabel, firstName, fmtDate, hrs, isLead, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { Page } from '../Shell'
+import { Face } from '../presence'
 import type { Priority, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
 import { Avatar, Empty, ErrorState, Field, Icon, Modal, Pill, Section } from '../ui'
 import { inOrder, STATUS_OPTIONS, STATUSES, useAssignees } from './Tasks'
@@ -96,7 +97,7 @@ function TaskPage({ id }: { id: string }) {
             <dl>
               <Prop name="Status">{id => can ? <Select id={id} small value={t.status} onChange={v => setStatus(v as TaskStatus)} options={STATUS_OPTIONS} /> : <><span className={`st-dot ${t.status}`} />{STATUS_LABEL[t.status]}</>}</Prop>
               <Prop name="Assignee">{id => can ? <Select id={id} small value={t.assigneeMemberId ?? ''} options={people} onChange={v => update(v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })} />
-                : who ? <><Avatar name={who.name} color={who.avatarColor} size={24} />{who.name}</> : 'No one yet'}</Prop>
+                : who ? <><Face id={who.id} name={who.name} color={who.avatarColor} size={24} />{who.name}</> : 'No one yet'}</Prop>
               <Prop name="Priority" plain>{() => can ? <Segmented<Priority> label="Priority" value={t.priority} onChange={priority => update({ priority }, { priority })} options={[{ value: 'Low', label: 'Low' }, { value: 'Normal', label: 'Normal' }, { value: 'High', label: 'High' }]} /> : t.priority}</Prop>
               <Prop name="Start date">{id => can ? <DatePicker id={id} small value={t.startDate ?? ''} onChange={s => { const late = s && t.dueDate && t.dueDate < s ? { dueDate: s } : {}; update(s ? { startDate: s, ...late } : { clearStartDate: true }, { startDate: s || null, ...late }) }} /> : fmtDate(t.startDate)}</Prop>
               <Prop name="Due date">{id => can ? <DatePicker id={id} small value={t.dueDate ?? ''} min={t.startDate ?? undefined} from={t.startDate ?? undefined} onChange={v => update(v ? { dueDate: v } : { clearDueDate: true }, { dueDate: v || null })} /> : t.dueDate ? fmtDate(t.dueDate) : 'No date'}</Prop>

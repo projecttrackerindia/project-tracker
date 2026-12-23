@@ -24,7 +24,7 @@ public record MessageDto(Guid Id, Guid ConversationId, Guid AuthorMemberId, stri
     string? Sticker, string? CallUrl, AttachmentDto[] Attachments, ReactionDto[] Reactions, DateTimeOffset? EditedAt);
 
 /// <summary>Live chat updates. Clients join only conversations they belong to; sending still goes through the REST API.</summary>
-public sealed class ChatHub(AppDbContext db, TenantContext tenant) : Hub
+public sealed partial class ChatHub(AppDbContext db, TenantContext tenant) : Hub
 {
     /// <summary>"Priya is typing". Only for the conversation this connection was let into; nothing is stored.</summary>
     public Task Typing(Guid conversationId) =>
@@ -223,6 +223,8 @@ public static partial class PeopleEndpoints
             if (before is { } b) q = q.Where(m => m.CreatedAt < b);
             var msgs = (await q.OrderByDescending(m => m.CreatedAt).Take(50).ToListAsync(ct)).OrderBy(m => m.CreatedAt).ToList();
             cm.LastReadAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync(ct);
+            // Reading the chat also reads the bell's notes about it.
+            await db.Notifications.Where(n => n.RecipientMemberId == me.Id && n.ReadAt == null && n.Link == $"/messages?c={id}").ExecuteUpdateAsync(s => s.SetProperty(n => n.ReadAt, DateTimeOffset.UtcNow), ct);
             return Results.Ok(await ToDtos(msgs, db, cipher, ct));
         });
 

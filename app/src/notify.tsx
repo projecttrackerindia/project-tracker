@@ -1,0 +1,244 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { HubConnection } from '@microsoft/signalr'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { del, get, post } from './api'
+import { Popover } from './controls'
+import { ago, beforeSignOut, useData, useToast } from './lib'
+import { deviceId } from './presence'
+import type { Notification as Note } from './types'
+import { Icon } from './ui'
+
+/* Alerts: the bell, desktop notifications, sounds and the unread badge. */
+
+export type Kind = 'messages' | 'mentions' | 'calls' | 'tasks' | 'time' | 'leave' | 'other'
+export type Sound = 'message' | 'mention' | 'task' | 'success' | 'ring'
+interface Alert { note: { id: string; kind: string; group: Kind; title: string; body: string; link: string; tag: string }; quiet: boolean; desktop: boolean; mute: boolean }
+
+/* ---------------- Choices for this computer ---------------- */
+export interface Here { sound: 'off' | 'soft' | 'normal'; silent: Kind[]; desktop: boolean }
+const KEY = 'pt:alerts'
+const DEFAULT: Here = { sound: 'normal', silent: [], desktop: true }
+let here: Here = (() => { try { return { ...DEFAULT, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return DEFAULT } })()
+const subs = new Set<() => void>()
+const ping = () => subs.forEach(f => f())
+export function setHere(p: Partial<Here>) { here = { ...here, ...p }; try { localStorage.setItem(KEY, JSON.stringify(here)) } catch { /* for this visit only */ } ping() }
+addEventListener('storage', e => { if (e.key === KEY && e.newValue) { try { here = { ...DEFAULT, ...JSON.parse(e.newValue) } } catch { /* keep what we have */ } ping() } })
+const listen = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
+export const useHere = () => useSyncExternalStore(listen, () => here)
+
+/* ---------------- Sound ---------------- */
+let audio: AudioContext | null = null
+const loaded = new Map<Sound, Promise<AudioBuffer>>()
+const buffer = (s: Sound) => {
+  let b = loaded.get(s)
+  if (!b) { b = fetch(`/sounds/${s}.mp3`).then(r => r.arrayBuffer()).then(d => audio!.decodeAudioData(d)); b.catch(() => loaded.delete(s)); loaded.set(s, b) }
+  return b
+}
+/** Browsers allow sound only after someone has used the page. */
+const unlock = () => { if (!audio) { try { audio = new AudioContext() } catch { return } void buffer('message') } if (audio.state === 'suspended') void audio.resume() }
+addEventListener('pointerdown', unlock, { passive: true }); addEventListener('keydown', unlock)
+const canPlay = () => audio?.state === 'running'
+
+export async function play(s: Sound, volume = here.sound, loop = false): Promise<() => void> {
+  if (volume === 'off' || !canPlay()) return () => {}
+  try {
+    const b = await buffer(s), src = audio!.createBufferSource(), gain = audio!.createGain()
+    gain.gain.value = volume === 'soft' ? .3 : .8
+    src.buffer = b; src.loop = loop; src.connect(gain).connect(audio!.destination); src.start()
+    dispatchEvent(new CustomEvent('pt:played', { detail: s }))
+    return () => { const t = audio!.currentTime; gain.gain.setTargetAtTime(0, t, .04); src.stop(t + .25) }
+  } catch { return () => {} }
+}
+export const soundFor = (group: Kind, kind = ''): Sound => (/approved$|^done$|^back$/.test(kind) ? 'success' : group === 'calls' ? 'ring' : group === 'messages' ? 'message' : group === 'mentions' ? 'mention' : 'task')
+
+let stopRing: (() => void) | null = null
+const hush = () => { stopRing?.(); stopRing = null }
+async function ring() { hush(); const stop = await play('ring', here.sound, true); stopRing = stop; setTimeout(() => { if (stopRing === stop) hush() }, 24_000) }
+
+/** One sound per burst, across tabs. */
+function chime(a: Alert) {
+  if (a.mute || here.sound === 'off' || here.silent.includes(a.note.group)) return
+  if (a.note.group === 'calls') { void ring(); return }
+  try { if (Date.now() - Number(localStorage.getItem('pt:sound-at') ?? 0) < 2500) return; localStorage.setItem('pt:sound-at', String(Date.now())) } catch { /* no storage: plays anyway */ }
+  void play(soundFor(a.note.group, a.note.kind))
+}
+
+/* ---------------- Desktop ---------------- */
+export type Permission = 'unsupported' | 'install' | 'default' | 'granted' | 'denied'
+export function permission(): Permission {
+  if ('Notification' in window && 'serviceWorker' in navigator) return Notification.permission
+  // iPhones and iPads allow notifications only for an app on the Home Screen.
+  return /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches ? 'install' : 'unsupported'
+}
+export function usePermission() {
+  const [p, setP] = useState(permission)
+  useEffect(() => { const look = () => setP(permission()); addEventListener('pt:permission', look); addEventListener('focus', look); return () => { removeEventListener('pt:permission', look); removeEventListener('focus', look) } }, [])
+  return p
+}
+const worker = async () => { await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }); return navigator.serviceWorker.ready }
+const raw = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+
+/** Lets the server reach this browser while the app is closed. Without it, notifications still work while a tab is open. */
+async function subscribe() {
+  const reg = await worker()
+  if (!reg.pushManager) return
+  const { key } = await get<{ key: string }>('/push/key'), want = raw(key)
+  let sub = await reg.pushManager.getSubscription()
+  const old = sub?.options.applicationServerKey
+  if (sub && old && String(new Uint8Array(old)) !== String(want)) { await sub.unsubscribe(); sub = null }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want })
+  const { endpoint, keys } = sub.toJSON()
+  await post('/push', { endpoint, p256dh: keys!.p256dh, auth: keys!.auth, device: deviceId() })
+}
+async function forget() {
+  if (permission() !== 'granted') return
+  await del(`/push/${deviceId()}`)
+  await (await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription())?.unsubscribe()
+}
+beforeSignOut.push(forget)
+
+/** Asks the browser. Call it only from a press. */
+export async function turnOn(): Promise<Permission> {
+  if (!('Notification' in window)) return permission()
+  const p = await Notification.requestPermission()
+  dispatchEvent(new Event('pt:permission'))
+  if (p === 'granted') { setHere({ desktop: true }); await worker(); subscribe().catch(() => {}) }
+  return p
+}
+export async function turnOff() { setHere({ desktop: false }); await forget().catch(() => {}) }
+
+async function show(n: Alert['note'], silent: boolean) {
+  if (permission() !== 'granted' || !here.desktop) return
+  const reg = await worker()
+  await reg.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, silent, requireInteraction: n.group === 'calls', icon: '/icon-192.png', data: { link: n.link } } as NotificationOptions)
+}
+/** True when it went the whole way through the browser's push service, false when only this page showed it. */
+export async function test() {
+  const { sent } = await post<{ sent: boolean }>('/push/test', { device: deviceId() }).catch(() => ({ sent: false }))
+  if (!sent) await show({ id: 'test', kind: 'test', group: 'other', title: 'Notifications work', body: "You'll hear from Project Tracker like this.", link: '/settings/emails', tag: 'test' }, true)
+  void play('message')
+  return sent
+}
+
+/* ---------------- One tab answers ---------------- */
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+/** Every tab hears an alert; the first to take its lock deals with it and the others see that it is taken. */
+async function claim(id: string, work: () => void | Promise<void>) {
+  if (!navigator.locks) { await work(); return }
+  await navigator.locks.request('pt-alert-' + id, { ifAvailable: true }, async lock => { if (!lock) return; await work(); await wait(5000) })
+}
+const looking = () => !document.hidden && document.hasFocus()
+/** The page this alert is about is open in front of the person. */
+const onIt = (link: string) => {
+  if (!looking()) return false
+  const to = new URL(link, location.origin)
+  return to.pathname === location.pathname && [...to.searchParams].every(([k, v]) => new URLSearchParams(location.search).get(k) === v)
+}
+
+const askedAt = () => { try { return Number(localStorage.getItem('pt:asked') ?? 0) } catch { return Date.now() } }
+/** Suggests desktop notifications at a moment they make sense. Never on opening the app, and rarely twice. */
+export const suggest = () => { if (permission() === 'default' && Date.now() - askedAt() > 45 * 86_400_000) dispatchEvent(new Event('pt:suggest')) }
+
+/** Mounted once, in the frame around every page. */
+export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes: number; chats: number }) {
+  const nav = useNavigate()
+  const loc = useLocation()
+  const [ask, setAsk] = useState(false)
+  const toast = useToast()
+  useBadge(notes, chats)
+
+  useEffect(() => {
+    if (!hub) return
+    const on = async (a: Alert) => {
+      dispatchEvent(new Event('pt:unread')); dispatchEvent(new Event('pt:alert'))
+      const here = onIt(a.note.link)
+      await wait(here ? 0 : looking() ? 60 : canPlay() ? 140 : 260)
+      await claim(a.note.id, async () => {
+        if (here) { if (a.note.group === 'calls' && !a.quiet) chime(a); await post(`/notifications/${a.note.id}/read`).catch(() => {}); dispatchEvent(new Event('pt:unread')); return }
+        if (a.quiet) return
+        chime(a)
+        if (a.desktop && !looking()) await show(a.note, canPlay() || a.mute).catch(() => {})
+        if (['messages', 'mentions', 'tasks', 'calls'].includes(a.note.group)) suggest()
+      })
+    }
+    hub.on('alert', on)
+    return () => hub.off('alert', on)
+  }, [hub])
+
+  useEffect(() => {
+    const open = (e: MessageEvent) => { if (e.data?.type === 'pt:open' && /^\/(?![/\\])/.test(e.data.link)) nav(e.data.link) }
+    const calls = 'BroadcastChannel' in window ? new BroadcastChannel('pt-calls') : null
+    if (calls) calls.onmessage = hush // answered or dismissed, here or in another tab
+    const want = () => setAsk(true)
+    navigator.serviceWorker?.addEventListener('message', open)
+    addEventListener('pt:call-answered', hush); addEventListener('pt:suggest', want)
+    // Kept fresh on each visit: browsers change these addresses now and then.
+    if (permission() === 'granted' && here.desktop) subscribe().catch(() => {})
+    return () => { hush(); calls?.close(); navigator.serviceWorker?.removeEventListener('message', open); removeEventListener('pt:call-answered', hush); removeEventListener('pt:suggest', want) }
+  }, [nav])
+
+  // On a phone it would lie over the message box, so it waits until the chat is closed.
+  if (!ask || loc.pathname === '/settings/emails' || (matchMedia('(max-width: 760px)').matches && loc.pathname === '/messages')) return null
+  const done = () => { setAsk(false); try { localStorage.setItem('pt:asked', String(Date.now())) } catch { /* may ask again next time */ } }
+  return <aside className="ask-card" aria-label="Desktop notifications"><span className="tile-icon lavender"><Icon name="bell" /></span>
+    <span><b>Know when someone needs you</b><small>Get a desktop notification for messages, tasks and calls. Quiet after work hours.</small></span>
+    <span className="ask-do"><button type="button" className="btn small" onClick={async () => { done(); const p = await turnOn(); if (p === 'granted') toast('Desktop notifications are on.'); else if (p === 'denied') toast('Your browser blocked them.', true, { label: 'How to allow', to: '/settings/emails' }) }}>Turn on</button>
+      <button type="button" className="btn small ghost" onClick={done}>Not now</button></span></aside>
+}
+
+/* ---------------- Unread count on the tab and the app's icon ---------------- */
+const icon = (dot: boolean) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7B4FE8"/><stop offset="1" stop-color="#B78CF7"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="url(#g)"/><path d="M19 33.5l9 8.5 16-18" fill="none" stroke="#fff" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/>${dot ? '<circle cx="49" cy="15" r="13" fill="#E5532D" stroke="#fff" stroke-width="4"/>' : ''}</svg>`
+function useBadge(notes: number, chats: number) {
+  useEffect(() => {
+    const title = document.querySelector('title')
+    // Pages set their own title whenever they like; the count goes back in front.
+    const fix = () => { const bare = document.title.replace(/^\(\d+\+?\) /, ''), want = notes ? `(${notes > 99 ? '99+' : notes}) ${bare}` : bare; if (document.title !== want) document.title = want }
+    fix()
+    const watch = new MutationObserver(fix)
+    if (title) watch.observe(title, { childList: true, characterData: true, subtree: true })
+    return () => watch.disconnect()
+  }, [notes])
+  const any = notes + chats > 0
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel=icon]')
+    if (link) link.href = any ? 'data:image/svg+xml,' + encodeURIComponent(icon(true)) : '/favicon.svg'
+    return () => { if (link) link.href = '/favicon.svg' }
+  }, [any])
+  useEffect(() => { if ('setAppBadge' in navigator) (notes ? navigator.setAppBadge(notes) : navigator.clearAppBadge()).catch(() => {}) }, [notes])
+}
+
+/* ---------------- The bell ---------------- */
+const LOOK: Record<Kind, [string, string]> = { messages: ['lavender', 'send'], mentions: ['lavender', 'chat'], calls: ['mint', 'chat'], tasks: ['yellow', 'list'], time: ['mint', 'clock'], leave: ['pink', 'leave'], other: ['sand', 'bell'] }
+const kindOf = (n: Note): Kind => (n.kind === 'call' || (n.kind === 'message' && n.title.includes(' started a call')) ? 'calls' : ['message', 'back'].includes(n.kind) ? 'messages' : ['mention', 'comment'].includes(n.kind) ? 'mentions'
+  : n.kind.includes('timesheet') ? 'time' : n.kind.includes('leave') ? 'leave' : ['assigned', 'done', 'project'].includes(n.kind) || n.kind.startsWith('task') ? 'tasks' : 'other')
+
+export function Bell({ unread }: { unread: number }) {
+  const [open, setOpen] = useState(false)
+  const btn = useRef<HTMLButtonElement>(null)
+  return <>
+    <button ref={btn} type="button" className={'icon-btn' + (open ? ' on' : '')} title="Notifications" aria-haspopup="dialog" aria-expanded={open} aria-label={unread ? `Notifications, ${unread} new` : 'Notifications'} onClick={() => setOpen(o => !o)}>
+      <Icon name="bell" />{unread > 0 && <span className="bell-n" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}</button>
+    {open && <Popover anchor={btn} onClose={() => setOpen(false)} width={400} align="end" className="bell-pop"><BellPanel onClose={() => setOpen(false)} /></Popover>}
+  </>
+}
+function BellPanel({ onClose }: { onClose: () => void }) {
+  const { data, setData, reload, error } = useData<{ unread: number; items: Note[] }>('/notifications')
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { box.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => { addEventListener('pt:alert', reload); return () => removeEventListener('pt:alert', reload) }, [reload])
+  const now = () => new Date().toISOString(), told = () => dispatchEvent(new Event('pt:unread'))
+  const read = (n: Note) => { if (n.readAt) return; setData(d => d && { unread: Math.max(0, d.unread - 1), items: d.items.map(x => (x.id === n.id ? { ...x, readAt: now() } : x)) }); post(`/notifications/${n.id}/read`).then(told, reload) }
+  const all = () => { setData(d => d && { unread: 0, items: d.items.map(x => ({ ...x, readAt: x.readAt ?? now() })) }); post('/notifications/read-all').then(told, reload) }
+  // What is new comes first, then the latest.
+  const items = [...(data?.items ?? [])].sort((a, b) => Number(!!a.readAt) - Number(!!b.readAt)).slice(0, 8)
+  return <div ref={box} className="bell" role="dialog" aria-label="Notifications" tabIndex={-1}>
+    <header><h2>Notifications</h2>{!!data?.unread && <button type="button" className="link-btn" onClick={all}>Mark all read</button>}
+      <Link to="/settings/emails" className="round-btn" aria-label="Notification settings" title="Notification settings" onClick={onClose}><Icon name="settings" size={17} /></Link></header>
+    <div className="bell-list">{!data ? error ? <p className="bell-none">{error.message}</p> : [0, 1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 52 }} />)
+      : !items.length ? <p className="bell-none"><b>Nothing here yet</b>Mentions, new tasks, approvals and leave show up here.</p>
+        : items.map(n => { const [tone, name] = LOOK[kindOf(n)]; return <div key={n.id} className={'bell-item' + (n.readAt ? '' : ' new')}>
+          <Link to={n.link || '/notifications'} onClick={() => { read(n); onClose() }}><span className={`tile-icon ${tone}`}><Icon name={name} size={17} /></span><span><b>{n.title}</b><small>{[n.body, ago(n.createdAt)].filter(Boolean).join(' · ')}</small></span></Link>
+          {!n.readAt && <button type="button" aria-label={`Mark as read: ${n.title}`} title="Mark as read" onClick={() => read(n)}><i /></button>}</div> })}</div>
+    <Link to="/notifications" className="btn ghost small" onClick={onClose}>See all notifications</Link>
+  </div>
+}

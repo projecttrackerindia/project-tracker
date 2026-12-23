@@ -5,6 +5,7 @@ import { h, useRemind } from '../hours'
 import { dueLabel, firstName, fmtDay, fmtRange, isAdmin, isLead, shortDay, useAction, useAuth, useData, useDirectory, weekNumber } from '../lib'
 import { useCreate } from '../popups'
 import { Page } from '../Shell'
+import { Face } from '../presence'
 import type { Dashboard, Project, Task } from '../types'
 import { Avatar, Bar, Empty, ErrorState, Icon, Pill, Section } from '../ui'
 import { Stat } from '../week'
@@ -79,7 +80,7 @@ export default function Home() {
           <div className="tm-list">
             {d.team.slice(0, ROWS).map(t => { const m = byId(t.memberId); return (
               <Link key={t.memberId} to={`/tasks?assignee=${t.memberId}`} className="tm-person">
-                <Avatar name={t.name} color={m?.avatarColor} size={36} />
+                <Face id={t.memberId} name={t.name} color={m?.avatarColor} size={36} />
                 <span className="tm-name"><b>{t.name}</b><small>{t.timerRunning && <span className="timer-live" title="Timer running"><span className="pulse" /></span>}<span>{t.working ?? 'Nothing in progress'}</span></small></span>
                 <span className="tm-person-h"><b>{h(t.hours)}</b><small>{t.overtime ? <span className="pill coral">Overtime</span> : `of ${h(t.expected)}`}</small></span>
               </Link>) })}

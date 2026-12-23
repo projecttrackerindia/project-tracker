@@ -5,7 +5,9 @@ import { get } from './api'
 import { useAi } from './ai'
 import { Menu, Popover } from './controls'
 import { firstName, isLead, useAuth, useData, useFestival } from './lib'
+import { Bell } from './notify'
 import { useCreate } from './popups'
+import { Face, MyStatus, PresenceDot } from './presence'
 import { Avatar, Icon, Loading, Logo } from './ui'
 
 /** The main menu. `also` lists other addresses that belong to the same place, so the right item stays lit. */
@@ -56,7 +58,7 @@ function Search() {
   const links = res ? [
     ...res.tasks.map(t => ({ to: `/tasks/${t.id}`, node: <><span style={{ width: 10, height: 10, borderRadius: 3, background: t.color }} /><span className="small muted">{t.key}</span>{t.title}</> })),
     ...res.projects.map(p => ({ to: `/tasks?project=${p.id}`, node: <><span style={{ width: 10, height: 10, borderRadius: 3, background: p.color }} />{p.name}</> })),
-    ...res.people.map(p => ({ to: `/tasks?assignee=${p.id}`, node: <><Avatar name={p.name} color={p.avatarColor} size={24} />{p.name}<span className="small muted">{p.title}</span></> })),
+    ...res.people.map(p => ({ to: `/tasks?assignee=${p.id}`, node: <><Face id={p.id} name={p.name} color={p.avatarColor} size={24} />{p.name}<span className="small muted">{p.title}</span></> })),
   ] : []
   const go = (to: string) => { setOpen(false); setQ(''); nav(to) }
 
@@ -136,6 +138,7 @@ function Person({ onPick, places }: { onPick: () => void; places: { to: string; 
   return <>
     <Link to="/settings/profile" role="menuitem" className="me-card" onClick={onPick}><Avatar name={me?.name} color={me?.avatarColor} size={40} />
       <span className="option-text"><b>{me?.name}</b><small>{me?.email}</small></span></Link>
+    <MyStatus onPick={onPick} />
     <div className="menu-line" />
     {places.map(p => <Link key={p.to} to={p.to} role="menuitem" onClick={onPick}><Icon name={p.icon} size={17} />{p.label}</Link>)}
     {workspaces.length > 1 && <><div className="menu-line" /><h4>Workspaces</h4>
@@ -152,7 +155,7 @@ function MeMenu() {
   const btn = useRef<HTMLButtonElement>(null)
   return <>
     <button ref={btn} className="me-btn" style={{ background: me?.avatarColor ?? 'var(--yellow)', border: 0, cursor: 'pointer' }}
-      aria-haspopup="menu" aria-expanded={open} aria-label="Your menu" onClick={() => setOpen(o => !o)}>{firstName(me?.name).slice(0, 2) || 'You'}</button>
+      aria-haspopup="menu" aria-expanded={open} aria-label="Your menu" onClick={() => setOpen(o => !o)}>{firstName(me?.name).slice(0, 2) || 'You'}<PresenceDot id={me?.memberId} quiet size={13} /></button>
     {open && <Popover anchor={btn} onClose={() => setOpen(false)} width={270} align="end"><div role="menu" aria-label="Your menu" className="menu"><Person places={places} onPick={() => setOpen(false)} /></div></Popover>}
   </>
 }
@@ -197,6 +200,8 @@ function TabBar({ chats }: { chats: number }) {
 // Loaded only on festival days, so it costs nothing the rest of the year.
 const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
 
+const LiveApp = lazy(() => import('./live-app'))
+
 /* ---------------- The frame around every page ---------------- */
 interface Frame { slot: HTMLElement | null; setChatting: (v: boolean) => void }
 const FrameCtx = createContext<Frame | null>(null)
@@ -232,7 +237,7 @@ export function Layout() {
               <Search />
               <Menu button={<><Icon name="plus" size={16} /><span>New</span></>} label="Create" className="new-btn" items={useNewItems()} />
               {assistant && <Link to="/assistant" className={'icon-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="Assistant" title="Assistant"><Icon name="spark" /></Link>}
-              <Link to="/notifications" className={'icon-btn' + (pathname === '/notifications' ? ' on' : '')} title="Notifications" aria-label={unread.notes ? `Notifications, ${unread.notes} new` : 'Notifications'}><Icon name="bell" />{unread.notes > 0 && <span className="dot" />}</Link>
+              <Bell unread={unread.notes} />
               <MeMenu />
             </div>
           </div>
@@ -245,6 +250,7 @@ export function Layout() {
       {pathname === '/' && <Announcement />}
       <Suspense fallback={<main id="main" className="main"><Loading rows={2} /></main>}><Outlet /></Suspense>
       <TabBar chats={unread.chats} />
+      <Suspense fallback={null}><LiveApp notes={unread.notes} chats={unread.chats} /></Suspense>
     </FrameCtx.Provider>
   )
 }
