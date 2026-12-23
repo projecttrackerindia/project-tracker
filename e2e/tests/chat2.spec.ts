@@ -46,7 +46,7 @@ test('a group: made, used, muted, changed and left', async ({ page, browser }) =
   await box.getByRole('button', { name: 'Add people' }).click()
   await expect(other.getByText('They will see earlier messages.')).toBeVisible()
   await other.getByRole('checkbox', { name: 'Meera Iyer' }).click(); await other.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(other.getByRole('dialog').getByText('Meera Iyer', { exact: true })).toBeVisible()
+  await expect(other.getByText('They will see earlier messages.')).toBeHidden(); await expect(other.getByRole('dialog').getByText('Meera Iyer', { exact: true })).toBeVisible()
   expect((await t.qa.call<any[]>('GET', '/conversations')).some(c => c.title === 'Diwali launch')).toBe(true)
 
   // Karan made it, so he may take people out: the chat closes on Arjun's page at once.
