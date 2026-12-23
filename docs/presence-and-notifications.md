@@ -62,6 +62,19 @@ updates, sound and desktop alerts without extra code.
 
 A sound plays once per burst (2.5 seconds) and in one tab. It never plays for your own actions or while you are in a call.
 
+## Sent, delivered, seen
+Each chat member has three marks, so one row says it for every message:
+
+- `LastDeliveredAt`: the app was open on some device, or fetched the chat. Every open page answers the `inbox` event.
+- `LastSeenAt`: it was on the screen of a window in use. Only moves forward; the time is when something new was first seen.
+- `LastReadAt`: private, for the unread count. "Mark as unread" sets it back without taking back what others saw.
+
+`Receipts` gathers marks for 300 ms, then saves and sends them together. In a group the tick changes once everyone has it, or has seen
+it; "Message info" names people. When someone has been back since for newer messages, the time says "Before".
+
+"Let others see when I've read messages" works both ways and is decided on the server: `LastSeenAt` doesn't move while it is off, and
+that person's pages are not told about others. A message carries a `ClientId`, so trying again never doubles it.
+
 ## Extras
 - **Tell me when they're back:** added. One row, used once, and only for what you could already see.
 - **Scheduled send:** left out. Quiet hours already keep a late message from disturbing anyone, which is most of the reason for it,

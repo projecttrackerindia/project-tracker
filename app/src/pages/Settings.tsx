@@ -55,7 +55,7 @@ export default function Settings() {
   const groups = GROUPS.map(([name, items]) => [name, items.filter(i => open(i) && (i.key !== 'assistant' || ai?.available))] as const)
   // Everything the sections show, fetched once on the way in, so moving between them is instant.
   const admin = isAdmin(me), guest = isGuest(me)
-  useEffect(() => { prefetch(['/workspace', '/me/emails', ...(guest ? [] : ['/teams', '/offices']), ...(admin ? ['/billing', '/roles'] : [])]) }, [admin, guest])
+  useEffect(() => { prefetch(['/workspace', '/me/emails', '/alerts', '/me/receipts', ...(guest ? [] : ['/teams', '/offices']), ...(admin ? ['/billing', '/roles'] : [])]) }, [admin, guest])
   const section = param ?? ''
   const item = GROUPS.flatMap(g => g[1]).find(i => i.key === section && !i.to)
   const body: Record<string, ReactNode> = {

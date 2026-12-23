@@ -77,6 +77,11 @@ Everything on a team-only project is also limited to people who can see it (othe
 | Edit or delete a message | Author | Author, while they can see the chat |
 | `POST /conversations/direct` | Any member | Any member; guests only with people they work with |
 | `POST /conversations/{id}/call` | People in the chat | The same, with Start calls |
+| `/conversations/{id}/receipts`, `/read`, `/unread` | new | People in the chat who still see its project |
+| `GET /messages/{id}/receipts` | new | Its author |
+| `GET /presence`, watch someone | Any member | Staff; guests only for people they work with |
+| `/presence/*`, `/alerts`, `/push`, `/me/emails`, `/me/receipts` | Own | Own |
+| `PUT /work-hours` | Admins | Workspace settings |
 | `/meet`, `/me`, `/me/profile`, `/me/export`, `/me/delete-request`, `/notifications` | Own | Own |
 | `GET /reports/weekly` | Any member | Open the weekly report |
 | `POST /reports/weekly/test` | Admins | Workspace settings |
