@@ -312,6 +312,7 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
                 ? await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a.Id).ExecuteDeleteAsync(ct)
                 : await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a.Id && x.Size > 0).ExecuteUpdateAsync(s => s.SetProperty(x => x.Size, 0), ct);
         }
+        n += await Erasure.RunDueAsync(scopes, clock, log, ct);
         if (n > 0) log.LogInformation("Retention removed {Count} old rows", n);
         return n;
     }

@@ -164,6 +164,7 @@ public static class PlatformEndpoints
             var w = await db.Workspaces.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (w is null) return Results.NotFound();
             w.SuspendedAt = null; w.SuspendedReason = "";
+            await db.Set<WorkspaceClosure>().IgnoreQueryFilters().Where(c => c.WorkspaceId == id).ExecuteDeleteAsync(ct); // and it won't be deleted
             Log(db, me, "platform.workspace_reopened", id, "");
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -188,7 +189,7 @@ public static class PlatformEndpoints
         g.MapGet("/users", async (string? q, AppDbContext db, CancellationToken ct) =>
         {
             var term = Validation.Clean(q, 100).ToLowerInvariant();
-            var users = await db.Users.AsNoTracking().Where(u => term == "" || u.Email.Contains(term) || u.Name.ToLower().Contains(term))
+            var users = await db.Users.AsNoTracking().Where(u => !u.Email.EndsWith(Erasure.Nobody) && (term == "" || u.Email.Contains(term) || u.Name.ToLower().Contains(term)))
                 .OrderByDescending(u => u.CreatedAt).Take(50).ToListAsync(ct);
             var ids = users.Select(u => u.Id).ToList();
             var spaces = (await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => ids.Contains(m.UserId) && m.Status != MemberStatus.Removed)
@@ -218,15 +219,26 @@ public static class PlatformEndpoints
             return Results.File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(sb.ToString())).ToArray(), "text/csv", $"payments-{DateTime.UtcNow:yyyy-MM-dd}.csv");
         }).RequireRateLimiting("heavy");
 
-        g.MapGet("/privacy-requests", async (AppDbContext db, CancellationToken ct) => Results.Ok(await db.DataRequests.AsNoTracking()
-            .Join(db.Users, r => r.UserId, u => u.Id, (r, u) => new { r.Id, r.Kind, r.CreatedAt, r.CompletedAt, u.Name, u.Email })
-            .OrderBy(r => r.CompletedAt != null).ThenBy(r => r.CreatedAt).Take(200).ToListAsync(ct)));
-        g.MapPost("/privacy-requests/{id:guid}/done", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        // The owner of each workspace answers. When they don't in time, it is approved from here, with the same days to change one's mind.
+        g.MapGet("/privacy-requests", async (AppDbContext db, CancellationToken ct) =>
         {
-            var r = await db.DataRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+            var rows = await (from r in db.DataRequests.AsNoTracking() join u in db.Users on r.UserId equals u.Id into us from u in us.DefaultIfEmpty()
+                orderby r.CompletedAt != null, r.CreatedAt select new { r.Id, r.UserId, r.Kind, r.CreatedAt, r.CompletedAt, Name = u == null ? "Deleted" : u.Name, Email = u == null ? "" : u.Email }).Take(200).ToListAsync(ct);
+            var ids = rows.Select(r => r.UserId).ToList();
+            var places = (await db.Set<ErasureRequest>().IgnoreQueryFilters().AsNoTracking().Where(e => ids.Contains(e.UserId) && e.DoneAt == null).ToListAsync(ct)).ToLookup(e => e.UserId);
+            return Results.Ok(rows.Select(r => new { r.Id, r.Kind, r.CreatedAt, r.CompletedAt, r.Name, r.Email, due = r.CreatedAt.AddDays(Erasure.AnswerDays),
+                waiting = places[r.UserId].Count(e => e.ApprovedAt == null), eraseAfter = places[r.UserId].Max(e => e.EraseAfter) }));
+        });
+        g.MapPost("/privacy-requests/{id:guid}/approve", async (Guid id, CurrentMember me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        {
+            var r = await db.DataRequests.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.CompletedAt == null, ct);
             if (r is null) return Results.NotFound();
-            r.CompletedAt ??= DateTimeOffset.UtcNow; r.Status = "Done";
-            Log(db, me, "platform.privacy_request_done", null, r.Kind, r.UserId);
+            var now = clock.GetUtcNow();
+            if (r.CreatedAt.AddDays(Erasure.AnswerDays - Erasure.GraceDays) > now) return Results.Problem($"The workspace's owner has until {r.CreatedAt.AddDays(Erasure.AnswerDays - Erasure.GraceDays).ToOffset(TimeSpan.FromMinutes(330)):d MMM} to answer.", statusCode: 409);
+            var n = await db.Set<ErasureRequest>().IgnoreQueryFilters().Where(e => e.UserId == r.UserId && e.DoneAt == null && e.ApprovedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(e => e.ApprovedAt, now).SetProperty(e => e.EraseAfter, now.AddDays(Erasure.GraceDays)), ct);
+            if (n == 0) return Results.Problem("Every workspace has answered already.", statusCode: 409);
+            Log(db, me, "platform.erasure_approved", null, $"{n} workspace{(n == 1 ? "" : "s")}", r.UserId);
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
@@ -265,9 +277,9 @@ public static class PlatformEndpoints
     private static IQueryable<PaymentRow> PaymentRows(AppDbContext db) =>
         from p in db.Payments.AsNoTracking()
         join s in db.Subscriptions on p.SubscriptionId equals s.Id
-        join w in db.Workspaces on p.WorkspaceId equals w.Id
+        join x in db.Workspaces on p.WorkspaceId equals x.Id into ws from w in ws.DefaultIfEmpty() // a deleted workspace leaves its payments
         orderby p.PaidAt descending
-        select new PaymentRow(p.ProviderPaymentId, p.PaidAt, p.AmountPaise, w.Id, w.Name, w.BillingName, w.BillingGstin, s.Plan, s.Period, s.Seats);
+        select new PaymentRow(p.ProviderPaymentId, p.PaidAt, p.AmountPaise, p.WorkspaceId, w == null ? "Deleted workspace" : w.Name, w == null ? "" : w.BillingName, w == null ? "" : w.BillingGstin, s.Plan, s.Period, s.Seats);
 
     /// <summary>Quoted, and never started by a character that a spreadsheet would run as a formula.</summary>
     private static string Cell(string v) => "\"" + (v.Length > 0 && "=+-@\t\r".Contains(v[0]) ? "'" + v : v).Replace("\"", "\"\"") + "\"";

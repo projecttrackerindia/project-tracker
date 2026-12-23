@@ -161,8 +161,11 @@ public static class InsightEndpoints
                 comments.Add(new { c.Id, c.TaskId, c.CreatedAt, body = await cipher.DecryptAsync(c.WorkspaceId, c.BodyCipher, ct) });
             var leave = new List<object>();
             foreach (var l in await db.LeaveRequests.AsNoTracking().Where(l => l.MemberId == me.Id).ToListAsync(ct))
-                leave.Add(new { l.Id, type = l.Type.ToString(), l.StartDate, l.EndDate, status = l.Status.ToString(),
+                leave.Add(new { l.Id, type = l.Type.ToString(), kind = LeaveBook.KindOf(l)?.ToString(), l.StartDate, l.EndDate, status = l.Status.ToString(),
                     reason = l.ReasonCipher is { } rc ? await cipher.DecryptAsync(l.WorkspaceId, rc, ct) : null });
+            var allowance = new List<object>();
+            foreach (var l in await db.Set<LeaveLine>().AsNoTracking().Where(l => l.MemberId == me.Id).OrderBy(l => l.CreatedAt).ToListAsync(ct))
+                allowance.Add(new { kind = l.Kind.ToString(), l.Year, l.Days, reason = l.Reason.ToString(), note = l.NoteCipher is { } n ? await cipher.DecryptAsync(l.WorkspaceId, n, ct) : null, l.CreatedAt });
             audit.Log(me.UserId, "privacy.exported", "User", me.UserId);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new
@@ -175,25 +178,16 @@ public static class InsightEndpoints
                 timeEntries = await db.TimeEntries.AsNoTracking().Where(e => e.MemberId == me.Id).OrderBy(e => e.Date)
                     .Select(e => new { e.Date, e.Minutes, e.Note, source = e.Source.ToString(), e.TaskId }).ToListAsync(ct),
                 timesheets = await db.Timesheets.AsNoTracking().Where(s => s.MemberId == me.Id).ToListAsync(ct),
-                leave, messages, comments, files,
                 chats = await db.ConversationMembers.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(c => c.MemberId == me.Id)
                     .Select(c => new { c.ConversationId, alerts = c.Alerts.ToString(), c.MutedUntil, groupAdmin = c.IsAdmin, c.LastReadAt }).ToListAsync(ct),
                 mentions = await db.MessageMentions.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(x => x.MemberId == me.Id).Select(x => new { x.MessageId, x.ConversationId }).ToListAsync(ct),
+                leave, leaveAllowance = allowance, messages, comments, files,
+                devices = (await Sessions.ListAsync(db, me.UserId, ct)).Select(x => new { x.Device, x.SignedInAt, x.LastUsedAt }),
                 notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).StillVisible(db, me.Id).ToListAsync(ct),
                 assistantUse = await db.AiUsage.AsNoTracking().Where(u => u.MemberId == me.Id).OrderBy(u => u.Day).Select(u => new { u.Day, u.Requests }).ToListAsync(ct),
                 consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),
                 activity = await db.AuditLogs.AsNoTracking().Where(a => a.ActorUserId == me.UserId && a.WorkspaceId == me.WorkspaceId).OrderByDescending(a => a.CreatedAt).Take(500).ToListAsync(ct),
             });
-        }).RequireRateLimiting("heavy");
-
-        g.MapPost("/me/delete-request", async (CurrentMember me, AppDbContext db, Notifier notify, Audit audit, CancellationToken ct) =>
-        {
-            db.DataRequests.Add(new DataRequest { UserId = me.UserId, Kind = "Erasure" });
-            foreach (var owner in await db.Members.Where(m => m.Role == MemberRole.Owner && m.Status == MemberStatus.Active && m.Id != me.Id).ToListAsync(ct))
-                await notify.NotifyAsync(owner.Id, "privacy", "A team member asked to delete their data", "Please act on it within 30 days.", "/settings", email: true, ct: ct);
-            audit.Log(me.UserId, "privacy.erasure_requested", "User", me.UserId);
-            await db.SaveChangesAsync(ct);
-            return Results.Accepted();
         }).RequireRateLimiting("heavy");
 
         g.MapGet("/audit", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>

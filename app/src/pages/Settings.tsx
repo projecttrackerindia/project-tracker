@@ -15,16 +15,18 @@ import type { Me, Member, Office, Role, Team, WorkspaceSettings } from '../types
 import { useSpace } from '../files/parts'
 import { above, AccessCard, roleOptions } from '../access'
 import type { Permission } from '../lib'
+import { CloseSection, DeleteAccountRow, DeletionRequests, DevicesSection, FormerPeople, LeaveRulesSection, RemoveModal } from './Account'
 import Billing from './Billing'
 import { SpaceUsed } from './Files'
 import { EmailSettings } from './Emails'
 import Roles from './Roles'
 import { Avatar, Bar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
-interface Item { key: string; label: string; icon: string; about: string; /** Shown to people whose role includes this. */ needs?: Permission | 'admin' | 'staff'; to?: string }
+interface Item { key: string; label: string; icon: string; about: string; /** Shown to people whose role includes this. */ needs?: Permission | 'admin' | 'staff' | 'owner'; to?: string }
 const GROUPS: [string, Item[]][] = [
   ['You', [
     { key: 'profile', label: 'Your profile', icon: 'user', about: 'Your name, mobile number and reminders.' },
+    { key: 'devices', label: 'Sign-in & devices', icon: 'shield', about: 'Your email address, and where you are signed in.' },
     { key: 'emails', label: 'Notifications & email', icon: 'bell', about: 'What reaches you, how, and when to stay quiet.' },
     { key: 'privacy', label: 'Privacy & your data', icon: 'lock', about: 'What we keep, and how to download or delete it.' },
   ]],
@@ -32,10 +34,12 @@ const GROUPS: [string, Item[]][] = [
     { key: 'workspace', label: 'General', icon: 'settings', about: 'Name, work days and who can see hours.', needs: 'workspace.settings' },
     { key: 'team', label: 'Team & hours', icon: 'org', about: "Everyone in the workspace, their role and weekly hours.", needs: 'staff' },
     { key: 'roles', label: 'Roles & permissions', icon: 'shield', about: 'What each role can do, and who can see projects.', needs: 'admin' },
+    { key: 'leave', label: 'Leave rules', icon: 'leave', about: 'Kinds of leave, days a year and what carries over.', needs: 'people.manage' },
     { key: 'offices', label: 'Teams & offices', icon: 'home', about: "Groups of people, and the offices that decide local holidays.", needs: 'places.manage' },
     { key: 'report', label: 'Weekly report & reminders', icon: 'chart', about: 'When the report and timesheet reminders go out.', needs: 'workspace.settings' },
     { key: 'assistant', label: 'AI agents', icon: 'spark', about: 'Turn it on or off, and see what it is sent.', needs: 'workspace.settings' },
     { key: 'billing', label: 'Plan & billing', icon: 'folder', about: 'Your plan, seats and payments.', needs: 'billing.manage' },
+    { key: 'close', label: 'Download & close', icon: 'archive', about: 'Take everything with you, or close the workspace.', needs: 'owner' },
   ]],
   ['People', [
     { key: 'org', label: 'Org chart', icon: 'org', about: 'Who reports to whom.', to: '/org', needs: 'staff' },
@@ -53,15 +57,15 @@ export default function Settings() {
   const { me } = useAuth()
   const { status: ai } = useAi()
   const small = usePhone()
-  const open = (i?: Item) => !i?.needs || (i.needs === 'admin' ? isAdmin(me) : i.needs === 'staff' ? !isGuest(me) : can(me, i.needs))
+  const open = (i?: Item) => !i?.needs || (i.needs === 'owner' ? me?.role === 'Owner' : i.needs === 'admin' ? isAdmin(me) : i.needs === 'staff' ? !isGuest(me) : can(me, i.needs))
   const groups = GROUPS.map(([name, items]) => [name, items.filter(i => open(i) && (i.key !== 'assistant' || ai?.available))] as const)
   // Everything the sections show, fetched once on the way in, so moving between them is instant.
   const admin = isAdmin(me), guest = isGuest(me)
-  useEffect(() => { prefetch(['/workspace', '/me/emails', '/alerts', '/me/receipts', ...(guest ? [] : ['/teams', '/offices']), ...(admin ? ['/billing', '/roles'] : [])]) }, [admin, guest])
+  useEffect(() => { prefetch(['/workspace', '/auth/sessions', '/me/delete-request', '/me/emails', '/alerts', '/me/receipts', ...(guest ? [] : ['/teams', '/offices']), ...(admin ? ['/billing', '/roles'] : [])]) }, [admin, guest])
   const section = param ?? ''
   const item = GROUPS.flatMap(g => g[1]).find(i => i.key === section && !i.to)
   const body: Record<string, ReactNode> = {
-    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, roles: <Roles />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />,
+    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, roles: <Roles />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, devices: <DevicesSection />, leave: <LeaveRulesSection />, close: <CloseSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />,
   }
   const menu = groups.map(([name, items]) => <div key={name} className="set-group"><h2>{name}</h2>
     {items.map(i => <NavLink key={i.key} to={i.to ?? `/settings/${i.key}`} className={!small && i.key === section ? 'on' : ''} aria-current={!small && i.key === section ? 'page' : undefined}>
@@ -218,8 +222,9 @@ function TeamSection() {
   const [show, setShow] = useParam('show')
   const [inviteOpen, setInviteOpen] = useState(false)
   const [edit, setEdit] = useState<Member | null>(null)
+  const [leaving, setLeaving] = useState<Member | null>(null)
   const { run, busy } = useAction()
-  const toast = useToast(), confirm = useConfirm()
+  const toast = useToast()
   const teamName = (m: Member) => teams?.find(t => t.id === m.teamId)?.name
   const waiting = members.filter(m => m.status === 'Invited').length
   const s = q.trim().toLowerCase()
@@ -228,10 +233,7 @@ function TeamSection() {
   if (!members.length) return <Loading rows={2} />
   const setRole = (m: Member, role: string) => run(async () => { await put(`/members/${m.id}`, { role }); reload() }, `${firstName(m.name)} is now ${role === 'Admin' ? 'an admin' : `a ${role.toLowerCase()}`}.`)
   const copy = (m: Member) => navigator.clipboard.writeText(`${location.origin}/sign-in?email=${encodeURIComponent(m.email)}`).then(() => toast('Link copied. Only they can use it: the code goes to their email.'), () => toast("Your browser didn't allow copying.", true))
-  const remove = async (m: Member) => {
-    if (await confirm({ title: `Remove ${m.name}?`, body: 'They lose access right away. Their hours and tasks stay, and the people who report to them move up to the next manager.', confirm: 'Remove', danger: true }))
-      run(async () => { await del(`/members/${m.id}`); setEdit(null); reload() }, 'Removed.')
-  }
+  const remove = (m: Member) => { setEdit(null); setLeaving(m) }
   const canRemove = (m: Member) => m.id !== me?.memberId && !above(m.role, me?.role)
   return <>
     <Section title={`${members.length} ${members.length === 1 ? 'person' : 'people'}`} white action={invites && <button className="btn small" onClick={() => setInviteOpen(true)}><Icon name="plus" size={14} />Invite</button>}>
@@ -251,6 +253,8 @@ function TeamSection() {
                 admin && canRemove(m) && { label: 'Remove', icon: 'trash', danger: true, onClick: () => remove(m) }]} /></>] }))} />}
       {more}
     </Section>
+    {admin && <FormerPeople onDone={reload} />}
+    {leaving && <RemoveModal member={leaving} onClose={() => setLeaving(null)} onDone={reload} />}
     {inviteOpen && <InviteModal teams={teams ?? []} offices={offices ?? []} onClose={() => setInviteOpen(false)} onDone={reload} />}
     {edit && <EditMemberModal member={edit} teams={teams ?? []} offices={offices ?? []} onClose={() => setEdit(null)} onDone={reload} onRemove={canRemove(edit) ? () => remove(edit) : undefined} />}
   </>
@@ -419,7 +423,7 @@ function ProfileForm({ m, me }: { m: Member; me: Me }) {
       <div className="profile-head"><Avatar name={v.name || me.name} color={me.avatarColor} size={60} /><span className="s-cut"><b className="s-cut">{v.name || me.name}</b><span className="small muted s-cut">{[m.title, me.role, me.workspaceName].filter(Boolean).join(' · ')}</span></span></div>
       <div className="set-rows">
         <SetRow label="Name" error={v.name.trim() ? undefined : 'Add your name.'}>{id => <input id={id} className="input" value={v.name} onChange={e => set({ name: e.target.value })} maxLength={120} autoComplete="name" />}</SetRow>
-        <SetRow label="Email" hint="Sign-in codes go here. It can't be changed.">{id => <input id={id} className="input" value={me.email} readOnly disabled />}</SetRow>
+        <SetRow label="Email" hint={<>Sign-in codes go here. <Link to="/settings/devices">Change it</Link></>}>{id => <input id={id} className="input" value={me.email} readOnly disabled />}</SetRow>
         <SetRow label="Mobile number" hint="With country code. Used only for WhatsApp reminders." error={lonely ? 'Add your number to get WhatsApp reminders.' : undefined}>{id => <input id={id} className="input" type="tel" value={v.phone} placeholder="+91 98765 43210" onChange={e => set({ phone: e.target.value })} autoComplete="tel" />}</SetRow>
       </div>
     </Section>
@@ -438,22 +442,18 @@ function PrivacySection() {
   const { run, busy } = useAction()
   const [audit, setAudit] = useState<{ id: number; action: string; at: string; detail: string; actorName?: string }[] | null>(null)
   const [open, setOpen] = useState(false)
-  const confirm = useConfirm()
-  const leave = async () => {
-    if (await confirm({ title: 'Delete your account?', body: "We'll remove your profile and personal details within 30 days and email you when it's done. Your company may keep work records like hours and tasks, without your name, where the law requires it.", confirm: 'Send delete request', cancel: 'Keep my account', danger: true }))
-      run(() => post('/me/delete-request'), "Request sent. We'll confirm by email within 30 days.")
-  }
   return <>
+    {me?.role === 'Owner' && <DeletionRequests />}
     <Section title="Your data" white><div className="set-rows">
       <div className="set-row act"><span><b>Download my data</b><small>Everything about you, in one file.</small></span><button className="btn small" disabled={busy} onClick={() => run(() => download('/me/export', 'my-data.json'), 'Your data is downloading.')} aria-label="Download my data"><Icon name="download" size={16} />Download</button></div>
       <div className="set-row act"><span><b>Correct something</b><small>Change it yourself, or ask an admin.</small></span><Link to="/settings/profile" className="btn small ghost">Your profile</Link></div>
-      <div className="set-row act"><span><b>Delete my account</b><small>We ask you to confirm first.</small></span><button className="btn small ghost remove" disabled={busy} onClick={leave}>Ask to delete</button></div>
+      <DeleteAccountRow />
     </div>
       <p className="small muted s-flat">Questions or complaints? Write to <a href="mailto:support@projecttracker.in">support@projecttracker.in</a>, or to the Grievance Officer named in our <Link to="/legal/privacy">Privacy policy</Link>.</p>
     </Section>
     <Section title="How we protect your data" white><ul className="promises">
       {[
-        ['shield', 'Stored in India', `Your data is stored in secure data centres in India, with daily encrypted backups.${ai?.enabled ? ' The assistant is on in your workspace: what it needs for an answer is processed outside India by Anthropic.' : ''}`],
+        ['shield', 'Stored in India', `Your data is stored in secure data centres in India, with encrypted backups that are deleted after 30 days.${ai?.enabled ? ' The assistant is on in your workspace: what it needs for an answer is processed outside India by Anthropic.' : ''}`],
         ['lock', 'Encrypted', 'Messages, files, comments and leave reasons are locked with a key made only for your workspace.'],
         ['user', 'No spying', 'We never record screens, typing, apps or location. Hours come only from what people log or the timer they start.'],
         ['check', 'Your rights (DPDP Act 2023)', 'Download everything about you, correct it, or ask us to delete it. We never sell data or use it for ads.'],

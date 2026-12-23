@@ -175,7 +175,7 @@ public static class PresenceEndpoints
             // Old ones are dropped, so nobody collects them without end.
             var extra = await db.Set<PushDevice>().Where(d => d.MemberId == me.Id).OrderByDescending(d => d.LastUsedAt).Skip(9).Select(d => d.Id).ToListAsync(ct);
             await db.Set<PushDevice>().Where(d => extra.Contains(d.Id)).ExecuteDeleteAsync(ct);
-            db.Add(new PushDevice { MemberId = me.Id, Device = req.Device, Endpoint = req.Endpoint, PublicKey = key, Auth = auth });
+            db.Add(new PushDevice { MemberId = me.Id, Device = req.Device, Endpoint = req.Endpoint, PublicKey = key, Auth = auth, SessionId = me.SessionId });
             try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { /* two tabs at the same moment: the other one saved it */ }
             return Results.NoContent();
         }).RequireRateLimiting("chat");

@@ -4,6 +4,7 @@ import { Page } from '../Shell'
 import { can, useAuth } from '../lib'
 import { SearchBox, useParam } from '../settings-ui'
 import { Empty, Icon, Logo, Section } from '../ui'
+import { ClosedNotice } from './Account'
 
 const FAQ: [string, [string, string][]][] = [
   ['Tasks and time', [
@@ -21,6 +22,7 @@ const FAQ: [string, [string, string][]][] = [
   ['Privacy and your account', [
     ['Can my manager see my screen?', 'No. Project Tracker never records screens, keystrokes, apps or location. It only knows what you log.'],
     ['How do I get my data out?', 'Open Settings, then Privacy & your data, and press Download. Admins can also export hours as CSV from Time.'],
+    ['How do I leave, or change my email address?', 'Settings, Sign-in & devices changes the address. Settings, Privacy & your data asks for your account to be deleted: an owner approves it, and 7 days later it is done.'],
     ['What does the assistant see?', 'Only what you can already see: projects, tasks, comments and names. Never chats, files or leave reasons. It is off until an owner or admin turns it on, because it is processed outside India by Anthropic.'],
     ['Does it work on my phone?', 'Yes. Open the same address in your phone browser. On Android and iPhone you can add it to your home screen.'],
   ]],
@@ -67,10 +69,10 @@ const PRIVACY: [string, ReactNode][] = [
   ['Who we are', <>[COMPANY LEGAL NAME], [REGISTERED ADDRESS]. We act as a Data Processor for your company (the Data Fiduciary) under India's Digital Personal Data Protection Act, 2023.</>],
   ['What we collect', <>Your name, work email, optional mobile number, the tasks, messages, files, hours and leave you add, and basic security logs (sign-ins, admin actions). We do not collect screenshots, keystrokes, app usage or location.</>],
   ['Why', <>Only to run the service your company signed up for: tracking projects and hours, sending the reports and reminders they set up, and keeping accounts secure. No ads, no selling data, no AI training on your content.</>],
-  ['Where and how it is kept', <>In secure data centres in India. Messages, files, comments and leave reasons are encrypted with a key unique to your workspace, held in Google Cloud KMS. Connections use TLS 1.3 with post-quantum key exchange where your browser supports it. Backups are encrypted and kept for [7] days. One optional feature sends data out of India: the assistant, described below. It is off unless an owner or admin of your workspace turns it on.</>],
+  ['Where and how it is kept', <>In secure data centres in India. Messages, files, comments and leave reasons are encrypted with a key unique to your workspace, held in Google Cloud KMS. Connections use TLS 1.3 with post-quantum key exchange where your browser supports it. Backups are encrypted and kept for 30 days. One optional feature sends data out of India: the assistant, described below. It is off unless an owner or admin of your workspace turns it on.</>],
   ['The assistant (optional)', <>If your workspace turns it on, what people type to the assistant and the projects, tasks, checklists, comments, names, job titles, time notes, hours and dates away needed to answer are sent to Anthropic, the company behind Claude, and processed outside India. It gets only what the person asking may already see. Chat messages, files, the type of leave and the reason for it, and the email addresses and phone numbers in people's profiles are not sent. Anthropic does not train its models on this data. It normally deletes it within 30 days, and keeps it longer if it suspects misuse or the law requires it. We do not store the questions or the answers, only how many requests each person made and their cost. The assistant only suggests: it makes no decisions about people and does not score them.</>],
-  ['How long', <>Sign-in codes: 1 day. Delivered email copies: 30 days. Read notifications: 90 days. Activity logs and counts of assistant use: 1 year. Work data: as long as your company keeps its workspace, then deleted within [30] days of closing it.</>],
-  ['Your rights', <>You can see and download your data (Privacy & your data → Download), correct it (Your profile), ask for erasure, withdraw consent, and nominate someone to act for you. WhatsApp reminders are opt-in and you can turn them off any time.</>],
+  ['How long', <>Sign-in codes: 1 day. Delivered email copies: 30 days. Read notifications: 90 days. Activity logs and counts of assistant use: 1 year. Work data: as long as your company keeps its workspace. When an owner closes it, it is locked for 30 days and then deleted; backups are gone 30 days after that. Amounts and dates of payments stay in our books.</>],
+  ['Your rights', <>You can see and download your data (Privacy & your data → Download), correct it (Your profile), ask for your account to be deleted, withdraw consent, and nominate someone to act for you. An owner of your workspace approves a deletion; 7 days later your personal details are erased and we email you. Work you did, and messages and files you sent, stay with your company under “Former member”. WhatsApp reminders are opt-in and you can turn them off any time.</>],
   ['Who else processes data', <>Google Cloud (hosting, in India), our email provider [EMAIL PROVIDER] (sending emails), Razorpay (payments for paid plans; card and UPI details go only to them), Meta WhatsApp Business (only if you opt in to reminders), Anthropic (only if your workspace turns on the assistant; processed outside India). Calls take place in Google Meet under Google&apos;s own terms. We only ask Google to make the meeting; Google isn&apos;t told your name or who is in the chat. If you connect your own Google account, we keep a permission that can only create meetings; you can remove it in any chat&apos;s details.</>],
   ['Grievance Officer', <>[NAME], support@projecttracker.in, [PHONE]. We reply within [7] days. If you are not satisfied, you may complain to the Data Protection Board of India.</>],
 ]
@@ -99,16 +101,16 @@ export function Legal() {
   </Page>
 }
 
-/** The whole workspace was paused by the people who run the product. */
+/** The whole workspace was paused by the people who run the product, or closed by its owner. */
 export function Paused() {
   const { me, workspaces, switchTo, signOut } = useAuth()
   const others = workspaces.filter(w => w.id !== me?.workspaceId)
   return <main id="main" className="s-notice"><div>
     <Logo size={48} />
-    <h1>{me?.workspaceName} is paused</h1>
-    <p>Nothing has been deleted. Write to us and we will help you get back in.</p>
-    <div className="notice-acts"><a className="btn" href="mailto:support@projecttracker.in?subject=Our%20workspace%20is%20paused"><Icon name="send" size={16} />Email support</a>
-      <button className="btn ghost" onClick={() => signOut()}>Sign out</button></div>
+    <ClosedNotice><h1>{me?.workspaceName} is paused</h1>
+      <p>Nothing has been deleted. Write to us and we will help you get back in.</p>
+      <div className="notice-acts"><a className="btn" href="mailto:support@projecttracker.in?subject=Our%20workspace%20is%20paused"><Icon name="send" size={16} />Email support</a></div></ClosedNotice>
+    <button className="btn ghost small" onClick={() => signOut()}>Sign out</button>
     {others.length > 0 && <div className="notice-others"><h2>Your other workspaces</h2>{others.map(w => <button key={w.id} type="button" onClick={() => switchTo(w.id)}><span className="s-cut">{w.name}</span><Icon name="right" size={16} /></button>)}</div>}
     <p className="small muted">support@projecttracker.in</p>
   </div></main>

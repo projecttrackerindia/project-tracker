@@ -250,3 +250,11 @@
 @media (max-width: 760px) { .hol-year[aria-busy='true'] { min-height: 760px; } .hol-year[aria-busy='true'] .hol-month { visibility: hidden; } }
 .cal-rest { justify-self: start; align-self: flex-start; }
 .cal-cards .cal-more { width: 100%; margin: 4px 0 0; height: 32px; text-align: center; }
+
+/* ---------- Leave balances and holiday lists ---------- */
+.lv-wide { grid-column: 1 / -1; min-width: 0; } .lv-wide:empty { display: none; }
+.lv-left { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.lv-left > div { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border-radius: 16px; background: var(--sand); min-width: 0; }
+.lv-left span { font-size: 13.5px; font-weight: 600; } .lv-left b { font: 800 30px/1 var(--display); font-variant-numeric: tabular-nums; } .lv-left b.bad { color: #b3261e; } .lv-left small { font-size: 13px; color: var(--muted); }
+.lv-lines { margin-top: 10px; }
+.hol-pick { list-style: none; margin: 0; padding: 0; } .hol-pick li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; border-bottom: 1px solid var(--line); } .hol-pick .pill { flex: none; }

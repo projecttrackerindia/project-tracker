@@ -13,7 +13,7 @@ public sealed record DigestSection(string Heading, string Color, IReadOnlyList<T
 /// bonus elsewhere. The small drawings are table cells too, so they show even where pictures are blocked. Nothing is loaded
 /// from the internet. Never put comments, messages, notes, leave reasons or task descriptions in an email.
 /// </summary>
-public static class EmailTemplates
+public static partial class EmailTemplates
 {
     private const string Font = "font-family:'Segoe UI',Arial,Helvetica,sans-serif;";
     private const string Support = "support@projecttracker.in";

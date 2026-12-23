@@ -33,6 +33,12 @@ async function refresh(): Promise<boolean> {
   return refreshing
 }
 
+/** A pass that is still good for a while, for the live connection: it ends with its pass and connects again. */
+export async function freshToken(): Promise<string> {
+  try { if (accessToken && JSON.parse(atob(accessToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000 < Date.now() + 30000) await refresh() } catch { /* the server decides */ }
+  return accessToken ?? ''
+}
+
 /** Restores a session from the refresh cookie after a page reload. Returns the session or null. */
 export async function tryRestoreSession<T>(): Promise<T | null> { return (await refresh()) ? (lastSession as T) : null }
 

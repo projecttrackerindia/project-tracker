@@ -268,6 +268,8 @@ public class LeaveRequest : ITenantOwned
     public Guid WorkspaceId { get; set; }
     public Guid MemberId { get; set; }
     public LeaveType Type { get; set; }
+    /// <summary>Which allowance it counts against. Half a sick day has Type HalfDay and Kind Sick. Empty on older requests: see LeaveBook.KindOf.</summary>
+    public LeaveKind? Kind { get; set; }
     public DateOnly StartDate { get; set; }
     public DateOnly EndDate { get; set; }
     /// <summary>Encrypted: a reason can contain personal or health information.</summary>
@@ -449,6 +451,11 @@ public class RefreshToken
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public Guid? ReplacedById { get; set; }
+    /// <summary>The same for every renewal of one sign-in. Empty on rows from before this existed: then the row's own id stands for it.</summary>
+    public Guid SessionId { get; set; }
+    /// <summary>"Chrome on Windows". No address and no place is kept.</summary>
+    public string Device { get; set; } = "";
+    public DateTimeOffset? SignedInAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

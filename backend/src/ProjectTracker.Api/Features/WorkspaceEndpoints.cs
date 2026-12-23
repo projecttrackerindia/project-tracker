@@ -181,24 +181,70 @@ public static class WorkspaceEndpoints
             return Results.Ok(ToDto(m, true));
         });
 
-        g.MapDelete("/members/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, CancellationToken ct) =>
+        // What still hangs on someone, shown before they are removed.
+        g.MapGet("/members/{id:guid}/handover", async (Guid id, CurrentMember me, AppDbContext db, Leaving leaving, CancellationToken ct) =>
+        {
+            if (me.Refuse(Perm.ManagePeople) is { } no) return no;
+            var m = await db.Members.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.Status != MemberStatus.Removed, ct);
+            if (m is null) return Results.NotFound();
+            if (m.Role > me.Member!.Role) return Results.Problem("You can't remove someone above you.", statusCode: 403, title: "NOT_ALLOWED");
+            return Results.Ok(await leaving.LookAsync(m, ct));
+        });
+
+        g.MapDelete("/members/{id:guid}", async (Guid id, Guid? tasksTo, Guid? projectsTo, CurrentMember me, AppDbContext db, Leaving leaving, Notifier notify, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
             if (me.Refuse(Perm.ManagePeople) is { } no) return no;
             if (id == me.Id) return Results.Problem("You can't remove yourself. Ask another owner or admin.", statusCode: 403);
-            var m = await db.Members.FirstOrDefaultAsync(x => x.Id == id, ct);
+            var m = await db.Members.Include(x => x.User).FirstOrDefaultAsync(x => x.Id == id, ct);
             if (m is null) return Results.NotFound();
             if (m.Role > me.Member!.Role) return Results.Problem("You can't remove someone above you.", statusCode: 403, title: "NOT_ALLOWED");
-            m.Status = MemberStatus.Removed;
-            // Their sessions for this workspace end now.
-            await db.RefreshTokens.Where(r => r.UserId == m.UserId && r.WorkspaceId == m.WorkspaceId && r.RevokedAt == null)
-                .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
-            await db.Members.Where(x => x.ReportsToMemberId == id)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ReportsToMemberId, m.ReportsToMemberId), ct);
-            audit.Log(me.UserId, "member.removed", "Member", m.Id);
+            if (m.Status == MemberStatus.Removed) return Results.NoContent();
+            foreach (var (to, field) in new[] { (tasksTo, "tasksTo"), (projectsTo, "projectsTo") })
+                if (to is { } t && (t == id || await db.Members.AsNoTracking().FirstOrDefaultAsync(x => x.Id == t && x.Status == MemberStatus.Active, ct) is not { } who || field == "projectsTo" && who.Role == MemberRole.Guest))
+                    return Refs.Invalid(field, field == "tasksTo" ? "Pick someone who has joined." : "Pick someone who has joined and isn't a guest.");
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var done = await leaving.RemoveAsync(ws, m, me, tasksTo, projectsTo, ct);
+            string Tasks() => $"{done.Tasks} task{(done.Tasks == 1 ? "" : "s")}"; string Projects() => $"{done.Projects} project{(done.Projects == 1 ? "" : "s")}";
+            // One notice for each person, whatever they receive. The names of tasks stay in the app.
+            var parts = new List<(Guid To, string What, string Link)>();
+            if (tasksTo is { } a && done.Tasks > 0) parts.Add((a, Tasks(), $"/tasks?assignee={a}"));
+            if (projectsTo is { } b && done.Projects > 0) parts.Add((b, Projects(), "/projects"));
+            foreach (var p in parts.Where(p => p.To != me.Id).GroupBy(p => p.To))
+                await notify.NotifyAsync(p.Key, "handover", $"You now look after the work of {m.User!.Name}", string.Join(" and ", p.Select(x => x.What)), p.First().Link,
+                    mail: n => new Mail(EmailTopic.Tasks, n.Title, EmailTemplates.Notification(n.Kind, n.Title, n.Body, notify.App + n.Link)), ct: ct);
+            audit.Log(me.UserId, "member.removed", "Member", m.Id, $"{m.User!.Name}{(done.Tasks + done.Projects > 0 ? $", handed over {string.Join(" and ", new[] { done.Tasks > 0 ? Tasks() : "", done.Projects > 0 ? Projects() : "" }.Where(x => x.Length > 0))}" : "")}");
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             await LiveChats.RecheckAsync(db, hub, me.WorkspaceId, ct);
-            return Results.NoContent();
+            return Results.Ok(done);
         });
+
+        // People who left. Those whose details were erased are not among them.
+        g.MapGet("/members/former", async (CurrentMember me, AppDbContext db, CancellationToken ct) => me.Refuse(Perm.ManagePeople) is { } no ? no
+            : Results.Ok(await db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Removed && !m.User!.Email.EndsWith(Erasure.Nobody)).OrderBy(m => m.User!.Name)
+                .Select(m => new { m.Id, m.User!.Name, m.User.Email, role = m.Role.ToString(), m.Title, m.AvatarColor }).ToListAsync(ct)));
+
+        // They get an invitation again and are back once they sign in, with the history they had.
+        g.MapPost("/members/{id:guid}/restore", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, Audit audit, CancellationToken ct) =>
+        {
+            if (me.Refuse(Perm.ManagePeople) is { } no) return no;
+            var m = await db.Members.Include(x => x.User).FirstOrDefaultAsync(x => x.Id == id && x.Status == MemberStatus.Removed, ct);
+            if (m is null || m.User!.Email.EndsWith(Erasure.Nobody)) return Results.NotFound();
+            if (m.Role > me.Member!.Role) return Results.Problem("You can't bring back someone above you.", statusCode: 403, title: "NOT_ALLOWED");
+            var plan = await billing.CurrentAsync(me.WorkspaceId, ct);
+            var here = await db.Members.CountAsync(x => x.Status != MemberStatus.Removed, ct);
+            if (plan.Seats is { } seats && here + 1 > seats) return Results.Problem($"Your {PlanCatalog.Name(plan.Plan)} plan covers {seats} people and you have {here}. Add seats under Settings, Plan & billing.", statusCode: 409, title: "SEATS_FULL");
+            m.Status = MemberStatus.Invited; m.InvitedAt = DateTimeOffset.UtcNow; m.InvitedByMemberId = me.Id; m.InviteRemindedAt = null;
+            if (m.ReportsToMemberId is { } boss && !await db.Members.AnyAsync(x => x.Id == boss && x.Status != MemberStatus.Removed, ct)) m.ReportsToMemberId = null;
+            m.BackupApproverMemberId = null;
+            var inviter = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
+            var (subject, html) = EmailTemplates.Invitation(inviter, me.Workspace!.Name, m.Role.ToString(), m.User.Email, links.App + "/sign-in?email=" + Uri.EscapeDataString(m.User.Email));
+            outbox.Queue(m.User.Email, subject, html);
+            audit.Log(me.UserId, "member.brought_back", "Member", m.Id, m.User.Name);
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ToDto(m, true));
+        }).RequireRateLimiting("heavy");
 
         g.MapPut("/me/profile", async (ProfileRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {

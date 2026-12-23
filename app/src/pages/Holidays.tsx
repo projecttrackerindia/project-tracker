@@ -2,12 +2,12 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { del, post, put } from '../api'
 import { MONTHS, useOfficeName } from '../calendar/data'
-import { DatePicker, matches, Select, useConfirm } from '../controls'
+import { Checkbox, DatePicker, matches, Select, useConfirm } from '../controls'
 import { FestivalThumb } from '../FestivalArt'
 import { changed, fmtDate, fmtDay, can, parseDate, shortDay, todayIso, useAction, useAuth, useData } from '../lib'
 import { SearchBox } from '../settings-ui'
 import { Page } from '../Shell'
-import type { Festival, Holiday, Office, WorkspaceSettings } from '../types'
+import type { Festival, Holiday, HolidayList, Office, WorkspaceSettings } from '../types'
 import { Empty, ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
 export default function Holidays() {
@@ -21,7 +21,7 @@ export default function Holidays() {
   const { data: offices } = useData<Office[]>('/offices')
   const { data: festivals, reload: reloadThemes } = useData<Festival[]>('/festivals')
   const { data: ws, setData: setWs } = useData<WorkspaceSettings>('/workspace')
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(false), [picking, setPicking] = useState(false)
   const { run } = useAction()
   const confirm = useConfirm(), office = useOfficeName()
   // Until another year arrives the last one is still here; its months must not show under the new heading.
@@ -36,7 +36,7 @@ export default function Holidays() {
 
   return (
     <Page back={{ to: '/calendar', label: 'Calendar' }} title="Holidays & festivals" subtitle={next ? `Next: ${next.name}, ${fmtDay(next.date)}` : 'Days off lower the hours target by themselves'}
-      actions={admin && <button className="btn light" onClick={() => setAdding(true)}><Icon name="plus" />Add holiday</button>}>
+      actions={admin && <><button className="btn light" onClick={() => setAdding(true)}><Icon name="plus" />Add holiday</button><button className="btn on-dark-ghost" onClick={() => setPicking(true)}>Pick from a list</button></>}>
       <Section title={String(year)} white action={<span className="lv-nav">
         {list && <span className="small muted">{list.filter(h => h.isDayOff).length} days off</span>}
         <button type="button" className="round-btn" aria-label={`Show ${year - 1}`} onClick={() => setYear(year - 1)}><Icon name="left" /></button>
@@ -67,9 +67,33 @@ export default function Holidays() {
             })} /> : <div className="hol-fest-name"><span><b>{f.name}</b><small>{states(f)}</small></span>{!f.enabled && <Pill tone="sand">Off</Pill>}</div>}
           </div>))}</div>}
       </Section>
+      {picking && <PickHolidays offices={offices ?? []} onClose={() => setPicking(false)} onDone={y => { changed(); setYear(y) }} />}
       {adding && <AddHoliday first={year === now ? today : `${year}-01-01`} offices={offices ?? []} festivals={festivals ?? []} onClose={() => setAdding(false)} onDone={d => { changed(); setYear(Number(d.slice(0, 4))) }} />}
     </Page>
   )
+}
+
+/** Government lists by state. Dates that move are marked, and days someone already has are left out. */
+function PickHolidays({ offices, onClose, onDone }: { offices: Office[]; onClose: () => void; onDone: (year: number) => void }) {
+  const { data: lists, error, reload } = useData<HolidayList[]>('/holidays/lists')
+  const { run, busy } = useAction()
+  const [officeId, setOffice] = useState(offices[0]?.id ?? ''), [code, setCode] = useState<string | null>(null)
+  const [off, setOff] = useState<Set<string>>(new Set())
+  const state = offices.find(o => o.id === officeId)?.stateCode
+  const list = lists?.find(l => l.code === (code ?? state)) ?? (code ? undefined : lists?.[0])
+  const { data: had } = useData<Holiday[]>(list ? `/holidays?year=${list.year}` : null)
+  const taken = new Set((had ?? []).filter(h => h.isDayOff && (!h.officeId || h.officeId === officeId)).map(h => h.date))
+  const id = (d: HolidayList['days'][number]) => d.date + d.name
+  const chosen = list?.days.filter(d => !taken.has(d.date) && !off.has(id(d))) ?? []
+  return <Modal title="Pick holidays from a list" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Cancel</button>
+    <button className="btn" disabled={busy || !list || !had || !chosen.length} onClick={() => run(async () => { await post('/holidays/many', { officeId: officeId || null, days: chosen }); onDone(list!.year); onClose() }, 'Holidays added.')}>Add {chosen.length || ''} {chosen.length === 1 ? 'day' : 'days'}</button></>}>
+    {error ? <ErrorState error={error} retry={reload} /> : !lists ? <Loading rows={3} /> : <>
+      <div className="form-grid two"><Field label="Government list">{i => <Select id={i} value={list?.code ?? ''} onChange={c => { setCode(c); setOff(new Set()) }} options={lists.map(l => ({ value: l.code, label: l.name, hint: String(l.year) }))} />}</Field>
+        <Field label="Applies to">{i => <Select id={i} value={officeId} onChange={setOffice} options={[{ value: '', label: 'All offices' }, ...offices.map(o => ({ value: o.id, label: o.city }))]} />}</Field></div>
+      {list && <><p className="small muted hol-intro">{list.source}. Festivals follow the moon or a notice: compare the marked days with your state's order before you rely on them. States whose list we couldn't confirm are not here.</p>
+        <ul className="hol-pick">{list.days.map(d => { const has = taken.has(d.date); return <li key={id(d)}><Checkbox disabled={has} checked={!has && !off.has(id(d))} onChange={on => setOff(o => { const n = new Set(o); if (on) n.delete(id(d)); else n.add(id(d)); return n })}><b>{d.name}</b> <span className="muted">{fmtDay(d.date)}</span></Checkbox>{has ? <Pill>Already there</Pill> : d.check && <Pill tone="yellow">Check the date</Pill>}</li> })}</ul></>}
+    </>}
+  </Modal>
 }
 
 function AddHoliday({ first, offices, festivals, onClose, onDone }: { first: string; offices: Office[]; festivals: Festival[]; onClose: () => void; onDone: (date: string) => void }) {

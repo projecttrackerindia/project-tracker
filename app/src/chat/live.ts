@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { HubConnectionBuilder, LogLevel, type HubConnection } from '@microsoft/signalr'
-import { getToken } from '../api'
+import { freshToken } from '../api'
 import type { Message, Reaction } from '../types'
 import type { Mark } from './receipts'
 
@@ -9,7 +9,7 @@ export interface HubEvents { onMessage: (m: Message) => void; onDeleted: (id: st
 /** One live connection for the whole app: the call ring keeps it open on every page, and Messages joins its chats on it. */
 let shared: { c: HubConnection; version: number; up: boolean; users: Set<() => void>; stop: () => void } | null = null
 function connect() {
-  const c = new HubConnectionBuilder().withUrl('/hubs/chat', { accessTokenFactory: () => getToken() ?? '' })
+  const c = new HubConnectionBuilder().withUrl('/hubs/chat', { accessTokenFactory: freshToken })
     .withAutomaticReconnect({ nextRetryDelayInMilliseconds: x => [0, 2000, 5000, 10000][x.previousRetryCount] ?? 30000 }).configureLogging(LogLevel.Warning).build()
   let stopped = false
   let t: ReturnType<typeof setTimeout>
