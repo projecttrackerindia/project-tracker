@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
-import { lookInside } from '../files/inspect'
+import { inspectFile } from '../files/inspect'
 import { PickFiles, programsOf, UpRows, useDrop, useSpace } from '../files/parts'
 import { useHome, useReturned } from '../files/store'
 import { todayIso, useFestival, useToast } from '../lib'
@@ -40,10 +40,10 @@ export function Composer({ onSend, onTyping, placeholder, place, dropRef, keep, 
   const add = useCallback((list: File[]) => {
     const ok = list.filter(f => f.size > 0 && f.size <= MAX_FILE)
     if (ok.length < list.length) toast('Files can be up to 99 MB, and not empty.', true)
-    void Promise.all(ok.map(async file => ({ file, look: await lookInside(file, file.name, programsOf(rules.current)).catch(() => null) }))).then(all => {
-      const no = all.find(x => x.look?.verdict === 'blocked')
-      if (no) toast(`${no.file.name}: ${no.look!.note}`, true)
-      const good = all.filter(x => x.look?.verdict !== 'blocked').map(({ file, look }) => ({ key: ++draftKey, file, password: '', days: 0, note: look?.note }))
+    void Promise.all(ok.map(async file => ({ file, look: await inspectFile(file, file.name, programsOf(rules.current)) }))).then(all => {
+      const no = all.find(x => x.look.verdict === 'Blocked')
+      if (no) toast(`${no.file.name}: ${no.look.message}`, true)
+      const good = all.filter(x => x.look.verdict !== 'Blocked').map(({ file, look }) => ({ key: ++draftKey, file, password: '', days: 0, note: look.verdict === 'Careful' ? look.message : undefined }))
       setFiles(old => { const next = [...old, ...good]; if (next.length > 10) toast('Send up to 10 files at a time.', true); return next.slice(0, 10) })
     })
   }, [toast])

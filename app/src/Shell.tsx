@@ -5,8 +5,10 @@ import { get } from './api'
 import { useAi } from './ai'
 import { Menu, Popover } from './controls'
 import { DailyArt, useLookName } from './daily'
-import { firstName, isAdmin, isLead, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
+import { can, changed, firstName, greeting, isGuest, runsTeam, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
+import { Bell } from './notify'
 import { useCreate } from './popups'
+import { Face, MyStatus, PresenceDot } from './presence'
 import { Avatar, Icon, Loading, Logo } from './ui'
 
 /** The main menu. `also` lists other addresses that belong to the same place, so the right item stays lit. */
@@ -39,7 +41,9 @@ const needs = (to: string, lead: boolean): string[] => {
     default: return []
   }
 }
-const useAhead = () => { const lead = isLead(useAuth().me); return (to: string) => { const go = () => prefetch(needs(to, lead)); return { onPointerEnter: go, onFocus: go } } }
+const useAhead = () => { const lead = runsTeam(useAuth().me); return (to: string) => { const go = () => prefetch(needs(to, lead)); return { onPointerEnter: go, onFocus: go } } }
+/** The menu for this person: no Report where the role doesn't include it. */
+const useTabs = () => { const { me } = useAuth(); return TABS.filter(t => t.to !== '/report' || can(me, 'report.see')) }
 
 /** Inside one project (its list or board) the menu shows Projects, where its back link leads. */
 const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board|files)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
@@ -82,7 +86,7 @@ function Search() {
   const parts = res ? [
     { name: 'Tasks', links: [...res.tasks.map(t => ({ to: `/tasks/${t.id}`, node: <><span className="dot-sq" style={{ background: t.color }} /><span className="small muted">{t.key}</span><span className="hit">{t.title}</span>{t.status === 'Done' && <span className="small muted">Done</span>}</> })), ...all('tasks', `/tasks?q=${find}`, res.totals?.tasks ?? 0, res.tasks.length)] },
     { name: 'Projects', links: [...res.projects.map(p => ({ to: `/tasks?project=${p.id}`, node: <><span className="dot-sq" style={{ background: p.color }} /><span className="hit">{p.name}</span><span className="small muted">{p.key}</span></> })), ...all('projects', `/projects?q=${find}`, res.totals?.projects ?? 0, res.projects.length)] },
-    { name: 'People', links: [...res.people.map(p => ({ to: `/tasks?assignee=${p.id}`, node: <><Avatar name={p.name} color={p.avatarColor} size={24} /><span className="hit">{p.name}</span><span className="small muted">{p.title}</span></> })), ...all('people', `/org?q=${find}`, res.totals?.people ?? 0, res.people.length)] },
+    { name: 'People', links: [...res.people.map(p => ({ to: `/tasks?assignee=${p.id}`, node: <><Face id={p.id} name={p.name} color={p.avatarColor} size={24} /><span className="hit">{p.name}</span><span className="small muted">{p.title}</span></> })), ...all('people', `/org?q=${find}`, res.totals?.people ?? 0, res.people.length)] },
   ].filter(p => p.links.length) : []
   const links = parts.flatMap(p => p.links)
   const go = (to: string) => { setOpen(false); setQ(''); nav(to) }
@@ -142,11 +146,11 @@ function Announcement() {
 /** Places that aren't in the main menu, in one order everywhere (your menu, and "More" on phones). */
 function usePlaces() {
   const { me } = useAuth()
-  const { status: ai } = useAi()
+  const { status: ai, on: aiOn } = useAi()
   return [
-    ...(ai?.available ? [{ to: '/assistant', label: 'AI agents', icon: 'spark' }] : []),
+    ...(ai?.available && (aiOn || can(me, 'workspace.settings')) ? [{ to: '/assistant', label: 'AI agents', icon: 'spark' }] : []),
     { to: '/files', label: 'Files', icon: 'clip' }, { to: '/leave', label: 'Leave & time off', icon: 'leave' }, { to: '/holidays', label: 'Holidays & festivals', icon: 'sun' },
-    { to: '/org', label: 'Org chart', icon: 'org' }, { to: '/notifications', label: 'Notifications', icon: 'bell' },
+    ...(isGuest(me) ? [] : [{ to: '/org', label: 'Org chart', icon: 'org' }]), { to: '/notifications', label: 'Notifications', icon: 'bell' },
     { to: '/settings', label: 'Settings', icon: 'settings' }, { to: '/help', label: 'Help & support', icon: 'help' },
     ...(me?.isPlatformAdmin ? [{ to: '/admin', label: 'Owner admin panel', icon: 'shield' }] : []),
   ]
@@ -158,6 +162,7 @@ function Person({ onPick, places }: { onPick: () => void; places: { to: string; 
   return <>
     <Link to="/settings/profile" role="menuitem" className="me-card" onClick={onPick}><Avatar name={me?.name} color={me?.avatarColor} size={40} />
       <span className="option-text"><b>{me?.name}</b><small>{me?.email}</small></span></Link>
+    <MyStatus onPick={onPick} />
     <div className="menu-line" />
     {places.map(p => <Link key={p.to} to={p.to} role="menuitem" {...ahead(p.to)} onClick={onPick}><Icon name={p.icon} size={17} />{p.label}</Link>)}
     {workspaces.length > 1 && <><div className="menu-line" /><h4>Workspaces</h4>
@@ -174,7 +179,7 @@ function MeMenu() {
   const btn = useRef<HTMLButtonElement>(null)
   return <>
     <button ref={btn} className="me-btn" style={{ background: me?.avatarColor ?? 'var(--yellow)', border: 0, cursor: 'pointer' }}
-      aria-haspopup="menu" aria-expanded={open} aria-label="Your menu" onClick={() => setOpen(o => !o)}>{firstName(me?.name).slice(0, 2) || 'You'}</button>
+      aria-haspopup="menu" aria-expanded={open} aria-label="Your menu" onClick={() => setOpen(o => !o)}>{firstName(me?.name).slice(0, 2) || 'You'}<PresenceDot id={me?.memberId} quiet size={13} /></button>
     {open && <Popover anchor={btn} onClose={() => setOpen(false)} width={270} align="end"><div role="menu" aria-label="Your menu" className="menu"><Person places={places} onPick={() => setOpen(false)} /></div></Popover>}
   </>
 }
@@ -187,12 +192,12 @@ function useNewItems() {
   const loc = useLocation()
   const project = new URLSearchParams(loc.search).get('project') ?? undefined
   return [
-    { label: 'Task', icon: 'check', onClick: () => create.task({ projectId: project }) },
-    isLead(me) && { label: 'Project', icon: 'folder', onClick: create.project },
+    can(me, 'tasks.create') && { label: 'Task', icon: 'check', onClick: () => create.task({ projectId: project, ...(loc.pathname === '/my-work' ? { assigneeMemberId: me?.memberId } : {}) }) },
+    can(me, 'projects.create') && { label: 'Project', icon: 'folder', onClick: create.project },
     { label: 'Log time', icon: 'clock', onClick: () => create.time() },
     { label: 'Time off', icon: 'leave', onClick: () => create.leave() },
-    ai && isLead(me) && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan${project ? `&project=${project}` : ''}` },
-    ai && { label: 'Tasks from notes', icon: 'spark', to: `/assistant?do=notes${project ? `&project=${project}` : ''}` },
+    ai && can(me, 'tasks.create') && { label: 'Plan with AI', icon: 'spark', to: `/assistant?do=plan${project ? `&project=${project}` : ''}` },
+    ai && can(me, 'tasks.create') && { label: 'Tasks from notes', icon: 'spark', to: `/assistant?do=notes${project ? `&project=${project}` : ''}` },
   ]
 }
 
@@ -206,7 +211,7 @@ function TabBar({ chats }: { chats: number }) {
   const tab = (to: string) => { const t = TABS.find(x => x.to === to)!; return (
     <Link key={to} to={to} {...ahead(to)} onClick={() => { if (pathname === to) window.scrollTo(0, 0) }} className={lit(at, t) ? 'on' : ''} aria-current={lit(at, t) ? 'page' : undefined}><Icon name={t.icon} size={20} />{t.label}
       {to === '/messages' && chats > 0 && <span className="count" aria-label={`${chats} unread`}>{chats > 99 ? '99+' : chats}</span>}</Link>) }
-  const rest = TABS.filter(t => !['/', '/tasks', '/messages'].includes(t.to))
+  const rest = useTabs().filter(t => !['/', '/tasks', '/messages'].includes(t.to))
   return (
     <nav className="tabbar" aria-label="Main">
       {tab('/')}{tab('/tasks')}
@@ -220,9 +225,6 @@ function TabBar({ chats }: { chats: number }) {
   )
 }
 
-// Brings the live connection with it, so it loads after the page itself.
-const CallRing = lazy(() => import('./chat/CallRing'))
-const Tray = lazy(() => import('./files/Tray'))
 // Loaded only on festival days, so it costs nothing the rest of the year.
 const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
 
@@ -245,6 +247,14 @@ function useSteadyScroll() {
     addEventListener('scroll', on, { passive: true })
     return () => { removeEventListener('scroll', on); document.body.style.minHeight = '' }
   }, [])
+  // A page left open overnight moves to the new day (and from morning to afternoon) by itself.
+  const [, tick] = useState('')
+  useEffect(() => {
+    let was = todayIso() + greeting()
+    const look = () => { const now = todayIso() + greeting(); if (now !== was) { was = now; tick(now); changed() } }
+    const t = setInterval(look, 30000); document.addEventListener('visibilitychange', look)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', look) }
+  }, [])
   useLayoutEffect(() => {
     const from = at.current
     if (from.key === loc.key) return
@@ -260,6 +270,8 @@ function useSteadyScroll() {
     if (scrollY !== y) window.scrollTo(0, y)
   }, [loc, how, project])
 }
+// Presence, alerts, the call ring and receipts. Brings the live connection with it, so it loads after the page itself.
+const LiveApp = lazy(() => import('./live-app'))
 
 /* ---------------- The frame around every page ---------------- */
 interface Frame { slot: HTMLElement | null; setChatting: (v: boolean) => void }
@@ -267,6 +279,7 @@ const FrameCtx = createContext<Frame | null>(null)
 
 /** Header, menu and phone bar. It stays in place while pages change inside it, so moving around never blinks or jumps. */
 export function Layout() {
+  const tabs = useTabs()
   const festival = useFestival()
   const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
   const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
@@ -293,13 +306,13 @@ export function Layout() {
         <div className="hdr-in">
           <div className="hdr-row">
             <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-            <nav className="nav" aria-label="Main">{TABS.map(t => <NavLink key={t.to} to={t.to} end={t.end} {...ahead(t.to)} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
+            <nav className="nav" aria-label="Main">{tabs.map(t => <NavLink key={t.to} to={t.to} end={t.end} {...ahead(t.to)} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
               {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
             <div className="hdr-right">
               <Search />
               <Menu button={<><Icon name="plus" size={16} /><span>New</span></>} label="Create" className="new-btn" items={useNewItems()} />
-              {ai?.available && (aiOn || isAdmin(me)) && <Link to="/assistant" className={'icon-btn ai-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="AI agents" title="AI agents"><Icon name="spark" /><span>AI</span></Link>}
-              <Link to="/notifications" {...ahead('/notifications')} className={'icon-btn' + (pathname === '/notifications' ? ' on' : '')} title="Notifications" aria-label={unread.notes ? `Notifications, ${unread.notes} new` : 'Notifications'}><Icon name="bell" />{unread.notes > 0 && <span className="dot" />}</Link>
+              {ai?.available && (aiOn || can(me, 'workspace.settings')) && <Link to="/assistant" className={'icon-btn ai-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="AI agents" title="AI agents"><Icon name="spark" /><span>AI</span></Link>}
+              <Bell unread={unread.notes} />
               <MeMenu />
             </div>
           </div>
@@ -312,7 +325,7 @@ export function Layout() {
       {pathname === '/' && <Announcement />}
       <Suspense fallback={<main id="main" className="main"><Loading rows={2} /></main>}><Outlet /></Suspense>
       <TabBar chats={unread.chats} />
-      <Suspense fallback={null}><CallRing /><Tray /></Suspense>
+      <Suspense fallback={null}><LiveApp notes={unread.notes} chats={unread.chats} /></Suspense>
     </FrameCtx.Provider>
   )
 }

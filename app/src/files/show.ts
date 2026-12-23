@@ -1,28 +1,4 @@
-import { extOf } from '../chat/secure'
-
-/* A quick look inside a file, in the browser. It saves people a long upload that would be refused, and it is the only look
-   anyone gets at a file locked with a password: before it is locked, and after it is opened. The server does the real check. */
-
-export type Programs = 'NotAllowed' | 'LockedZipOnly' | 'Warn'
-export interface Look { verdict: 'ok' | 'careful' | 'blocked'; note: string }
-
-const PROGRAMS = new Set('exe dll msi msix scr com pif bat cmd ps1 vbs vbe jse wsf wsh hta lnk reg jar apk ipa dmg pkg app cpl msc gadget sct iso img vhd vhdx'.split(' '))
-const CODE = new Set('js mjs sh py rb php pl html htm svg'.split(' '))
-const MACROS = new Set('docm dotm xlsm xltm xlam pptm ppam potm ppsm'.split(' '))
-
-export async function lookInside(file: Blob, name: string, programs: Programs, locked = false): Promise<Look> {
-  const b = new Uint8Array(await file.slice(0, 4096).arrayBuffer()), text = new TextDecoder('latin1').decode(b), ext = extOf(name)
-  const starts = (...x: number[]) => x.every((v, i) => b[i] === v)
-  if (text.includes('EICAR-STANDARD-ANTIVIRUS-TEST-FILE')) return { verdict: 'blocked', note: 'This file has a known virus test inside.' }
-  const runs = (starts(0x4d, 0x5a) && ext !== 'txt') || starts(0x7f, 0x45, 0x4c, 0x46) || starts(0x4c, 0, 0, 0, 1, 0x14, 2, 0) || starts(0xcf, 0xfa, 0xed, 0xfe) || starts(0xfe, 0xed, 0xfa, 0xcf)
-  if (runs || PROGRAMS.has(ext)) {
-    if (programs === 'Warn' || (programs === 'LockedZipOnly' && locked)) return { verdict: 'careful', note: 'This is a program. Open it only if you know the sender and were expecting it.' }
-    return { verdict: 'blocked', note: PROGRAMS.has(ext) ? "Programs can't be sent, to keep everyone safe. Share a link to where it can be downloaded instead." : 'This is a program with the name of another kind of file.' }
-  }
-  if (MACROS.has(ext)) return { verdict: 'careful', note: 'This document can run small programs (macros). Keep them off unless you trust the sender.' }
-  if (CODE.has(ext)) return { verdict: 'careful', note: "This is program code. Reading it is safe. Don't run it unless you know what it does." }
-  return { verdict: 'ok', note: '' }
-}
+/* Showing files. What may be sent and opened is judged in inspect.ts. */
 
 /** What a file really is by its first bytes, for the few kinds we show. Its name alone is never believed. */
 export function shownAs(data: Uint8Array, ext: string): { kind: 'picture' | 'pdf' | 'video' | 'audio'; type: string } | null {

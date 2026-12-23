@@ -43,9 +43,11 @@ public sealed class FileChecker(IServiceScopeFactory scopes, IFileInspector insp
         await using var file = await vault.OpenAsync(a, parts, ct);
         if (file is null) { log.LogWarning("File {File} has no bytes to check", fileId); if (!first) return; }
 
+        Task<string> NameAsync() => cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct);
+        async Task<FilePolicy> PolicyAsync() => new(await db.Workspaces.Where(w => w.Id == workspaceId).Select(w => w.ProgramFiles).FirstAsync(ct));
         FileCheck said;
         if (file is null) said = new(FileVerdict.Blocked, "missing", "This file didn't arrive whole. Please send it again.", "", RulesOnly, DateTimeOffset.UtcNow);
-        else if (a.Protected) said = new(FileVerdict.Clean, "locked", "Locked by the sender, so it can't be checked.", "", RulesOnly, DateTimeOffset.UtcNow);
+        else if (a.Protected) { said = FileInspector.Locked(await NameAsync(), await PolicyAsync()); if (said.Verdict == FileVerdict.Unknown) said = said with { Verdict = FileVerdict.Clean }; } // its label says that nobody could look inside
         else if (!first) // a later look: only the engine has learnt something new
         {
             var engine = await ScanAsync(file, a.Size, once: true, ct);
@@ -54,8 +56,7 @@ public sealed class FileChecker(IServiceScopeFactory scopes, IFileInspector insp
         }
         else
         {
-            var policy = new FilePolicy(await db.Workspaces.Where(w => w.Id == workspaceId).Select(w => w.ProgramFiles).FirstAsync(ct));
-            try { said = await inspector.InspectAsync(file, await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct), a.Size, policy, ct); }
+            try { said = await inspector.InspectAsync(file, await NameAsync(), a.Size, await PolicyAsync(), ct); }
             catch (Exception e) when (e is not (OperationCanceledException or FileNotFoundException))
             {
                 log.LogWarning(e, "The inspector failed on file {File}", fileId);

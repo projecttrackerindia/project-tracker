@@ -12,7 +12,8 @@ public record SwitchRequest(Guid WorkspaceId);
 public record WorkspaceChoice(Guid Id, string Name, string Role);
 public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces, string? Welcome = null);
 public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
-    string WorkspaceName, string AvatarColor, bool ThemeOptOut, bool IsPlatformAdmin);
+    string WorkspaceName, string AvatarColor, bool ThemeOptOut, bool IsPlatformAdmin,
+    string[] Can, bool ManagesPeople, string? Ask, string TimeZone);
 
 public static class AuthEndpoints
 {
@@ -169,7 +170,7 @@ public static class AuthEndpoints
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == current.UserId, ct);
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == current.WorkspaceId, ct);
-            return Results.Ok(ToMe(user, current.Member!, ws, platform.Has(user.Email)));
+            return Results.Ok(await ToMeAsync(db, user, current.Member!, ws, platform.Has(user.Email), ct));
         }).RequireAuthorization("member");
     }
 
@@ -187,8 +188,11 @@ public static class AuthEndpoints
         await notify.NotifyAsync(inviter, "joined", $"{user.Name} joined {workspace}", "They accepted your invitation.", "/settings/team", mail: _ => new Mail(EmailTopic.Projects, joined.Subject, joined.Html), ct: ct);
     }
 
-    public static MeResponse ToMe(User u, Member m, Workspace ws, bool platformAdmin) =>
-        new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut, platformAdmin);
+    /// <summary>Can: what the role allows here. ManagesPeople: someone reports to them. Ask: who can allow more.</summary>
+    public static async Task<MeResponse> ToMeAsync(AppDbContext db, User u, Member m, Workspace ws, bool platformAdmin, CancellationToken ct) =>
+        new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut, platformAdmin,
+            Services.Perm.For(ws, m.Role), m.Role != MemberRole.Guest && (m.StandsInFor.Count > 0 || await db.Members.AnyAsync(x => x.ReportsToMemberId == m.Id && x.Status != MemberStatus.Removed, ct)),
+            m.Role == MemberRole.Owner ? null : await db.Members.Where(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active).OrderBy(x => x.CreatedAt).Select(x => x.User!.Name).FirstOrDefaultAsync(ct), WorkCalendar.Zone(ws).Id);
 
     private static async Task<SessionResponse> IssueSessionAsync(HttpContext http, AppDbContext db, TokenService tokens,
         AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null, string? welcome = null)
@@ -206,7 +210,7 @@ public static class AuthEndpoints
             .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new WorkspaceChoice(w.Id, w.Name, m.Role.ToString()))
             .ToListAsync(ct);
         var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == member.WorkspaceId, ct);
-        return new SessionResponse(tokens.CreateAccessToken(user, member), ToMe(user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email)), workspaces, welcome);
+        return new SessionResponse(tokens.CreateAccessToken(user, member), await ToMeAsync(db, user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email), ct), workspaces, welcome);
     }
 }
 

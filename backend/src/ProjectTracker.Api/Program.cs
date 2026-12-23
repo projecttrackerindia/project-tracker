@@ -57,8 +57,7 @@ builder.Services.AddScoped<CurrentMember>();
 if (config["Files:Provider"] == "Gcs") builder.Services.AddSingleton<IBlobStore, GcsBlobStore>();
 else builder.Services.AddSingleton<IBlobStore, LocalBlobStore>();
 builder.Services.AddSingleton<FileVault>();
-builder.Services.AddSingleton<IFileInspector, StandInInspector>();
-builder.Services.AddSingleton<IVirusScanner, NoVirusScanner>();
+builder.Services.AddFileChecks();
 builder.Services.AddSingleton<FileChecker>();
 builder.Services.AddHttpClient("google", c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddSingleton<GoogleMeet>();
@@ -73,6 +72,7 @@ builder.Services.AddScoped<EmailOutbox>();
 builder.Services.AddScoped<MailGroups>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddScoped<Audit>();
+builder.Services.AddLive();
 if (config["Email:Provider"] == "Smtp") builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 else builder.Services.AddSingleton<IEmailSender, LogEmailSender>();
 if (config["WhatsApp:Provider"] == "CloudApi") builder.Services.AddHttpClient<IWhatsAppSender, CloudApiWhatsAppSender>();
@@ -163,6 +163,8 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
+if (WorkCalendar.India.BaseUtcOffset != TimeSpan.FromMinutes(330)) throw new InvalidOperationException("The server's time zone list is missing or wrong.");
+
 // "import-earlier check|run": brings workspaces over from the earlier product's database, then exits. Never starts the web app.
 if (args is ["import-earlier", ..])
 {
@@ -214,6 +216,9 @@ BillingEndpoints.Map(app);
 PlatformEndpoints.Map(app);
 AiEndpoints.Map(app);
 EmailEndpoints.Map(app);
+PresenceEndpoints.Map(app);
+ReceiptEndpoints.Map(app);
+RoleEndpoints.Map(app);
 
 app.Run();
 

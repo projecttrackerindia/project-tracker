@@ -4,7 +4,7 @@ import { ApiError, del, download, get, post } from '../api'
 import { useAi } from '../ai'
 import { DatePicker, Dot, matches, Segmented, Select, useConfirm } from '../controls'
 import { days, h, num, readHours, SHEET_LABEL, SHEET_TONE, useDailyTarget, usePhone, useRemind, useSendTimesheet, useWeekParam, weekLabel } from '../hours'
-import { addDays, fmtDate, fmtDay, iso, isLead, parseDate, shortDay, todayIso, useAction, useAuth, useData, useDirectory, useToast, weekNumber, weekStartOf } from '../lib'
+import { addDays, fmtDate, fmtDay, iso, runsTeam, can, parseDate, shortDay, todayIso, useAction, useAuth, useData, useDirectory, useToast, weekNumber, weekStartOf } from '../lib'
 import { useCreate } from '../popups'
 import { useShown } from '../lists'
 import { SearchBox } from '../settings-ui'
@@ -20,7 +20,7 @@ interface TeamWeek { weekStart: string; rows: TeamRow[]; total: number; expected
 
 export default function Time() {
   const { me } = useAuth()
-  const lead = isLead(me)
+  const lead = runsTeam(me)
   const { weekStart, setWeek, params, setParams } = useWeekParam()
   const asked = params.get('tab'), tab: Tab = lead && (asked === 'team' || asked === 'approve') ? asked : 'mine'
   const { data: week, setData: setWeekData, error, reload } = useData<MyWeek>(`/time/week?weekStart=${weekStart}`)
@@ -40,12 +40,12 @@ export default function Time() {
     <Page eyebrow={tab === 'approve' ? 'Time' : `Week ${weekNumber(weekStart)} · ${weekLabel(weekStart)}`} title={title || undefined} subtitle={subtitle}
       actions={<>
         {timer && <StopButton timer={timer} className="btn light" onStopped={() => { setTimer(null); reload() }} />}
-        <button className={timer ? 'btn on-dark-ghost' : 'btn light'} onClick={() => create.time()}><Icon name="plus" />Log time</button>
+        <button className={timer ? 'btn on-dark-ghost' : 'btn light'} onClick={() => create.time()}><Icon name="clock" />Log time</button>
       </>}>
       <div className={'tm-tools' + (lead ? '' : ' solo')}>
         {lead && <Segmented<Tab> label="Time view" value={tab} onChange={go} options={[{ value: 'mine', label: 'My week' }, { value: 'team', label: 'Team' }, { value: 'approve', label: <>To approve{waiting > 0 && <span className="count">{waiting}</span>}</> }]} />}
         {tab !== 'approve' && <span className="tm-bar-end"><WeekPicker weekStart={weekStart} onChange={setWeek} />
-          <button className="btn ghost tm-export" onClick={() => setExporting(true)}><Icon name="download" size={16} />Export</button></span>}
+          {can(me, 'data.export') && <button className="btn ghost tm-export" onClick={() => setExporting(true)}><Icon name="download" size={16} />Export</button>}</span>}
       </div>
       {tab === 'mine' && (week ? <MyTimesheet key={weekStart} week={week} weekStart={weekStart} timer={timer} setTimer={setTimer} setWeek={setWeekData} reload={reload} /> : error ? <ErrorState error={error} retry={reload} /> : <Wait />)}
       {tab === 'team' && (team ? <TeamHours team={team} weekStart={weekStart} /> : teamError ? <ErrorState error={teamError} retry={reloadTeam} /> : <Wait />)}

@@ -7,7 +7,8 @@ import { Menu, useConfirm } from '../controls'
 import { ago, firstName, useAction, useAuth, useData, useDirectory } from '../lib'
 import type { Attachment, FileRow, FileSpace } from '../types'
 import { Bar, Field, Icon, Modal } from '../ui'
-import { lookInside, shownAs, type Programs } from './inspect'
+import { inspectFile, saveAs, type ProgramFiles } from './inspect'
+import { shownAs } from './show'
 import { cancel, pause, resume, retryPost, useUploads, type Up } from './store'
 
 const PICTURES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']), PLAYS = new Set(['mp4', 'm4v', 'mov', 'webm', 'mp3', 'm4a', 'wav', 'ogg', 'opus', 'flac'])
@@ -16,7 +17,7 @@ const canShow = (a: Attachment) => { const e = extOf(a.name); return PICTURES.ha
 
 /** What the workspace allows and how full it is. The server has the last word. */
 export const useSpace = () => useData<FileSpace>('/files/space')
-export const programsOf = (s: FileSpace | null): Programs => s?.programs ?? 'NotAllowed'
+export const programsOf = (s: FileSpace | null): ProgramFiles => s?.programs ?? 'NotAllowed'
 
 /* ---------------- State ---------------- */
 export function StateBadge({ a, quiet }: { a: Attachment; /** Leaves out "Ready", where that goes without saying. */ quiet?: boolean }) {
@@ -60,13 +61,11 @@ export function useOpenFile(a: Attachment) {
   const download = () => run(async () => {
     if (a.state === 'Careful' && !await mayOpen()) return
     stop.current = new AbortController(); setDone(0)
-    try { saveFile(await getFile(`/attachments/${a.id}`, { signal: stop.current.signal, onProgress: n => setDone(n) }), safeName(a.name)) }
+    try { saveFile(await getFile(`/attachments/${a.id}`, { signal: stop.current.signal, onProgress: n => setDone(n) }), saveAs(a.name)) }
     catch (e) { if (!stop.current.signal.aborted) throw e } finally { setDone(null) }
   })
   return { download, busy, percent: done === null ? null : Math.floor(done / Math.max(1, a.size) * 100), mayOpen, sender }
 }
-/** A script that would run on a double-click is saved as text. */
-const safeName = (n: string) => (/\.(js|jse|vbs|vbe|wsf|wsh|hta|bat|cmd|ps1|reg|sct)$/i.test(n) ? n + '.txt' : n)
 const until = (a: Attachment) => (a.expiresAt ? `until ${new Date(a.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : '')
 
 /** A file in a chat. */
@@ -108,11 +107,11 @@ export function FileViewer({ a, onClose }: { a: Attachment; onClose: () => void 
     const box = await getFile(`/attachments/${a.id}`, { onProgress: setDone }), d = await unlock(box, password)
     if (!d) { setError('That password doesn’t open this file.'); return }
     // Nobody could look inside until now, so this browser does.
-    const look = await lookInside(d, a.name, programsOf(space), true)
-    if (look.verdict === 'blocked') { setError(look.note + ' It was locked, so it couldn’t be checked before. It won’t be opened here.'); return }
-    setWarn(look.note); setData(d); setError(''); setPassword('')
+    const look = await inspectFile(d, a.name, programsOf(space))
+    if (look.verdict === 'Blocked') { setError(look.message + ' It was locked, so it couldn’t be checked before. It won’t be opened here.'); return }
+    setWarn(look.verdict === 'Careful' ? look.message : ''); setData(d); setError(''); setPassword('')
   })
-  const save = async () => { if (!data || part) return open.download(); const note = warn || (a.state === 'Careful' ? a.note : ''); if (!note || await open.mayOpen(note)) saveFile(data, safeName(a.name)) }
+  const save = async () => { if (!data || part) return open.download(); const note = warn || (a.state === 'Careful' ? a.note : ''); if (!note || await open.mayOpen(note)) saveFile(data, saveAs(a.name)) }
   const about = [size(a.size), `from ${open.sender}`, ago(a.createdAt), until(a)].filter(Boolean).join(' · ')
   return (
     <Modal title={a.name} size="wide" onClose={onClose} footer={(data || !show) && <button className="btn" disabled={open.busy} onClick={save}><Icon name="download" />{open.percent !== null ? `${open.percent}%` : 'Save'}</button>}>

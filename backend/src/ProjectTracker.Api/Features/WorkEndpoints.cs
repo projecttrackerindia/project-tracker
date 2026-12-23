@@ -8,10 +8,10 @@ using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
 namespace ProjectTracker.Api.Features;
 
 public record ProjectRequest(string Name, string? Goal, string? Color, Guid? LeadMemberId, Guid[]? MemberIds,
-    DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, bool CreateChat = true);
+    DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, bool CreateChat = true, string? Visibility = null);
 public record ProjectDto(Guid Id, string Name, string Key, string Goal, string Color, Guid? LeadMemberId, Guid[] MemberIds,
     DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, decimal LoggedHours, int OpenTasks, int DoneTasks,
-    int Progress, string Health, bool BudgetWarning);
+    int Progress, string Health, bool BudgetWarning, string Visibility);
 
 public record TaskRequest(Guid? ProjectId, string? Title, string? Description, string? Status, string? Priority,
     Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate, decimal? EstimateHours, double? SortOrder,
@@ -28,7 +28,7 @@ public record CommentDto(Guid Id, Guid AuthorMemberId, string Body, DateTimeOffs
 public record TimeLogDto(Guid Id, Guid MemberId, DateOnly Date, decimal Hours, string Note, string Source);
 public record DependencyDto(Guid TaskId, string Key, string Title, string Status, string Direction);
 public record TaskDetailDto(TaskDto Task, Guid CreatedByMemberId, IEnumerable<ChecklistItem> Checklist, IEnumerable<CommentDto> Comments,
-    IEnumerable<TimeLogDto> TimeLog, IEnumerable<DependencyDto> Dependencies, bool CanEdit);
+    IEnumerable<TimeLogDto> TimeLog, IEnumerable<DependencyDto> Dependencies, bool CanEdit, bool CanDelete, bool CanAssign, int HiddenBlockers);
 
 public static class WorkEndpoints
 {
@@ -80,7 +80,7 @@ public static class WorkEndpoints
             var logged = Math.Round(r.Minutes / 60m, 2);
             return new ProjectDto(r.p.Id, r.p.Name, r.p.Key, r.p.Goal, r.p.Color, r.p.LeadMemberId, r.MemberIds,
                 r.p.StartDate, r.p.EndDate, r.p.HoursBudget, logged, r.Open, r.Done, progress, health,
-                r.p.HoursBudget is { } b && b > 0 && logged >= b * 0.8m);
+                r.p.HoursBudget is { } b && b > 0 && logged >= b * 0.8m, r.p.Visibility.ToString());
         }).ToList();
     }
 
@@ -89,7 +89,27 @@ public static class WorkEndpoints
 
     internal static bool CanEdit(CurrentMember me, TaskItem t, Project p) => CanEdit(me, t, p.LeadMemberId);
     private static bool CanEdit(CurrentMember me, TaskItem t, Guid? projectLeadId) =>
-        me.IsLeadOrAbove || t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id || projectLeadId == me.Id;
+        t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id || me.CanIn(projectLeadId, Perm.EditTasks);
+
+    /// <summary>
+    /// Giving a task to someone puts them on the project. That is only for people who run the project when it opens the project to
+    /// them: a guest, or anyone new on a team-only project.
+    /// </summary>
+    internal static async Task<string?> JoinAsync(AppDbContext db, CurrentMember me, Project p, Guid who, CancellationToken ct)
+    {
+        if (db.ProjectMembers.Local.Any(m => m.ProjectId == p.Id && m.MemberId == who) || await db.ProjectMembers.AnyAsync(m => m.ProjectId == p.Id && m.MemberId == who, ct)) return null;
+        if (p.LeadMemberId != who && !me.CanIn(p.LeadMemberId, Perm.EditProjects))
+        {
+            var guest = await db.Members.AnyAsync(m => m.Id == who && m.Role == MemberRole.Guest, ct);
+            if (guest || p.Visibility == ProjectVisibility.Team && !(await ProjectAccess.WhoSeesAsync(db, p.Id, ct)).Contains(who))
+                return "That person isn't on this project's team. Ask the project lead to add them first.";
+        }
+        db.ProjectMembers.Add(new ProjectMember { ProjectId = p.Id, MemberId = who });
+        return null;
+    }
+
+    /// <summary>Only an admin's project setting or its lead counts; a guest can be on a team but never lead it.</summary>
+    private static Task<bool> IsGuestAsync(AppDbContext db, Guid? id, CancellationToken ct) => db.Members.AnyAsync(m => m.Id == id && m.Role == MemberRole.Guest, ct);
 
     /// <summary>One notice and one email a person, however many tasks. More tasks in the next minutes join the same email.</summary>
     internal static async Task TellAssigneeAsync(Guid who, IReadOnlyList<TaskItem> tasks, CurrentMember me, AppDbContext db, Notifier notify, CancellationToken ct)
@@ -122,7 +142,9 @@ public static class WorkEndpoints
         if (Validation.Required(req.Title, "title", "Say what needs doing.") is { } bad) return (null, bad);
         var p = await db.Projects.FirstOrDefaultAsync(x => x.Id == req.ProjectId && x.ArchivedAt == null, ct);
         if (p is null) return (null, Results.NotFound());
+        if (!me.CanIn(p.LeadMemberId, Perm.CreateTasks)) return (null, Perm.Denied(Perm.CreateTasks));
         if (!await Refs.MemberAsync(db, req.AssigneeMemberId, ct)) return (null, Refs.Invalid("assigneeMemberId", "That person isn't in this workspace."));
+        if (req.AssigneeMemberId is { } to && to != me.Id && !me.CanIn(p.LeadMemberId, Perm.Assign)) return (null, Perm.Denied(Perm.Assign));
         if (req.StartDate is { } s && req.DueDate is { } d && d < s) return (null, Refs.Invalid("dueDate", "The due date is before the start."));
 
         var last = Math.Max(await db.Tasks.MaxAsync(x => (double?)x.SortOrder, ct) ?? 0, db.Tasks.Local.Select(x => x.SortOrder).DefaultIfEmpty(0).Max());
@@ -137,10 +159,8 @@ public static class WorkEndpoints
             EstimateHours = req.EstimateHours is > 0 ? Math.Min(req.EstimateHours.Value, 1000) : null,
             SortOrder = req.SortOrder ?? last + 1,
         };
+        if (t.AssigneeMemberId is { } add && await JoinAsync(db, me, p, add, ct) is { } no) return (null, Refs.Invalid("assigneeMemberId", no));
         db.Tasks.Add(t);
-        if (t.AssigneeMemberId is { } add && db.ProjectMembers.Local.All(pm => pm.ProjectId != p.Id || pm.MemberId != add)
-            && !await db.ProjectMembers.AnyAsync(pm => pm.ProjectId == p.Id && pm.MemberId == add, ct))
-            db.ProjectMembers.Add(new ProjectMember { ProjectId = p.Id, MemberId = add });
         return (t, null);
     }
 
@@ -157,18 +177,19 @@ public static class WorkEndpoints
 
         g.MapPost("/projects", async (ProjectRequest req, CurrentMember me, AppDbContext db, Notifier notify, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
-            if (!me.IsLeadOrAbove) return Results.Problem("Only leads and admins can create projects.", statusCode: 403);
+            if (me.Refuse(Perm.CreateProjects) is { } no) return no;
             if (Validation.Required(req.Name, "name", "Give the project a name.") is { } bad) return bad;
             if (req.StartDate is { } s && req.EndDate is { } e && e < s) return Results.ValidationProblem(new Dictionary<string, string[]> { ["endDate"] = ["The end date is before the start."] });
 
             if (!await Refs.MemberAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "That person isn't in this workspace.");
+            if (await IsGuestAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "A guest can't lead a project.");
             var name = Validation.Clean(req.Name, 120);
             if (name.Length == 0) return Refs.Invalid("name", "Give the project a name.");
             var baseKey = new string(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]))
                 .Where(char.IsAsciiLetterOrDigit).Take(3).ToArray());
             if (baseKey.Length < 2) baseKey = (new string(name.Where(char.IsAsciiLetter).ToArray()).ToUpperInvariant() + "PRJ")[..3];
             var key = baseKey; var n = 2;
-            while (await db.Projects.AnyAsync(p => p.Key == key, ct)) key = baseKey + n++;
+            while (await db.Projects.IgnoreQueryFilters(AppDbContext.AlsoHidden).AnyAsync(p => p.Key == key, ct)) key = baseKey + n++;
 
             var count = await db.Projects.CountAsync(ct);
             var p = new Project
@@ -177,6 +198,7 @@ public static class WorkEndpoints
                 Color = Validation.Color(req.Color, ProjectColors[count % ProjectColors.Length]),
                 LeadMemberId = req.LeadMemberId ?? me.Id, StartDate = req.StartDate, EndDate = req.EndDate,
                 HoursBudget = req.HoursBudget is > 0 ? req.HoursBudget : null,
+                Visibility = Enum.TryParse<ProjectVisibility>(req.Visibility, out var vis) && Enum.IsDefined(vis) ? vis : me.Workspace!.DefaultProjectVisibility,
             };
             var memberIds = (req.MemberIds ?? []).Append(p.LeadMemberId!.Value).Append(me.Id).Distinct().ToList();
             var valid = await Refs.MembersAsync(db, memberIds, ct);
@@ -192,12 +214,13 @@ public static class WorkEndpoints
         });
 
         // Dates and hours budget are replaced as sent: leaving one out, or null, clears it.
-        g.MapPut("/projects/{id:guid}", async (Guid id, ProjectRequest req, CurrentMember me, AppDbContext db, Notifier notify, TimeProvider clock, CancellationToken ct) =>
+        g.MapPut("/projects/{id:guid}", async (Guid id, ProjectRequest req, CurrentMember me, AppDbContext db, Notifier notify, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, TimeProvider clock, CancellationToken ct) =>
         {
             var p = await db.Projects.Include(x => x.Members).FirstOrDefaultAsync(x => x.Id == id, ct);
             if (p is null) return Results.NotFound();
-            if (!me.IsAdmin && p.LeadMemberId != me.Id) return Results.Forbid();
+            if (!me.CanIn(p.LeadMemberId, Perm.EditProjects)) return Perm.Denied(Perm.EditProjects);
             if (!await Refs.MemberAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "That person isn't in this workspace.");
+            if (req.LeadMemberId != p.LeadMemberId && await IsGuestAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "A guest can't lead a project.");
             if (Validation.Clean(req.Name, 120) is { Length: > 0 } newName) p.Name = newName;
             p.Goal = Validation.Clean(req.Goal ?? p.Goal, 300);
             p.Color = Validation.Color(req.Color, p.Color);
@@ -209,15 +232,25 @@ public static class WorkEndpoints
             if (req.MemberIds is { } ids)
             {
                 var keep = (await Refs.MembersAsync(db, ids.Append(p.LeadMemberId!.Value), ct)).ToHashSet();
-                p.Members.RemoveAll(m => !keep.Contains(m.MemberId));
+                var left = p.Members.Select(m => m.MemberId).Where(m => !keep.Contains(m)).ToHashSet();
+                p.Members.RemoveAll(m => left.Contains(m.MemberId));
                 foreach (var mid in keep.Where(k => p.Members.All(m => m.MemberId != k))) p.Members.Add(new ProjectMember { MemberId = mid });
                 var chat = await db.Conversations.Include(c => c.Members).FirstOrDefaultAsync(c => c.ProjectId == p.Id, ct);
                 if (chat is not null)
+                {
+                    chat.Members.RemoveAll(m => left.Contains(m.MemberId)); // off the project means out of its chat
                     foreach (var mid in keep.Where(k => chat.Members.All(m => m.MemberId != k))) chat.Members.Add(new ConversationMember { MemberId = mid });
+                }
+            }
+            if (Enum.TryParse<ProjectVisibility>(req.Visibility, out var vis) && Enum.IsDefined(vis) && vis != p.Visibility)
+            {
+                p.Visibility = vis;
+                audit.Log(me.UserId, "project.visibility_changed", "Project", p.Id, $"{p.Name}: {(vis == ProjectVisibility.Team ? "only its team" : "everyone")}");
             }
             // Only people who are new to it, and a new lead. Changing dates or the goal tells nobody.
             await TellProjectAsync(p, p.Members.Select(m => m.MemberId).Where(id => !had.Contains(id) || (id == p.LeadMemberId && id != hadLead)), me, db, notify, ct);
             await db.SaveChangesAsync(ct);
+            await LiveChats.RecheckAsync(db, hub, me.WorkspaceId, ct);
             return Results.Ok((await ProjectDtosAsync(db, db.Projects.Where(x => x.Id == p.Id), await TodayAsync(db, me, clock, ct), ct))[0]);
         });
 
@@ -226,7 +259,7 @@ public static class WorkEndpoints
         {
             var p = await db.Projects.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (p is null) return Results.NotFound();
-            if (!me.IsAdmin && p.LeadMemberId != me.Id) return Results.Problem("Only the project lead or an admin can archive a project.", statusCode: 403);
+            if (!me.CanIn(p.LeadMemberId, Perm.ArchiveProjects)) return Perm.Denied(Perm.ArchiveProjects);
             p.ArchivedAt = restore == true ? null : DateTimeOffset.UtcNow;
             audit.Log(me.UserId, restore == true ? "project.restored" : "project.archived", "Project", p.Id);
             await db.SaveChangesAsync(ct);
@@ -288,17 +321,22 @@ public static class WorkEndpoints
             var comments = new List<CommentDto>();
             foreach (var c in await db.Comments.AsNoTracking().Where(c => c.TaskId == id).OrderBy(c => c.CreatedAt).ToListAsync(ct))
                 comments.Add(new CommentDto(c.Id, c.AuthorMemberId, await cipher.DecryptAsync(c.WorkspaceId, c.BodyCipher, ct), c.CreatedAt));
-            var log = await db.TimeEntries.AsNoTracking().Where(e => e.TaskId == id).OrderByDescending(e => e.Date).ThenByDescending(e => e.CreatedAt)
+            // The total on the task is for everyone; who worked which hours follows the hours-privacy setting.
+            var seen = HoursPrivacy.Visible(me.Workspace!, me.Member!, await db.Members.AsNoTracking().ToListAsync(ct)).ToList();
+            var log = await db.TimeEntries.AsNoTracking().Where(e => e.TaskId == id && seen.Contains(e.MemberId)).OrderByDescending(e => e.Date).ThenByDescending(e => e.CreatedAt)
                 .Select(e => new TimeLogDto(e.Id, e.MemberId, e.Date, Math.Round(e.Minutes / 60m, 2), e.Note, e.Source.ToString())).ToListAsync(ct);
             var deps = await db.TaskDependencies.AsNoTracking().Where(d => d.TaskId == id || d.DependsOnTaskId == id).ToListAsync(ct);
             var otherIds = deps.Select(d => d.TaskId == id ? d.DependsOnTaskId : d.TaskId).ToList();
             var others = await db.Tasks.AsNoTracking().Include(x => x.Project).Where(x => otherIds.Contains(x.Id)).ToListAsync(ct);
-            var depDtos = deps.Select(d =>
+            var gone = deps.Where(d => d.TaskId == id && others.All(o => o.Id != d.DependsOnTaskId)).Select(d => d.DependsOnTaskId).ToList();
+            var hiddenBlockers = gone.Count == 0 ? 0 : await db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoHidden).CountAsync(x => gone.Contains(x.Id) && x.Status != TaskStatus.Done, ct);
+            var depDtos = deps.Where(d => others.Any(o => o.Id == (d.TaskId == id ? d.DependsOnTaskId : d.TaskId))).Select(d =>
             {
                 var o = others.First(x => x.Id == (d.TaskId == id ? d.DependsOnTaskId : d.TaskId));
                 return new DependencyDto(o.Id, $"{o.Project!.Key}-{o.Number}", o.Title, o.Status.ToString(), d.TaskId == id ? "NeedsFirst" : "WaitingOnThis");
             });
-            return Results.Ok(new TaskDetailDto(dto, t.CreatedByMemberId, t.Checklist.OrderBy(c => c.SortOrder), comments, log, depDtos, CanEdit(me, t, t.Project!)));
+            return Results.Ok(new TaskDetailDto(dto, t.CreatedByMemberId, t.Checklist.OrderBy(c => c.SortOrder), comments, log, depDtos, CanEdit(me, t, t.Project!),
+                t.CreatedByMemberId == me.Id || me.CanIn(t.Project!.LeadMemberId, Perm.DeleteTasks), me.CanIn(t.Project!.LeadMemberId, Perm.Assign), hiddenBlockers));
         });
 
         g.MapPatch("/tasks/{id:guid}", async (Guid id, TaskRequest req, CurrentMember me, AppDbContext db, Notifier notify, TimeProvider clock, CancellationToken ct) =>
@@ -313,20 +351,27 @@ public static class WorkEndpoints
             {
                 if (st is TaskStatus.InProgress or TaskStatus.Done)
                 {
-                    var blockers = await db.TaskDependencies.Where(d => d.TaskId == id)
-                        .Join(db.Tasks, d => d.DependsOnTaskId, x => x.Id, (d, x) => x).Where(x => x.Status != TaskStatus.Done).Select(x => x.Title).ToListAsync(ct);
+                    // A blocker in a project this person can't see still blocks, but its title stays there.
+                    var hidden = db.HiddenProjects;
+                    var blockers = (await db.TaskDependencies.IgnoreQueryFilters(AppDbContext.AlsoHidden).Where(d => d.TaskId == id)
+                        .Join(db.Tasks, d => d.DependsOnTaskId, x => x.Id, (d, x) => x).Where(x => x.Status != TaskStatus.Done).Select(x => new { x.Title, x.ProjectId }).ToListAsync(ct))
+                        .Select(x => hidden.Contains(x.ProjectId) ? "a task in a project you can't see" : x.Title).ToList();
                     if (blockers.Count > 0) return Results.Problem(blockers.Count == 1 ? $"Finish “{blockers[0]}” first. This task depends on it." : $"Finish these first: {string.Join(", ", blockers.Select(b => $"“{b}”"))}.", statusCode: 409, title: "BLOCKED");
                 }
                 t.Status = st;
-                if (st == TaskStatus.Done && t.CreatedByMemberId != me.Id)
+                if (st == TaskStatus.Done && t.CreatedByMemberId != me.Id && (await ProjectAccess.WhoSeesAsync(db, t.ProjectId, ct)).Contains(t.CreatedByMemberId))
                     await notify.NotifyAsync(t.CreatedByMemberId, "done", $"{t.Title} is done", t.Project!.Name, $"/tasks/{t.Id}", ct: ct);
             }
             if (Enum.TryParse<TaskPriority>(req.Priority, out var pr)) t.Priority = pr;
             var before = t.AssigneeMemberId;
+            // Taking a task, or giving back your own, is always fine.
+            if ((req.ClearAssignee ? t.AssigneeMemberId is { } had && had != me.Id : req.AssigneeMemberId is { } to && to != me.Id && to != t.AssigneeMemberId)
+                && !me.CanIn(t.Project!.LeadMemberId, Perm.Assign)) return Perm.Denied(Perm.Assign);
             if (req.ClearAssignee) t.AssigneeMemberId = null;
             else if (req.AssigneeMemberId is { } a && a != t.AssigneeMemberId)
             {
                 if (!await db.Members.AnyAsync(m => m.Id == a && m.Status != MemberStatus.Removed, ct)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["assigneeMemberId"] = ["That person isn't in this workspace."] });
+                if (await JoinAsync(db, me, t.Project!, a, ct) is { } no) return Refs.Invalid("assigneeMemberId", no);
                 t.AssigneeMemberId = a;
             }
             if (req.ClearStartDate) t.StartDate = null; else if (req.StartDate is not null) t.StartDate = req.StartDate;
@@ -344,7 +389,7 @@ public static class WorkEndpoints
         {
             var t = await db.Tasks.Include(x => x.Project).FirstOrDefaultAsync(x => x.Id == id, ct);
             if (t is null) return Results.NotFound();
-            if (!me.IsLeadOrAbove && t.CreatedByMemberId != me.Id) return Results.Forbid();
+            if (t.CreatedByMemberId != me.Id && !me.CanIn(t.Project!.LeadMemberId, Perm.DeleteTasks)) return Perm.Denied(Perm.DeleteTasks);
             await db.TaskDependencies.Where(d => d.TaskId == id || d.DependsOnTaskId == id).ExecuteDeleteAsync(ct);
             await db.ChecklistItems.Where(c => c.TaskId == id).ExecuteDeleteAsync(ct);
             await db.Comments.Where(c => c.TaskId == id).ExecuteDeleteAsync(ct);
@@ -376,7 +421,8 @@ public static class WorkEndpoints
         {
             var item = await db.ChecklistItems.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (item is null) return Results.NotFound();
-            var t = await db.Tasks.Include(x => x.Project).FirstAsync(x => x.Id == item.TaskId, ct);
+            var t = await db.Tasks.Include(x => x.Project).FirstOrDefaultAsync(x => x.Id == item.TaskId, ct);
+            if (t is null) return Results.NotFound();
             if (!CanEdit(me, t, t.Project!)) return Results.Forbid();
             if (req.Done is { } done) item.Done = done;
             if (!string.IsNullOrWhiteSpace(req.Text)) item.Text = Validation.Clean(req.Text, 300);
@@ -388,7 +434,8 @@ public static class WorkEndpoints
         {
             var item = await db.ChecklistItems.FirstOrDefaultAsync(c => c.Id == id, ct);
             if (item is null) return Results.NotFound();
-            var t = await db.Tasks.Include(x => x.Project).FirstAsync(x => x.Id == item.TaskId, ct);
+            var t = await db.Tasks.Include(x => x.Project).FirstOrDefaultAsync(x => x.Id == item.TaskId, ct);
+            if (t is null) return Results.NotFound();
             if (!CanEdit(me, t, t.Project!)) return Results.Forbid();
             db.ChecklistItems.Remove(item); await db.SaveChangesAsync(ct);
             return Results.NoContent();
@@ -406,10 +453,12 @@ public static class WorkEndpoints
             // Tell anyone @mentioned, then the assignee and creator, once each; the comment text itself is not copied into the notification.
             var people = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
             var author = people.First(p => p.Id == me.Id).User!.Name;
-            var mentioned = people.Where(p => p.Id != me.Id && PeopleEndpoints.Mentions(body, p.User!.Name)).Select(p => p.Id).ToList();
+            // Nobody hears about a task in a project they can't open.
+            var sees = await ProjectAccess.WhoSeesAsync(db, t.ProjectId, ct);
+            var mentioned = people.Where(p => p.Id != me.Id && sees.Contains(p.Id) && PeopleEndpoints.Mentions(body, p.User!.Name)).Select(p => p.Id).ToList();
             foreach (var who in mentioned)
                 await notify.NotifyAsync(who, "mention", $"{author} mentioned you in {t.Title}", "", $"/tasks/{t.Id}", mail: n => MailGroups.CommentMail(t, [new(t.Id, author, n.Id, true)], notify.App), ct: ct);
-            foreach (var who in new[] { t.AssigneeMemberId, t.CreatedByMemberId }.OfType<Guid>().Distinct().Where(x => x != me.Id && !mentioned.Contains(x)))
+            foreach (var who in new[] { t.AssigneeMemberId, t.CreatedByMemberId }.OfType<Guid>().Distinct().Where(x => x != me.Id && sees.Contains(x) && !mentioned.Contains(x)))
                 await notify.NotifyAsync(who, "comment", $"New comment on {t.Title}", t.Project!.Name, $"/tasks/{t.Id}", mail: n => MailGroups.CommentMail(t, [new(t.Id, author, n.Id)], notify.App), ct: ct);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new CommentDto(c.Id, c.AuthorMemberId, body, c.CreatedAt));

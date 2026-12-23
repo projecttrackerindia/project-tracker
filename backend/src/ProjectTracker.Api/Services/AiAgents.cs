@@ -54,7 +54,7 @@ public sealed partial class AiAssistant
     private static decimal Quarter(decimal h) => Math.Floor(h * 4) / 4;
 
     /// <summary>Open tasks this person may change, by the same rule as editing a task.</summary>
-    private IQueryable<TaskItem> Mine() => me.IsLeadOrAbove ? facts.Live : facts.Live.Where(t => t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id || t.Project!.LeadMemberId == me.Id);
+    private IQueryable<TaskItem> Mine() => me.Can(Perm.EditTasks) ? facts.Live : facts.Live.Where(t => t.AssigneeMemberId == me.Id || t.CreatedByMemberId == me.Id || t.Project!.LeadMemberId == me.Id);
 
     // ---------- Risk scout ----------
     public async Task<RiskReport?> RisksAsync(Guid? projectId, CancellationToken ct)
@@ -78,7 +78,7 @@ public sealed partial class AiAssistant
         var overIds = tooMuch.Keys.ToList();
         var found = await Mine().AsNoTracking().Where(t => t.Status != TaskStatus.Done && (projectId == null || t.ProjectId == projectId)).Select(t => new
         {
-            t, t.Project!.Key, t.Project.Name,
+            t, t.Project!.Key, t.Project.Name, t.Project.LeadMemberId,
             Late = t.DueDate < today, NoOwner = t.AssigneeMemberId == null, Over = t.AssigneeMemberId != null && overIds.Contains(t.AssigneeMemberId.Value) && t.DueDate <= soon,
             Stalled = (t.Status == TaskStatus.InProgress || t.Status == TaskStatus.InReview) && t.UpdatedAt < quiet
                 && !db.TimeEntries.Any(e => e.TaskId == t.Id && e.Date > quietDay) && !db.Comments.Any(c => c.TaskId == t.Id && c.CreatedAt > quiet),
@@ -116,7 +116,7 @@ public sealed partial class AiAssistant
             var items = raw.Items.Where(i => i?.Key is not null && links.ContainsKey(i.Key) && !string.IsNullOrWhiteSpace(i.Why)).DistinctBy(i => i!.Key).Take(10).Select(i =>
             {
                 var x = picked[i!.Key!];
-                return new RiskItem(links[i.Key!], x.t.ProjectId, x.Name, x.t.AssigneeMemberId, x.t.StartDate, x.t.DueDate, Signs(i.Key!), Validation.Clean(i.Why, 300), Fix(i, x.t, people, today));
+                return new RiskItem(links[i.Key!], x.t.ProjectId, x.Name, x.t.AssigneeMemberId, x.t.StartDate, x.t.DueDate, Signs(i.Key!), Validation.Clean(i.Why, 300), Fix(i, x.t, people, today) is { } fix && (fix.Kind != "assign" || fix.AssigneeMemberId == me.Id || me.CanIn(x.LeadMemberId, Perm.Assign)) ? fix : null);
             }).ToList();
             return items.Count == 0 && raw.Items.Count > 0 ? null : Report(items, Validation.Clean(raw.Note, 300));
         }, ct);
@@ -220,7 +220,7 @@ public sealed partial class AiAssistant
             list.Add(new("hours", $"{missing:0.##}h missing {(w == week ? "this" : "last")} week", "Get a draft from your own task activity.", WeekStart: w));
             break;
         }
-        if (me.IsLeadOrAbove && await db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null && !db.Tasks.Any(t => t.ProjectId == p.Id)).OrderByDescending(p => p.CreatedAt).Select(p => new { p.Id, p.Name }).FirstOrDefaultAsync(ct) is { } empty)
+        if (me.Can(Perm.CreateTasks) && await db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null && !db.Tasks.Any(t => t.ProjectId == p.Id)).OrderByDescending(p => p.CreatedAt).Select(p => new { p.Id, p.Name }).FirstOrDefaultAsync(ct) is { } empty)
             list.Add(new("plan", $"{empty.Name} has no tasks", "Turn its goal into a first plan.", empty.Id));
         if (list.Count < 3 && await facts.Live.AnyAsync(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done, ct)) list.Add(new("day", "Plan your day", "What to do first, and a standup update."));
         if (list.Count < 3) list.Add(new("notes", "Notes to tasks", "Paste meeting notes and get the tasks in them."));

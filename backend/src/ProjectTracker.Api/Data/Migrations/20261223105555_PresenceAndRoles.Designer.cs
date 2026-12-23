@@ -12,8 +12,8 @@ using ProjectTracker.Api.Data;
 namespace ProjectTracker.Api.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261223111200_Files")]
-    partial class Files
+    [Migration("20261223105555_PresenceAndRoles")]
+    partial class PresenceAndRoles
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -68,42 +68,56 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("AiUsage");
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.AlertChoice", b =>
+                {
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AppOff")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("CallsThrough")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("DesktopOff")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("MentionsThrough")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Quiet")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeOnly>("QuietFrom")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<TimeOnly>("QuietTo")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("MemberId");
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.ToTable("AlertChoices", (string)null);
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.Attachment", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<string>("CheckCode")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(60)
-                        .HasColumnType("character varying(60)")
-                        .HasDefaultValue("");
-
-                    b.Property<string>("CheckMessage")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(400)
-                        .HasColumnType("character varying(400)")
-                        .HasDefaultValue("");
-
-                    b.Property<DateTimeOffset?>("CheckedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("CheckedBy")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasDefaultValue("");
-
                     b.Property<string>("ContentType")
                         .IsRequired()
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<Guid?>("ConversationId")
+                    b.Property<Guid>("ConversationId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("CreatedAt")
@@ -112,14 +126,6 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<bool>("HasThumb")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false);
-
-                    b.Property<Guid?>("KeyId")
-                        .HasColumnType("uuid");
-
                     b.Property<Guid?>("MessageId")
                         .HasColumnType("uuid");
 
@@ -127,31 +133,11 @@ namespace ProjectTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("bytea");
 
-                    b.Property<int>("PartBytes")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(0);
-
                     b.Property<bool>("Protected")
                         .HasColumnType("boolean");
 
-                    b.Property<string>("RealType")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasDefaultValue("");
-
                     b.Property<long>("Size")
                         .HasColumnType("bigint");
-
-                    b.Property<int>("State")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(0);
-
-                    b.Property<Guid?>("TaskId")
-                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UploaderMemberId")
                         .HasColumnType("uuid");
@@ -165,14 +151,7 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasIndex("MessageId");
 
-                    b.HasIndex("State")
-                        .HasFilter("\"State\" in (1, 2)");
-
-                    b.HasIndex("TaskId");
-
                     b.HasIndex("WorkspaceId");
-
-                    b.HasIndex("ConversationId", "CreatedAt");
 
                     b.ToTable("Attachments");
                 });
@@ -336,7 +315,13 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<Guid>("MemberId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("LastDeliveredAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("LastReadAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("WorkspaceId")
@@ -405,28 +390,6 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("DataRequests");
-                });
-
-            modelBuilder.Entity("ProjectTracker.Api.Domain.FilePart", b =>
-                {
-                    b.Property<Guid>("AttachmentId")
-                        .HasColumnType("uuid");
-
-                    b.Property<int>("Number")
-                        .HasColumnType("integer");
-
-                    b.Property<Guid>("Blob")
-                        .HasColumnType("uuid");
-
-                    b.Property<byte[]>("Sha256")
-                        .HasColumnType("bytea");
-
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("AttachmentId", "Number");
-
-                    b.ToTable("FileParts");
                 });
 
             modelBuilder.Entity("ProjectTracker.Api.Domain.Holiday", b =>
@@ -602,6 +565,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<string>("Phone")
                         .HasColumnType("text");
 
+                    b.Property<bool>("ReceiptsOff")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid?>("ReportsToMemberId")
                         .HasColumnType("uuid");
 
@@ -659,6 +625,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<byte[]>("CallUrlCipher")
                         .HasColumnType("bytea");
 
+                    b.Property<Guid?>("ClientId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("ConversationId")
                         .HasColumnType("uuid");
 
@@ -687,6 +656,10 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("ParentMessageId");
+
+                    b.HasIndex("AuthorMemberId", "ClientId")
+                        .IsUnique()
+                        .HasFilter("\"ClientId\" is not null");
 
                     b.HasIndex("ConversationId", "CreatedAt");
 
@@ -885,6 +858,46 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("PlatformSettings");
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.PresenceChoice", b =>
+                {
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Emoji")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<bool>("Hidden")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateOnly?>("LastSeen")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Mode")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("ModeUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset?>("TextUntil")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("MemberId");
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.ToTable("PresenceChoices", (string)null);
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.Project", b =>
                 {
                     b.Property<Guid>("Id")
@@ -928,6 +941,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<DateOnly?>("StartDate")
                         .HasColumnType("date");
 
+                    b.Property<int>("Visibility")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid");
 
@@ -969,6 +985,49 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("ProviderPlans");
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.PushDevice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Auth")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Device")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("LastUsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("PublicKey")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Endpoint")
+                        .IsUnique();
+
+                    b.HasIndex("MemberId");
+
+                    b.ToTable("PushDevices", (string)null);
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1003,6 +1062,29 @@ namespace ProjectTracker.Api.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("RefreshTokens");
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.ReturnWatch", b =>
+                {
+                    b.Property<Guid>("WatcherMemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TargetMemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("WatcherMemberId", "TargetMemberId");
+
+                    b.HasIndex("TargetMemberId");
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.ToTable("ReturnWatches", (string)null);
                 });
 
             modelBuilder.Entity("ProjectTracker.Api.Domain.RunningTimer", b =>
@@ -1329,6 +1411,23 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.WorkHours", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<TimeOnly>("End")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<TimeOnly>("Start")
+                        .HasColumnType("time without time zone");
+
+                    b.HasKey("WorkspaceId");
+
+                    b.ToTable("WorkHours", (string)null);
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.Workspace", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1354,6 +1453,9 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.Property<decimal>("DailyHours")
                         .HasColumnType("numeric");
+
+                    b.Property<int>("DefaultProjectVisibility")
+                        .HasColumnType("integer");
 
                     b.Property<string>("DisabledFestivals")
                         .IsRequired()
@@ -1388,10 +1490,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<decimal>("OvertimeThresholdHours")
                         .HasColumnType("numeric");
 
-                    b.Property<int>("ProgramFiles")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(0);
+                    b.Property<string>("RolePermissions")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("SuspendedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1430,6 +1531,15 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("Workspaces");
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.AlertChoice", b =>
+                {
+                    b.HasOne("ProjectTracker.Api.Domain.Member", null)
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.ChecklistItem", b =>
                 {
                     b.HasOne("ProjectTracker.Api.Domain.TaskItem", null)
@@ -1444,15 +1554,6 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasOne("ProjectTracker.Api.Domain.Conversation", null)
                         .WithMany("Members")
                         .HasForeignKey("ConversationId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("ProjectTracker.Api.Domain.FilePart", b =>
-                {
-                    b.HasOne("ProjectTracker.Api.Domain.Attachment", null)
-                        .WithMany()
-                        .HasForeignKey("AttachmentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -1477,11 +1578,44 @@ namespace ProjectTracker.Api.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.PresenceChoice", b =>
+                {
+                    b.HasOne("ProjectTracker.Api.Domain.Member", null)
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.ProjectMember", b =>
                 {
                     b.HasOne("ProjectTracker.Api.Domain.Project", null)
                         .WithMany("Members")
                         .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.PushDevice", b =>
+                {
+                    b.HasOne("ProjectTracker.Api.Domain.Member", null)
+                        .WithMany()
+                        .HasForeignKey("MemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.ReturnWatch", b =>
+                {
+                    b.HasOne("ProjectTracker.Api.Domain.Member", null)
+                        .WithMany()
+                        .HasForeignKey("TargetMemberId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ProjectTracker.Api.Domain.Member", null)
+                        .WithMany()
+                        .HasForeignKey("WatcherMemberId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { ApiError, del, get, post, putBytes } from '../api'
 import { extOf, lock } from '../chat/secure'
 import type { Attachment, Message } from '../types'
-import { makeThumb } from './inspect'
+import { makeThumb } from './show'
 
 /* Everything on its way up, for the whole app. It lives outside the pages, so walking around doesn't stop it, and on this
    device's disk (IndexedDB), so a reload or a closed tab can go on where it stopped. */
@@ -231,7 +231,7 @@ async function settle(key: string) {
   if (!b || !('chat' in b.where) || b.posting || !mine.length || mine.some(j => j.stage !== 'done' || j.restored)) return
   b.posting = true; b.note = ''; show()
   try {
-    const m = await stubborn(() => post<Message>(`/conversations/${(b.where as { chat: string }).chat}/messages`, { body: b.body, attachmentIds: mine.map(j => j.id), parentMessageId: (b.where as { thread?: string }).thread }), new AbortController().signal)
+    const m = await stubborn(() => post<Message>(`/conversations/${(b.where as { chat: string }).chat}/messages`, { body: b.body, attachmentIds: mine.map(j => j.id), parentMessageId: (b.where as { thread?: string }).thread, clientId: b.key }), new AbortController().signal)
     mine.forEach(drop); batches.delete(key)
     dispatchEvent(new CustomEvent('pt:sent', { detail: m }))
   } catch (e) { b.posting = false; b.note = e instanceof ApiError ? e.message : 'Network problem. Check your connection.' }

@@ -9,13 +9,20 @@ public class TenantContext
 {
     public Guid WorkspaceId { get; private set; }
     public bool HasTenant => WorkspaceId != Guid.Empty;
-    public void Set(Guid workspaceId) => WorkspaceId = workspaceId;
+    public void Set(Guid workspaceId) { if (workspaceId != WorkspaceId) Hide([], []); WorkspaceId = workspaceId; }
+
+    /// <summary>Projects (and their chats) the person asking may not see. Every query leaves them out. Empty in background jobs.</summary>
+    public Guid[] HiddenProjects { get; private set; } = [];
+    public Guid[] HiddenChats { get; private set; } = [];
+    public void Hide(Guid[] projects, Guid[] chats) => (HiddenProjects, HiddenChats) = (projects, chats);
 }
 
 public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext tenant) : DbContext(options)
 {
     // Read by the global query filters below; EF re-evaluates it for every query.
     public Guid CurrentWorkspaceId => tenant.WorkspaceId;
+    public Guid[] HiddenProjects => tenant.HiddenProjects;
+    public Guid[] HiddenChats => tenant.HiddenChats;
 
     public DbSet<User> Users => Set<User>();
     public DbSet<Workspace> Workspaces => Set<Workspace>();
@@ -137,10 +144,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<TaskItem>().HasIndex(x => new { x.WorkspaceId, x.CompletedAt });
         b.Entity<Comment>().HasIndex(x => x.TaskId);
         b.Entity<Message>().HasIndex(x => x.ParentMessageId);
+        b.Entity<Message>().HasIndex(x => new { x.AuthorMemberId, x.ClientId }).IsUnique().HasFilter("\"ClientId\" is not null");
         b.Entity<ConversationMember>().HasIndex(x => x.MemberId);
         b.Entity<Conversation>().HasIndex(x => x.ProjectId);
         b.Entity<Timesheet>().HasIndex(x => new { x.WorkspaceId, x.WeekStart });
         b.Entity<TaskDependency>().HasIndex(x => x.DependsOnTaskId);
+
+        b.AddPresence();
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))
@@ -149,10 +159,25 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
             method.MakeGenericMethod(type.ClrType).Invoke(this, [b]);
         }
+
+        // Team-only projects: what the person asking may not see is left out of every query, whichever page asks.
+        // Ignoring only "visible" (never both) is for bookkeeping such as unique keys; nothing read that way may be shown.
+        b.Entity<Project>().HasQueryFilter(Visible, e => !HiddenProjects.Contains(e.Id));
+        b.Entity<ProjectMember>().HasQueryFilter(Visible, e => !HiddenProjects.Contains(e.ProjectId));
+        b.Entity<TaskItem>().HasQueryFilter(Visible, e => !HiddenProjects.Contains(e.ProjectId));
+        b.Entity<Conversation>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.Id));
+        b.Entity<ConversationMember>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
+        b.Entity<Message>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
+        b.Entity<Attachment>().HasQueryFilter(Visible, e => (e.ConversationId == null || !HiddenChats.Contains(e.ConversationId.Value))
+            && (e.TaskId == null || !Tasks.Any(t => t.Id == e.TaskId && HiddenProjects.Contains(t.ProjectId))));
     }
 
+    private const string Visible = "visible";
+    /// <summary>For <c>IgnoreQueryFilters(AppDbContext.AlsoHidden)</c>: this workspace's rows, team-only ones included.</summary>
+    public static readonly string[] AlsoHidden = [Visible];
+
     private void ApplyTenantFilter<T>(ModelBuilder b) where T : class, ITenantOwned =>
-        b.Entity<T>().HasQueryFilter(e => e.WorkspaceId == CurrentWorkspaceId);
+        b.Entity<T>().HasQueryFilter("workspace", e => e.WorkspaceId == CurrentWorkspaceId);
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {

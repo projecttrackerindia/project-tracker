@@ -171,4 +171,4 @@ jobs:
           for i in $(seq 1 30); do docker exec db pg_isready -h 127.0.0.1 -U postgres && break; sleep 1; done
           for i in 1 2; do docker run --rm --network pt --read-only --tmpfs /tmp:exec --env-file prod.env pt-migrate; done
           docker run -d --name api --network pt --read-only --tmpfs /tmp -p 8083:8080 --env-file prod.env pt-api
-          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8083/health || { docker logs api; exit 1; }
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8083/health || { docker logs api; exit 1; } # it refuses to start without a time zone list

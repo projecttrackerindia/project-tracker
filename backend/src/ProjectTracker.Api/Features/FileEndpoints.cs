@@ -40,14 +40,17 @@ public static partial class FileEndpoints
     internal static string CleanName(string? name)
     {
         var s = (name ?? "").Replace('\\', '/');
-        s = Validation.Clean(s[(s.LastIndexOf('/') + 1)..], 150).Trim().TrimEnd('.', ' ');
+        s = Shorten(Validation.Clean(s[(s.LastIndexOf('/') + 1)..], 1000, multiline: false)).Trim().TrimEnd('.', ' ');
         s = string.Concat(s.Select(c => "<>:\"|?*".Contains(c) ? '_' : c));
         return s.Length == 0 ? "file" : s;
+        // The ending says what a file is, so a long name is cut before it, not through it.
+        static string Shorten(string n)
+        {
+            var end = Path.GetExtension(n);
+            return n.Length <= 150 ? n : end.Length is > 0 and < 20 ? n[..(150 - end.Length)] + end : n[..150];
+        }
     }
 
-    /// <summary>Text that Windows would run on a double-click gets ".txt" added, so opening it shows it instead.</summary>
-    internal static string DownloadName(string name) => RunsOnDoubleClick().IsMatch(name) ? name + ".txt" : name;
-    [GeneratedRegex(@"\.(js|jse|vbs|vbe|wsf|wsh|hta|bat|cmd|ps1|reg|sct)$", RegexOptions.IgnoreCase)] private static partial Regex RunsOnDoubleClick();
     [GeneratedRegex("^[a-z0-9.+-]+/[a-z0-9.+-]+$", RegexOptions.IgnoreCase)] private static partial Regex MimeType();
 
     private static IResult Bad(string message) => Results.ValidationProblem(new Dictionary<string, string[]> { ["file"] = [message] });
@@ -74,12 +77,14 @@ public static partial class FileEndpoints
     private static async Task<(Attachment? file, IResult? bad)> NewAsync(StartUploadRequest req, CurrentMember me, AppDbContext db, IFieldCipher cipher, IConfiguration config, CancellationToken ct)
     {
         if (!await MayAddAsync(db, me.Id, req.ConversationId, req.TaskId, ct)) return (null, Results.NotFound());
+        // Judged on the name exactly as it was sent: cleaning it would hide the trick.
+        if (FileRules.NameTrick(req.Name ?? "") is { } trick) return (null, Bad(trick));
         if (req.Size <= 0) return (null, Bad("That file is empty."));
         if (req.Size > MaxBytes + (req.Locked ? LockExtra : 0)) return (null, Bad(TooBig));
         if (req.ExpiresInDays is { } d and not (1 or 7 or 30)) return (null, Bad("Pick 1, 7 or 30 days."));
-        if (await db.Attachments.CountAsync(a => a.UploaderMemberId == me.Id && a.State == FileState.Uploading, ct) >= UnfinishedEach) return (null, Bad("You have many unfinished uploads. Finish or cancel some first."));
+        if (await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).CountAsync(a => a.UploaderMemberId == me.Id && a.State == FileState.Uploading, ct) >= UnfinishedEach) return (null, Bad("You have many unfinished uploads. Finish or cancel some first."));
         // Unfinished files count with their full size, so what was started can also be finished.
-        if (await db.Attachments.SumAsync(a => a.Size, ct) + req.Size > Quota(config)) return (null, Bad("Your workspace is out of file space. Remove old files, or write to support@projecttracker.in for more."));
+        if (await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct) + req.Size > Quota(config)) return (null, Bad("Your workspace is out of file space. Remove old files, or write to support@projecttracker.in for more."));
         var a = new Attachment
         {
             WorkspaceId = me.WorkspaceId, ConversationId = req.ConversationId, TaskId = req.TaskId, UploaderMemberId = me.Id, Size = req.Size, Protected = req.Locked,
@@ -236,7 +241,7 @@ public static partial class FileEndpoints
             // The engine learns daily: a recent file is looked at again, behind the download.
             if (scanner.Configured && !a.Protected && a.CheckedAt < DateTimeOffset.UtcNow.AddDays(-1) && a.CreatedAt > DateTimeOffset.UtcNow.AddDays(-30)) _ = checker.CheckAsync(a.WorkspaceId, a.Id);
 
-            var name = DownloadName(await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct));
+            var name = FileRules.SaveAs(await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct));
             var h = http.Response.Headers;
             h.ContentSecurityPolicy = "sandbox; default-src 'none'; frame-ancestors 'none'";
             if (a.PartBytes == 0)
@@ -321,7 +326,7 @@ public static partial class FileEndpoints
 
         g.MapGet("/files/space", async (CurrentMember me, AppDbContext db, IVirusScanner scanner, IConfiguration config, CancellationToken ct) => Results.Ok(new
         {
-            used = await db.Attachments.SumAsync(a => a.Size, ct), files = await db.Attachments.CountAsync(a => a.Size > 0 && a.State != FileState.Uploading, ct), quota = Quota(config), maxFile = MaxBytes,
+            used = await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct), files = await db.Attachments.CountAsync(a => a.Size > 0 && a.State != FileState.Uploading, ct), quota = Quota(config), maxFile = MaxBytes,
             programs = (await db.Workspaces.Where(w => w.Id == me.WorkspaceId).Select(w => w.ProgramFiles).FirstAsync(ct)).ToString(), antivirus = scanner.Configured,
         }));
 

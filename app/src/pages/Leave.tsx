@@ -47,7 +47,7 @@ export default function Leave() {
   return (
     <Page back={{ to: '/calendar', label: 'Calendar' }} title="Leave & time off"
       subtitle={!ready ? 'Ask for time off and see who is away' : awayToday.length ? `${plural(awayToday.length, 'person', 'people')} away today` : 'Everyone is in today'}
-      actions={<button className="btn light" onClick={() => create.leave()}><Icon name="plus" />Request time off</button>}>
+      actions={<button className="btn light" onClick={() => create.leave()}><Icon name="leave" />Request time off</button>}>
       {!ready ? near.error ? <Empty title="We couldn't load this" action={<button className="btn" onClick={changed}>Try again</button>}>Check your connection.</Empty> : <div className="lv-grid"><Loading rows={3} /><Loading rows={2} /></div> : <div className="lv-grid">
         <div className="stack lv-col">
           {toDecide.length > 0 && <Section title="Waiting for you" action={<Pill tone="yellow">{toDecide.length}</Pill>}>

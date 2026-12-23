@@ -167,16 +167,19 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         var outbox = sp.GetRequiredService<EmailOutbox>();
         var next = today.AddDays(1);
         while (!WorkCalendar.IsWorkDay(ws, next)) next = next.AddDays(1);
-        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project)
+        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project!.Members)
             .Where(t => t.AssigneeMemberId != null && t.Status != TaskStatus.Done && t.DueDate <= next && t.Project!.ArchivedAt == null)
             .OrderBy(t => t.DueDate).ThenByDescending(t => t.Priority).ToListAsync(ct);
         var ids = tasks.Select(t => t.AssigneeMemberId!.Value).Distinct().ToList();
         var off = await db.Holidays.AsNoTracking().Where(h => h.IsDayOff && h.Date == today).Select(h => h.OfficeId).ToListAsync(ct);
         var away = await db.LeaveRequests.AsNoTracking().Where(l => l.Status == LeaveStatus.Approved && (l.Type == LeaveType.Leave || l.Type == LeaveType.Sick) && l.StartDate <= today && l.EndDate >= today).Select(l => l.MemberId).ToListAsync(ct);
+        var everyone = await db.Members.AsNoTracking().ToListAsync(ct);
         foreach (var m in await db.Members.AsNoTracking().Include(m => m.User).Where(m => ids.Contains(m.Id) && m.Status == MemberStatus.Active).ToListAsync(ct))
         {
             if (m.EmailOff.HasFlag(EmailTopic.Digest) || away.Contains(m.Id) || off.Any(o => o == null || o == m.OfficeId)) continue;
-            var mine = tasks.Where(t => t.AssigneeMemberId == m.Id).ToList();
+            // Someone who can't open a project any more doesn't read about it here.
+            var mine = ProjectAccess.Seen(m, tasks.Where(t => t.AssigneeMemberId == m.Id), everyone);
+            if (mine.Count == 0) continue;
             DigestSection Part(string heading, string color, IEnumerable<TaskItem> list, int show)
             {
                 var all = list.ToList();
@@ -220,12 +223,17 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         var outbox = sp.GetRequiredService<EmailOutbox>();
         var recipients = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status == MemberStatus.Active).ToListAsync(ct);
         var appUrl = config["App:PublicUrl"] ?? "http://localhost:5173";
+        var tenant = sp.GetRequiredService<TenantContext>();
+        var everything = report;
         foreach (var m in recipients)
         {
+            // Someone kept out of a team-only project gets a report that was counted without it.
+            await Viewer.HideAsync(db, tenant, m, ct);
+            report = tenant.HiddenProjects.Length == 0 ? everything : await sp.GetRequiredService<WeeklyReportService>().BuildAsync(ws, weekStart, today, ct);
             // Never more than the hours-privacy setting lets this person see, whatever the report audience says.
             var visible = HoursPrivacy.Visible(ws, m, recipients);
-            var wantsTeam = ws.WeeklyReportAudience == ReportAudience.Everyone || m.Role >= MemberRole.Lead;
-            var seesAll = visible.Count == recipients.Count;
+            var wantsTeam = Perm.Has(ws, m.Role, Perm.SeeReport) && (ws.WeeklyReportAudience == ReportAudience.Everyone || m.Role >= MemberRole.Lead);
+            var seesAll = visible.Count == recipients.Count && tenant.HiddenProjects.Length == 0;
             if (m.EmailOff.HasFlag(EmailTopic.Weekly)) continue;
             if (wantsTeam && seesAll) outbox.Queue(m, new Mail(EmailTopic.Weekly, $"{ws.Name} this week: {report.Hours:0.##}h logged, {report.Done} done, {report.Late} late", html));
             else
@@ -234,6 +242,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
                 outbox.Queue(m, new Mail(EmailTopic.Weekly, wantsTeam ? $"Weekly report for your team in {ws.Name}" : $"Your week in {ws.Name}", WeeklyReportService.RenderHtml(mine, appUrl)));
             }
         }
+        tenant.Hide([], []);
         ws.LastWeeklyReportWeek = weekStart;
         await db.SaveChangesAsync(ct);
         log.LogInformation("Weekly report queued for workspace {Ws}", ws.Id);
@@ -287,6 +296,7 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         n += await db.RefreshTokens.IgnoreQueryFilters().Where(t => t.ExpiresAt < now.AddDays(-7) || (t.RevokedAt != null && t.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
         n += await db.OutboxEmails.IgnoreQueryFilters().Where(e => (e.SentAt != null && e.SentAt < now.AddDays(-30)) || e.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ReadAt != null && x.ReadAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
+        n += await db.Set<PushDevice>().IgnoreQueryFilters().Where(d => d.LastUsedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.AuditLogs.IgnoreQueryFilters().Where(a => a.CreatedAt < now.AddYears(-1)).ExecuteDeleteAsync(ct);
         n += await db.AiUsage.IgnoreQueryFilters().Where(u => u.Day < DateOnly.FromDateTime(now.AddYears(-1).UtcDateTime)).ExecuteDeleteAsync(ct);
         // Expired files, and files that were added to a chat but never sent. Unfinished uploads go every minute (FileSweeper).

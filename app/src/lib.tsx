@@ -7,6 +7,8 @@ import type { Me, Member, Session, Theme, WorkspaceChoice } from './types'
 /* ---------------- Session ---------------- */
 /** Where to go right after signing in (set by the sign-in page before the session is stored). */
 export const afterSignIn = { path: '/' }
+/** Things to finish while still signed in, such as stopping this browser's notifications. */
+export const beforeSignOut: (() => Promise<unknown>)[] = []
 interface AuthState {
   me: Me | null; workspaces: WorkspaceChoice[]; ready: boolean
   signedIn: (s: Session) => void; signOut: () => Promise<void>; switchTo: (id: string) => Promise<void>; reloadMe: () => Promise<void>
@@ -19,9 +21,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceChoice[]>([])
   const [ready, setReady] = useState(false)
 
-  const signedIn = useCallback((s: Session) => { forget(); setToken(s.accessToken); setMe(s.me); setWorkspaces(s.workspaces) }, [])
+  const signedIn = useCallback((s: Session) => { forget(); setToken(s.accessToken); setZone(s.me.timeZone); setMe(s.me); setWorkspaces(s.workspaces) }, [])
   const reloadMe = useCallback(async () => {
-    setMe(await get<Me>('/me'))
+    const m = await get<Me>('/me'); setZone(m.timeZone); setMe(m)
   }, [])
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthState>(() => ({
     me, workspaces, ready, signedIn, reloadMe,
-    signOut: async () => { try { await post('/auth/logout') } finally { dispatchEvent(new Event('pt:signed-out')); forget(); setToken(null); setMe(null) } },
+    signOut: async () => { await Promise.allSettled(beforeSignOut.map(f => f())); try { await post('/auth/logout') } finally { dispatchEvent(new Event('pt:signed-out')); forget(); setToken(null); setMe(null) } },
     switchTo: async (id: string) => { signedIn(await post<Session>('/auth/switch', { workspaceId: id })); location.assign('/') },
   }), [me, workspaces, ready, signedIn, reloadMe])
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>
@@ -39,6 +41,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export const isAdmin = (me: Me | null) => me?.role === 'Admin' || me?.role === 'Owner'
 export const isLead = (me: Me | null) => isAdmin(me) || me?.role === 'Lead'
+export const isGuest = (me: Me | null) => me?.role === 'Guest'
+/** The switches from Settings, Roles & permissions. The server checks them too; this is for hiding or explaining. */
+export type Permission = 'projects.create' | 'projects.edit' | 'projects.archive' | 'tasks.create' | 'tasks.assign' | 'tasks.edit' | 'tasks.delete' | 'hours.see' | 'timesheets.approve' | 'leave.approve'
+  | 'people.invite' | 'people.manage' | 'places.manage' | 'report.see' | 'data.export' | 'calls.start' | 'ai.use' | 'billing.manage' | 'workspace.settings'
+export const can = (me: Me | null, what: Permission) => !!me?.can?.includes(what)
+/** Inside one project: its lead can always run it. */
+export const canIn = (me: Me | null, project: { leadMemberId: string | null } | null | undefined, what: Permission) => can(me, what) || (!!me && !isGuest(me) && project?.leadMemberId === me.memberId)
+/** Has a team to look after: hours to see, weeks to approve. */
+export const runsTeam = (me: Me | null) => isLead(me) || !!me?.managesPeople || can(me, 'hours.see') || can(me, 'timesheets.approve')
+/** "Ask Karan to do this." */
+export const askWho = (me: Me | null, what = 'if you need this') => `Ask ${me?.ask ? firstName(me.ask) : 'an owner or admin'} ${what}.`
 
 /* ---------------- Toasts ---------------- */
 /** `to` opens a page, `onClick` does something (Undo). */
@@ -165,7 +178,12 @@ export const parseDate = (d: string) => { const [y, m, day] = d.slice(0, 10).spl
 export const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 export const addDays = (d: string, n: number) => { const x = parseDate(d); x.setDate(x.getDate() + n); return iso(x) }
 export const weekStartOf = (d: string) => { const x = parseDate(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return iso(x) }
-export const todayIso = () => iso(new Date())
+/* One clock for work: "today", weeks, late and due follow the workspace's time zone, as on the server, wherever the person or their laptop is.
+   Moments (when a message came) and greetings follow the person's own device. */
+let zone = 'Asia/Kolkata'
+export const setZone = (z: string | undefined) => { if (z) zone = z }
+export const todayIso = () => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) } catch { return iso(new Date()) } }
+export const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening' }
 export const fmtDate = (d: string | null | undefined) => { if (!d) return '—'; const x = parseDate(d); return `${x.getDate()} ${MONTHS[x.getMonth()]}` }
 export const fmtDay = (d: string) => { const x = parseDate(d); return `${DAYS[x.getDay()]}, ${x.getDate()} ${MONTHS[x.getMonth()]}` }
 export const shortDay = (d: string) => DAYS[parseDate(d).getDay()].slice(0, 3)

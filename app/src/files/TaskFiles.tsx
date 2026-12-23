@@ -4,7 +4,7 @@ import { MAX_FILE } from '../chat/secure'
 import { changed, useData, useToast } from '../lib'
 import type { FileNews, FileRow } from '../types'
 import { Icon, Section } from '../ui'
-import { lookInside } from './inspect'
+import { inspectFile } from './inspect'
 import { FileLine, PickFiles, programsOf, UpRows, useDrop, useRemoveFile, useSpace } from './parts'
 import { send, useHome } from './store'
 
@@ -23,7 +23,7 @@ export function TaskFiles({ taskId, label, dropRef }: { taskId: string; label: s
     const ok = list.filter(f => f.size > 0 && f.size <= MAX_FILE)
     if (ok.length < list.length) toast('Files can be up to 99 MB, and not empty.', true)
     const good: File[] = []
-    for (const f of ok.slice(0, 20)) { const l = await lookInside(f, f.name, programsOf(rules.current)).catch(() => null); if (l?.verdict === 'blocked') toast(`${f.name}: ${l.note}`, true); else good.push(f) }
+    for (const f of ok.slice(0, 20)) { const l = await inspectFile(f, f.name, programsOf(rules.current)); if (l.verdict === 'Blocked') toast(`${f.name}: ${l.message}`, true); else good.push(f) }
     if (good.length) send({ task: taskId }, label, '', good.map(file => ({ file })))
   }, [taskId, label, toast])
   useDrop(dropRef, add)

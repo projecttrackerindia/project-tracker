@@ -1,18 +1,21 @@
 import { useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Popover } from '../controls'
-import { firstName, useAuth, useDirectory, useToast } from '../lib'
+import { can, firstName, useAuth, useDirectory, useToast } from '../lib'
 import { useCreate } from '../popups'
 import type { Message } from '../types'
 import { Avatar, Icon } from '../ui'
 import { FileCard } from '../files/parts'
 import { CallCard, EmojiGrid, MessageText, QUICK, SmileIcon } from './parts'
+import { type Status, Ticks, WORDS } from './receipts'
 import { Sticker } from './Stickers'
 import { clock, full, MAX_TEXT, when } from './text'
 
-export interface MessageActions { thread?: (m: Message) => void; remove?: (m: Message) => void; react?: (m: Message, emoji: string) => void; edit?: (m: Message, body: string) => Promise<unknown> }
+export interface MessageActions { thread?: (m: Message) => void; remove?: (m: Message) => void; react?: (m: Message, emoji: string) => void; edit?: (m: Message, body: string) => Promise<unknown>; info?: (m: Message) => void; unread?: (m: Message) => void }
+/** How far your own message got. `line` stands under your newest one in a group; `retry` and `drop` belong to one that wasn't sent. */
+export interface Progress { status: Status; show: boolean; line?: { text: string; people: string[] }; why?: string; retry?: () => void; drop?: () => void }
 
-export function MessageItem({ m, on, joined, projectId, last }: { m: Message; on: MessageActions; /** shown without name and picture */ joined?: boolean; projectId?: string | null; last?: boolean }) {
+export function MessageItem({ m, on, joined, projectId, last, sent }: { /** only for your own */ sent?: Progress; m: Message; on: MessageActions; /** shown without name and picture */ joined?: boolean; projectId?: string | null; last?: boolean }) {
   const { byId } = useDirectory()
   const { me } = useAuth()
   const create = useCreate()
@@ -22,7 +25,8 @@ export function MessageItem({ m, on, joined, projectId, last }: { m: Message; on
   const row = useRef<HTMLDivElement>(null), anchor = useRef<HTMLElement | null>(null)
   const press = useRef<{ t?: ReturnType<typeof setTimeout>; x: number; y: number; touch: boolean; held: boolean; typing: boolean }>({ x: 0, y: 0, touch: false, held: false, typing: false })
   const a = byId(m.authorMemberId), mine = m.authorMemberId === me?.memberId, name = a?.name ?? 'Someone'
-  const live = !m.deleted && editing === null
+  const waiting = sent?.status === 'sending' || sent?.status === 'failed'
+  const live = !m.deleted && editing === null && !waiting
   const editable = mine && !!on.edit && !m.sticker && !m.callUrl && !!m.body
   const open = (what: 'react' | 'more' | 'all', at: HTMLElement) => { anchor.current = at; setPop(p => (p === what ? null : what)) }
   const react = (e: string) => { setPop(null); on.react?.(m, e) }
@@ -44,14 +48,17 @@ export function MessageItem({ m, on, joined, projectId, last }: { m: Message; on
     on.thread && { label: 'Reply in thread', icon: 'thread', go: () => on.thread!(m), bar: true },
     editable && { label: 'Edit', icon: 'edit', go: () => setEditing(m.body), bar: true },
     !!m.body && { label: 'Copy text', icon: 'list', go: () => { navigator.clipboard.writeText(m.body).then(() => toast('Copied.'), () => toast("Your browser didn't allow copying.", true)) } },
-    !!m.body && { label: 'Create a task from this', icon: 'check', go: () => create.task({ title: m.body.split('\n')[0].slice(0, 200), description: m.body.length > 200 || m.body.includes('\n') ? m.body : '', ...(projectId ? { projectId } : {}) }) },
+    !!m.body && can(me, 'tasks.create') && { label: 'Create a task from this', icon: 'check', go: () => create.task({ title: m.body.split('\n')[0].slice(0, 200), description: m.body.length > 200 || m.body.includes('\n') ? m.body : '', ...(projectId ? { projectId } : {}) }) },
+    mine && on.info && { label: 'Message info', icon: 'help', go: () => on.info!(m) },
+    !mine && on.unread && { label: 'Mark as unread', icon: 'chat', go: () => on.unread!(m) },
     mine && on.remove && { label: 'Delete', icon: 'trash', go: () => on.remove!(m), bar: true, danger: true },
   ].filter(x => !!x)
   const more = items.filter(x => !x.bar)
 
+  const state = sent && !waiting && <p className="sheet-state"><Ticks status={sent.status} />{sent.line?.text ?? WORDS[sent.status]}</p>
   const list = (xs: typeof items) => <div className="menu" role="menu" aria-label="Message actions">{xs.map(x => <button key={x.label} type="button" role="menuitem" className={x.danger ? 'danger' : ''} onClick={() => { setPop(null); x.go() }}><Icon name={x.icon} size={18} /><span className="option-text">{x.label}</span></button>)}</div>
   return (
-    <div ref={row} className={'msg' + (joined ? ' joined' : '') + (pop ? ' open' : '')} role="article" aria-label={`${name}, ${clock(m.createdAt)}`} tabIndex={last ? 0 : -1}
+    <div ref={row} className={'msg' + (joined ? ' joined' : '') + (sent ? ' own' : '') + (waiting ? ' waiting' : '') + (pop ? ' open' : '')} role="article" aria-label={`${name}, ${clock(m.createdAt)}`} tabIndex={last ? 0 : -1}
       onPointerDown={down} onPointerMove={move} onPointerUp={stop} onPointerCancel={() => { stop(); press.current.touch = false }} onClick={tap} onTouchEnd={e => { if (press.current.held) e.preventDefault() }}
       onContextMenu={e => { if (press.current.touch && !inside(e.target)) e.preventDefault() }}
       onKeyDown={e => { if (e.key === 'Enter' && e.target === row.current && live) { e.preventDefault(); open('all', row.current!) } }}>
@@ -79,7 +86,10 @@ export function MessageItem({ m, on, joined, projectId, last }: { m: Message; on
         {on.thread && m.replyCount > 0 && <button type="button" className="msg-replies" aria-label={`${m.replyCount} repl${m.replyCount === 1 ? 'y' : 'ies'}`} onClick={() => on.thread!(m)}>
           <span className="avatars">{m.repliers.slice(0, 3).map(id => <Avatar key={id} name={byId(id)?.name} color={byId(id)?.avatarColor} size={24} />)}</span>
           <b>{m.replyCount} repl{m.replyCount === 1 ? 'y' : 'ies'}</b>{m.lastReplyAt && <span className="muted">{when(m.lastReplyAt)}</span>}</button>}
+        {sent?.status === 'failed' && <div className="msg-failed" role="alert"><Ticks status="failed" /><span>{sent.why ? `Not sent. ${sent.why}` : 'Not sent'}</span><button type="button" className="link-btn" onClick={sent.retry}>Try again</button><button type="button" className="link-btn" onClick={sent.drop}>Delete</button></div>}
+        {sent?.line && <button type="button" className="msg-seen" aria-label={`${sent.line.text}. Message info`} onClick={() => on.info?.(m)}>{sent.line.people.length > 0 && <span className="avatars">{sent.line.people.slice(0, 4).map(id => <Avatar key={id} name={byId(id)?.name} color={byId(id)?.avatarColor} size={18} />)}</span>}{sent.line.text}</button>}
       </div>
+      {sent?.show && sent.status !== 'failed' && !m.deleted && <span className="msg-state"><Ticks status={sent.status} /></span>}
       {/* For the mouse. The keyboard opens the same actions with Enter, touch by holding the message. */}
       {live && (on.react || items.length > 0) && <div className="msg-tools">
         {on.react && <button type="button" tabIndex={-1} title="React" aria-expanded={pop === 'react'} onClick={e => open('react', e.currentTarget)}><SmileIcon s={18} /><span className="sr-only">React</span></button>}
@@ -88,7 +98,7 @@ export function MessageItem({ m, on, joined, projectId, last }: { m: Message; on
       </div>}
       {pop && <Popover anchor={anchor} onClose={() => setPop(null)} align={pop === 'all' ? 'start' : 'end'} width={pop === 'more' ? 240 : 320} label="Message actions">
         {pop !== 'more' && on.react && <Reactions onPick={react} />}
-        {pop !== 'react' && list(pop === 'more' ? more : items)}
+        {pop !== 'react' && <>{state}{list(pop === 'more' ? more : items)}</>}
       </Popover>}
     </div>
   )

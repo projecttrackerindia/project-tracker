@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Page } from '../Shell'
-import { isAdmin, useAuth } from '../lib'
+import { can, useAuth } from '../lib'
 import { SearchBox, useParam } from '../settings-ui'
 import { Empty, Icon, Logo, Section } from '../ui'
 
@@ -52,7 +52,7 @@ export function Help() {
           <a className="btn" href="mailto:support@projecttracker.in"><Icon name="send" size={16} />Email support</a>
           <p className="small muted s-flat">Please don't send passwords or sign-in codes. We will never ask for them.</p>
           <ul className="help-links">
-            {isAdmin(me) && <li><Link to="/settings/billing">Plan & billing<Icon name="right" size={15} /></Link></li>}
+            {can(me, 'billing.manage') && <li><Link to="/settings/billing">Plan & billing<Icon name="right" size={15} /></Link></li>}
             <li><Link to="/settings/privacy">Privacy & your data<Icon name="right" size={15} /></Link></li>
             <li><Link to="/legal/privacy">Privacy policy<Icon name="right" size={15} /></Link></li>
             <li><Link to="/legal/terms">Terms<Icon name="right" size={15} /></Link></li>
