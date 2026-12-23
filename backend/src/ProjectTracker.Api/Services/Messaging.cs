@@ -21,7 +21,9 @@ public sealed class LogEmailSender(ILogger<LogEmailSender> log) : IEmailSender
 {
     public Task SendAsync(string to, string subject, string html, CancellationToken ct)
     {
-        log.LogInformation("DEV EMAIL to {To}: {Subject}", to, subject);
+        // Local development only (production refuses to start without SMTP): show the sign-in code, since no email is sent.
+        var code = System.Text.RegularExpressions.Regex.Match(html, @"letter-spacing:8px"">(\d{6})<");
+        log.LogInformation("DEV EMAIL to {To}: {Subject}{Code}", to, subject, code.Success ? ": " + code.Groups[1].Value : "");
         return Task.CompletedTask;
     }
 }

@@ -215,6 +215,17 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         n += await db.OutboxEmails.IgnoreQueryFilters().Where(e => (e.SentAt != null && e.SentAt < now.AddDays(-30)) || e.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ReadAt != null && x.ReadAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
         n += await db.AuditLogs.IgnoreQueryFilters().Where(a => a.CreatedAt < now.AddYears(-1)).ExecuteDeleteAsync(ct);
+        // Expired files, and files that were added but never sent.
+        var blobs = scope.ServiceProvider.GetRequiredService<IBlobStore>();
+        foreach (var a in await db.Attachments.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => (a.ExpiresAt < now && a.Size > 0) || (a.MessageId == null && a.CreatedAt < now.AddDays(-1))).Take(5000).ToListAsync(ct))
+        {
+            await blobs.DeleteAsync(ProjectTracker.Api.Features.FileEndpoints.BlobName(a), ct);
+            // A sent file keeps its row, so the chat can say it expired; its size stops counting.
+            n += a.MessageId is null
+                ? await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a.Id).ExecuteDeleteAsync(ct)
+                : await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a.Id && x.Size > 0).ExecuteUpdateAsync(s => s.SetProperty(x => x.Size, 0), ct);
+        }
         if (n > 0) log.LogInformation("Retention removed {Count} old rows", n);
         return n;
     }

@@ -10,16 +10,27 @@ namespace ProjectTracker.Api.Features;
 public record LeaveRequestBody(string Type, DateOnly StartDate, DateOnly EndDate, string? Reason);
 public record LeaveDto(Guid Id, Guid MemberId, string Type, DateOnly StartDate, DateOnly EndDate, string Status,
     Guid? ApproverMemberId, string? Reason, decimal WorkingDays, bool CanDecide);
-public record SendMessageRequest(string Body, Guid? ParentMessageId, Guid? SharedTaskId);
+public record SendMessageRequest(string? Body, Guid? ParentMessageId, Guid? SharedTaskId, string? Sticker = null, Guid[]? AttachmentIds = null);
+public record EditMessageRequest(string Body);
+public record ReactionRequest(string Emoji);
+public record ReactionDto(string Emoji, Guid[] MemberIds);
+public record AttachmentDto(Guid Id, string Name, string ContentType, long Size, bool Protected, DateTimeOffset? ExpiresAt, bool Expired);
 public record DirectRequest(Guid MemberId);
 public record ConversationDto(Guid Id, string Kind, Guid? ProjectId, Guid? OtherMemberId, string Title, string? Color,
     IEnumerable<Guid> MemberIds, int Unread, string Preview, DateTimeOffset LastAt);
 public record MessageDto(Guid Id, Guid ConversationId, Guid AuthorMemberId, string Body, Guid? ParentMessageId,
-    object? SharedTask, DateTimeOffset CreatedAt, bool Deleted, int ReplyCount, DateTimeOffset? LastReplyAt, Guid[] Repliers);
+    object? SharedTask, DateTimeOffset CreatedAt, bool Deleted, int ReplyCount, DateTimeOffset? LastReplyAt, Guid[] Repliers,
+    string? Sticker, string? CallUrl, AttachmentDto[] Attachments, ReactionDto[] Reactions, DateTimeOffset? EditedAt);
 
 /// <summary>Live chat updates. Clients join only conversations they belong to; sending still goes through the REST API.</summary>
 public sealed class ChatHub(AppDbContext db, TenantContext tenant) : Hub
 {
+    /// <summary>"Priya is typing". Only for the conversation this connection was let into; nothing is stored.</summary>
+    public Task Typing(Guid conversationId) =>
+        Context.Items.TryGetValue("joined", out var j) && j is Guid g && g == conversationId && Guid.TryParse(Context.User?.FindFirst(Claims.Member)?.Value, out var who)
+            ? Clients.OthersInGroup(conversationId.ToString()).SendAsync("typing", new { conversationId, memberId = who })
+            : Task.CompletedTask;
+
     // Hub calls run in their own scope, so the per-request CurrentMember isn't filled in here.
     // Identity comes from the connection's token claims, and the member is re-checked on every join.
     public async Task Join(Guid conversationId)
@@ -32,12 +43,13 @@ public sealed class ChatHub(AppDbContext db, TenantContext tenant) : Hub
                       && await db.ConversationMembers.AnyAsync(c => c.ConversationId == conversationId && c.MemberId == memberId);
         if (!allowed) throw new HubException("Not a member of this conversation.");
         await Groups.AddToGroupAsync(Context.ConnectionId, conversationId.ToString());
+        Context.Items["joined"] = conversationId;
     }
 
     public Task Leave(Guid conversationId) => Groups.RemoveFromGroupAsync(Context.ConnectionId, conversationId.ToString());
 }
 
-public static class PeopleEndpoints
+public static partial class PeopleEndpoints
 {
     private static async Task<Workspace> WsAsync(AppDbContext db, CurrentMember me, CancellationToken ct) =>
         await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
@@ -151,7 +163,7 @@ public static class PeopleEndpoints
                     .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(ct);
                 var unread = await db.Messages.CountAsync(m => m.ConversationId == c.Id && m.CreatedAt > lastRead && m.AuthorMemberId != me.Id && m.DeletedAt == null, ct);
                 var other = c.Kind == ConversationKind.Direct ? c.Members.Select(m => m.MemberId).FirstOrDefault(id => id != me.Id) : (Guid?)null;
-                var preview = last is null ? "" : $"{names.GetValueOrDefault(last.AuthorMemberId, "Someone").Split(' ')[0]}: {await cipher.DecryptAsync(last.WorkspaceId, last.BodyCipher, ct)}";
+                var preview = last is null ? "" : $"{names.GetValueOrDefault(last.AuthorMemberId, "Someone").Split(' ')[0]}: {await Summary(last, db, cipher, ct)}";
                 var title = c.Kind == ConversationKind.Project && c.ProjectId is { } pid && projects.TryGetValue(pid, out var p) ? p.Name
                     : other is { } o ? names.GetValueOrDefault(o, "") : c.Title;
                 string? color = c.ProjectId is { } pid2 && projects.TryGetValue(pid2, out var p2) ? p2.Color : null;
@@ -174,27 +186,13 @@ public static class PeopleEndpoints
             return Results.Ok(new { id = conv.Id });
         });
 
-        async Task<List<MessageDto>> ToDtos(List<Message> msgs, AppDbContext db, IFieldCipher cipher, CancellationToken ct)
+        static async Task<string> Summary(Message m, AppDbContext db, IFieldCipher cipher, CancellationToken ct)
         {
-            var ids = msgs.Select(m => m.Id).ToList();
-            var replies = await db.Messages.AsNoTracking().Where(m => m.ParentMessageId != null && ids.Contains(m.ParentMessageId.Value) && m.DeletedAt == null)
-                .GroupBy(m => m.ParentMessageId!.Value)
-                .Select(x => new { x.Key, Count = x.Count(), Last = x.Max(m => m.CreatedAt), Who = x.Select(m => m.AuthorMemberId).Distinct().Take(3).ToList() })
-                .ToDictionaryAsync(x => x.Key, ct);
-            var taskIds = msgs.Where(m => m.SharedTaskId != null).Select(m => m.SharedTaskId!.Value).ToList();
-            var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project).Where(t => taskIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
-            var result = new List<MessageDto>();
-            foreach (var m in msgs)
-            {
-                var r = replies.GetValueOrDefault(m.Id);
-                var t = m.SharedTaskId is { } tid ? tasks.GetValueOrDefault(tid) : null;
-                result.Add(new MessageDto(m.Id, m.ConversationId, m.AuthorMemberId,
-                    m.DeletedAt is null ? await cipher.DecryptAsync(m.WorkspaceId, m.BodyCipher, ct) : "",
-                    m.ParentMessageId,
-                    t is null ? null : new { t.Id, key = $"{t.Project!.Key}-{t.Number}", t.Title, status = t.Status.ToString(), t.DueDate, t.AssigneeMemberId, t.EstimateHours },
-                    m.CreatedAt, m.DeletedAt is not null, r?.Count ?? 0, r?.Last, r?.Who.ToArray() ?? []));
-            }
-            return result;
+            var text = await cipher.DecryptAsync(m.WorkspaceId, m.BodyCipher, ct);
+            if (text.Length > 0) return text;
+            if (m.CallUrlCipher is not null) return "started a call";
+            if (m.Sticker is not null) return "sent a sticker";
+            return await db.Attachments.AnyAsync(a => a.MessageId == m.Id, ct) ? "sent a file" : "";
         }
 
         g.MapGet("/conversations/{id:guid}/messages", async (Guid id, DateTimeOffset? before, CurrentMember me, AppDbContext db, IFieldCipher cipher, CancellationToken ct) =>
@@ -223,15 +221,22 @@ public static class PeopleEndpoints
         {
             var conv = await db.Conversations.Include(c => c.Members).FirstOrDefaultAsync(c => c.Id == id, ct);
             if (conv is null || conv.Members.All(m => m.MemberId != me.Id)) return Results.NotFound();
-            if (Validation.Required(req.Body, "body", "Write a message.") is { } bad) return bad;
+            var fileIds = (req.AttachmentIds ?? []).Distinct().ToArray();
+            if (req.Sticker is null && fileIds.Length == 0 && Validation.Required(req.Body, "body", "Write a message.") is { } bad) return bad;
+            if (req.Sticker is not null && !StickerName().IsMatch(req.Sticker)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["sticker"] = ["That sticker isn't available."] });
+            if (fileIds.Length > 10) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachmentIds"] = ["Send up to 10 files at a time."] });
+            // Only the sender's own files, uploaded to this conversation and not sent before.
+            var files = await db.Attachments.Where(a => fileIds.Contains(a.Id) && a.ConversationId == id && a.UploaderMemberId == me.Id && a.MessageId == null).ToListAsync(ct);
+            if (files.Count != fileIds.Length) return Results.ValidationProblem(new Dictionary<string, string[]> { ["attachmentIds"] = ["That file isn't available any more. Please add it again."] });
             if (req.ParentMessageId is { } pid && !await db.Messages.AnyAsync(m => m.Id == pid && m.ConversationId == id && m.ParentMessageId == null, ct))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["parentMessageId"] = ["You can only reply to a message in this conversation."] });
             if (req.SharedTaskId is { } tid && !await db.Tasks.AnyAsync(t => t.Id == tid, ct)) return Results.NotFound();
 
-            var body = Validation.Clean(req.Body, 4000);
+            var body = Validation.Clean(req.Body ?? "", 4000);
             var msg = new Message { ConversationId = id, AuthorMemberId = me.Id, ParentMessageId = req.ParentMessageId,
-                SharedTaskId = req.SharedTaskId, BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, body, ct) };
+                SharedTaskId = req.SharedTaskId, Sticker = req.Sticker, BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, body, ct) };
             db.Messages.Add(msg);
+            foreach (var f in files) f.MessageId = msg.Id;
             conv.Members.First(m => m.MemberId == me.Id).LastReadAt = DateTimeOffset.UtcNow;
 
             // @mentions notify by first name; the message text isn't copied into the notification.
@@ -243,7 +248,7 @@ public static class PeopleEndpoints
                 var first = p.User!.Name.Split(' ')[0];
                 if (body.Contains("@" + first, StringComparison.OrdinalIgnoreCase) || conv.Kind == ConversationKind.Direct)
                     await notify.NotifyAsync(p.Id, conv.Kind == ConversationKind.Direct ? "message" : "mention",
-                        conv.Kind == ConversationKind.Direct ? $"{author} sent you a message" : $"{author} mentioned you in {title}", "", $"/messages/{id}", ct: ct);
+                        conv.Kind == ConversationKind.Direct ? $"{author} sent you a message" : $"{author} mentioned you in {title}", "", $"/messages?c={id}", ct: ct);
             }
             await db.SaveChangesAsync(ct);
             var dto = (await ToDtos([msg], db, cipher, ct))[0];
@@ -251,11 +256,47 @@ public static class PeopleEndpoints
             return Results.Ok(dto);
         }).RequireRateLimiting("chat");
 
-        g.MapDelete("/messages/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, IFieldCipher cipher, IHubContext<ChatHub> hub, CancellationToken ct) =>
+        g.MapPatch("/messages/{id:guid}", async (Guid id, EditMessageRequest req, CurrentMember me, AppDbContext db, IFieldCipher cipher, IHubContext<ChatHub> hub, CancellationToken ct) =>
+        {
+            var m = await db.Messages.FirstOrDefaultAsync(x => x.Id == id && x.AuthorMemberId == me.Id && x.DeletedAt == null && x.Sticker == null && x.CallUrlCipher == null, ct);
+            if (m is null || !await db.ConversationMembers.AnyAsync(c => c.ConversationId == m.ConversationId && c.MemberId == me.Id, ct)) return Results.NotFound();
+            if (Validation.Required(req.Body, "body", "Write a message.") is { } bad) return bad;
+            m.BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, Validation.Clean(req.Body, 4000), ct);
+            m.EditedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            var dto = (await ToDtos([m], db, cipher, ct))[0];
+            await hub.Clients.Group(m.ConversationId.ToString()).SendAsync("changed", dto, ct);
+            return Results.Ok(dto);
+        }).RequireRateLimiting("chat");
+
+        // Pressing the same emoji again takes it back.
+        g.MapPost("/messages/{id:guid}/reactions", async (Guid id, ReactionRequest req, CurrentMember me, AppDbContext db, IHubContext<ChatHub> hub, CancellationToken ct) =>
+        {
+            var m = await db.Messages.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.DeletedAt == null, ct);
+            if (m is null || !await db.ConversationMembers.AnyAsync(c => c.ConversationId == m.ConversationId && c.MemberId == me.Id, ct)) return Results.NotFound();
+            if (!IsEmoji(req.Emoji)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["emoji"] = ["Pick an emoji."] });
+            var mine = await db.MessageReactions.FirstOrDefaultAsync(r => r.MessageId == id && r.MemberId == me.Id && r.Emoji == req.Emoji, ct);
+            if (mine is not null) db.MessageReactions.Remove(mine);
+            else if (await db.MessageReactions.CountAsync(r => r.MessageId == id && r.MemberId == me.Id, ct) >= 10) return Results.Problem("That's plenty of reactions from you on one message.", statusCode: 400);
+            else db.MessageReactions.Add(new MessageReaction { MessageId = id, MemberId = me.Id, Emoji = req.Emoji });
+            await db.SaveChangesAsync(ct);
+            var all = Group(await db.MessageReactions.AsNoTracking().Where(r => r.MessageId == id).OrderBy(r => r.CreatedAt).ToListAsync(ct));
+            await hub.Clients.Group(m.ConversationId.ToString()).SendAsync("reactions", new { id, reactions = all }, ct);
+            return Results.Ok(all);
+        }).RequireRateLimiting("chat");
+
+        g.MapDelete("/messages/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, IFieldCipher cipher, IBlobStore blobs, IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
             var m = await db.Messages.FirstOrDefaultAsync(x => x.Id == id && x.AuthorMemberId == me.Id, ct);
             if (m is null) return Results.NotFound();
-            // Deleted text is erased, not hidden.
+            // Deleted text and files are erased, not hidden.
+            foreach (var a in await db.Attachments.Where(a => a.MessageId == id).ToListAsync(ct))
+            {
+                await blobs.DeleteAsync(FileEndpoints.BlobName(a), ct);
+                db.Attachments.Remove(a);
+            }
+            m.Sticker = null; m.CallUrlCipher = null;
+            db.MessageReactions.RemoveRange(await db.MessageReactions.Where(r => r.MessageId == id).ToListAsync(ct));
             m.BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, "", ct);
             m.DeletedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
@@ -287,4 +328,44 @@ public static class PeopleEndpoints
             return Results.NoContent();
         });
     }
+
+    internal static async Task<List<MessageDto>> ToDtos(List<Message> msgs, AppDbContext db, IFieldCipher cipher, CancellationToken ct)
+    {
+        var ids = msgs.Select(m => m.Id).ToList();
+        var replies = await db.Messages.AsNoTracking().Where(m => m.ParentMessageId != null && ids.Contains(m.ParentMessageId.Value) && m.DeletedAt == null)
+            .GroupBy(m => m.ParentMessageId!.Value)
+            .Select(x => new { x.Key, Count = x.Count(), Last = x.Max(m => m.CreatedAt), Who = x.Select(m => m.AuthorMemberId).Distinct().Take(3).ToList() })
+            .ToDictionaryAsync(x => x.Key, ct);
+        var taskIds = msgs.Where(m => m.SharedTaskId != null).Select(m => m.SharedTaskId!.Value).ToList();
+        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project).Where(t => taskIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
+        var reactions = (await db.MessageReactions.AsNoTracking().Where(r => ids.Contains(r.MessageId)).OrderBy(r => r.CreatedAt).ToListAsync(ct)).ToLookup(r => r.MessageId);
+        var files = (await db.Attachments.AsNoTracking().Where(a => a.MessageId != null && ids.Contains(a.MessageId.Value)).OrderBy(a => a.CreatedAt).ToListAsync(ct)).ToLookup(a => a.MessageId!.Value);
+        var result = new List<MessageDto>();
+        foreach (var m in msgs)
+        {
+            var r = replies.GetValueOrDefault(m.Id);
+            var gone = m.DeletedAt is not null;
+            var attachments = new List<AttachmentDto>();
+            if (!gone) foreach (var a in files[m.Id]) attachments.Add(await FileEndpoints.ToDto(a, cipher, ct));
+            var t = m.SharedTaskId is { } tid ? tasks.GetValueOrDefault(tid) : null;
+            result.Add(new MessageDto(m.Id, m.ConversationId, m.AuthorMemberId,
+                m.DeletedAt is null ? await cipher.DecryptAsync(m.WorkspaceId, m.BodyCipher, ct) : "",
+                m.ParentMessageId,
+                t is null ? null : new { t.Id, key = $"{t.Project!.Key}-{t.Number}", t.Title, status = t.Status.ToString(), t.DueDate, t.AssigneeMemberId, t.EstimateHours },
+                m.CreatedAt, gone, r?.Count ?? 0, r?.Last, r?.Who.ToArray() ?? [],
+                gone ? null : m.Sticker,
+                gone || m.CallUrlCipher is null ? null : await cipher.DecryptAsync(m.WorkspaceId, m.CallUrlCipher, ct),
+                [.. attachments], gone ? [] : Group(reactions[m.Id]), m.EditedAt));
+        }
+        return result;
+    }
+
+    private static ReactionDto[] Group(IEnumerable<MessageReaction> r) => [.. r.GroupBy(x => x.Emoji).Select(x => new ReactionDto(x.Key, [.. x.Select(y => y.MemberId)]))];
+
+    /// <summary>One visible symbol, no letters or markup.</summary>
+    internal static bool IsEmoji(string? e) => e is { Length: > 0 and <= 32 } && new System.Globalization.StringInfo(e).LengthInTextElements == 1
+        && !e.Any(c => c < 0x80 && !char.IsAsciiDigit(c) && c is not ('#' or '*')) && !e.Any(char.IsLetter) && e.EnumerateRunes().Any(r => r.Value > 0x203B);
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[a-z]{1,20}(-[a-z0-9]{1,16})?$")]
+    private static partial System.Text.RegularExpressions.Regex StickerName();
 }

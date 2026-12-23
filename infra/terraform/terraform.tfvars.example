@@ -21,3 +21,7 @@ email_from    = "Project Tracker <no-reply@projecttracker.in>"
 # Optional WhatsApp reminders (Meta WhatsApp Business Cloud API, needs an approved "timesheet_reminder" template)
 # whatsapp_phone_number_id = "123456789012345"
 # whatsapp_access_token    = "EAAG..."
+
+# One-tap Google Meet calls (optional; docs/GO-LIVE.md, step 4b)
+# google_client_id     = "1234-abc.apps.googleusercontent.com"
+# google_client_secret = "GOCSPX-..."

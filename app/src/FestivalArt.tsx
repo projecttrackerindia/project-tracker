@@ -200,5 +200,5 @@ export function FestivalScene({ festivalKey, paused }: { festivalKey: string; pa
 /** A still thumbnail for the holidays page. It plays when pointed at. */
 export function FestivalThumb({ festivalKey }: { festivalKey: string }) {
   const s = SCENES[festivalKey]
-  return s ? <div className="fa-thumb" aria-hidden="true" style={{ background: s.bg }}><Scene k={festivalKey} fit="xMidYMax slice" /></div> : null
+  return s ? <div className="fa-thumb" aria-hidden="true" onClick={e => e.currentTarget.classList.toggle('on')} style={{ background: s.bg }}><Scene k={festivalKey} fit="xMidYMax slice" /></div> : null
 }

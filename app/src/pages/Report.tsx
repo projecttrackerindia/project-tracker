@@ -49,6 +49,7 @@ export default function Report() {
         <Section title="People" white>
           {r.people.length === 0 ? <Empty title="No hours to show">Under your privacy settings you can see only your own hours, or no one has logged time yet.</Empty> : (
             <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Hours by person, scrolls sideways">
+              <p className="small muted phone-only" style={{ margin: 0, position: 'sticky', left: 0 }}>Swipe the table sideways to see more.</p>
               <table className="grid-week">
                 <thead><tr><th>Person</th><th className="num">Hours</th><th className="num">Done</th><th className="num">Late</th><th>Timesheet</th></tr></thead>
                 <tbody>{r.people.map(p => { const m = byId(p.memberId); return (

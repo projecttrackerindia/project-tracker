@@ -36,6 +36,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<ConversationMember> ConversationMembers => Set<ConversationMember>();
     public DbSet<Message> Messages => Set<Message>();
+    public DbSet<MessageReaction> MessageReactions => Set<MessageReaction>();
+    public DbSet<Attachment> Attachments => Set<Attachment>();
+    public DbSet<MeetConnection> MeetConnections => Set<MeetConnection>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<LoginCode> LoginCodes => Set<LoginCode>();
@@ -75,6 +78,15 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<Conversation>().HasMany(x => x.Members).WithOne().HasForeignKey(x => x.ConversationId);
         b.Entity<ConversationMember>().HasKey(x => new { x.ConversationId, x.MemberId });
         b.Entity<Message>().HasIndex(x => new { x.ConversationId, x.CreatedAt });
+        b.Entity<Message>().Property(x => x.Sticker).HasMaxLength(40);
+        b.Entity<MessageReaction>().HasKey(x => new { x.MessageId, x.MemberId, x.Emoji });
+        b.Entity<MessageReaction>().Property(x => x.Emoji).HasMaxLength(32);
+        b.Entity<MessageReaction>().HasOne<Message>().WithMany().HasForeignKey(x => x.MessageId);
+        b.Entity<Attachment>().HasIndex(x => x.MessageId);
+        b.Entity<Attachment>().HasIndex(x => x.ExpiresAt);
+        b.Entity<Attachment>().HasIndex(x => x.WorkspaceId);
+        b.Entity<Attachment>().Property(x => x.ContentType).HasMaxLength(100);
+        b.Entity<MeetConnection>().HasKey(x => x.MemberId);
         b.Entity<Notification>().HasIndex(x => new { x.RecipientMemberId, x.CreatedAt });
 
         b.Entity<LoginCode>().HasIndex(x => new { x.Email, x.CreatedAt });

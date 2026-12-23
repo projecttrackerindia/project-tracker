@@ -8,6 +8,8 @@ const FAQ: [string, string][] = [
   ['Who approves my timesheet?', 'Your manager in the org chart. If they are on leave, their backup approver, then the next manager up.'],
   ['Why did my target drop this week?', 'Holidays and approved leave lower the hours you are expected to log. Work from home does not.'],
   ['Can my manager see my screen?', 'No. Project Tracker never records screens, keystrokes, apps or location. It only knows what you log.'],
+  ['How do I send a file with a password?', 'In a chat, press +, pick the file, then Protect. It is locked on your device before it is sent, so tell the person the password on a call. We never receive it and cannot recover it.'],
+  ['How do I start a call?', 'Open any chat, or a project in Tasks, and press Call. Everyone in the chat gets the Google Meet link.'],
   ['How do I bring tasks from Excel?', 'Open a project in Tasks, press Import, and choose a CSV saved from Excel or Google Sheets.'],
   ['How do I get my data out?', 'Your menu → Privacy & your data → Download my data. Admins can also export hours as CSV from Time.'],
   ['Does it work on my phone?', 'Yes. Open the same address in your phone browser. On Android and iPhone you can add it to your home screen.'],
@@ -40,12 +42,12 @@ export function Legal() {
     <>
       <p><b>Draft for legal review.</b> Replace the items in [brackets] before launch.</p>
       <h3>Who we are</h3><p>[COMPANY LEGAL NAME], [REGISTERED ADDRESS]. We act as a Data Processor for your company (the Data Fiduciary) under India's Digital Personal Data Protection Act, 2023.</p>
-      <h3>What we collect</h3><p>Your name, work email, optional mobile number, the tasks, messages, hours and leave you add, and basic security logs (sign-ins, admin actions). We do not collect screenshots, keystrokes, app usage or location.</p>
+      <h3>What we collect</h3><p>Your name, work email, optional mobile number, the tasks, messages, files, hours and leave you add, and basic security logs (sign-ins, admin actions). We do not collect screenshots, keystrokes, app usage or location.</p>
       <h3>Why</h3><p>Only to run the service your company signed up for: tracking projects and hours, sending the reports and reminders they set up, and keeping accounts secure. No ads, no selling data, no AI training on your content.</p>
-      <h3>Where and how it is kept</h3><p>In secure data centres in India. Messages, comments and leave reasons are encrypted with a key unique to your workspace, held in Google Cloud KMS. Connections use TLS 1.3 with post-quantum key exchange where your browser supports it. Backups are encrypted and kept for [7] days.</p>
+      <h3>Where and how it is kept</h3><p>In secure data centres in India. Messages, files, comments and leave reasons are encrypted with a key unique to your workspace, held in Google Cloud KMS. Connections use TLS 1.3 with post-quantum key exchange where your browser supports it. Backups are encrypted and kept for [7] days.</p>
       <h3>How long</h3><p>Sign-in codes: 1 day. Delivered email copies: 30 days. Read notifications: 90 days. Activity logs: 1 year. Work data: as long as your company keeps its workspace, then deleted within [30] days of closing it.</p>
       <h3>Your rights</h3><p>You can see and download your data (Privacy & your data → Download), correct it (Your profile), ask for erasure, withdraw consent, and nominate someone to act for you. WhatsApp reminders are opt-in and you can turn them off any time.</p>
-      <h3>Who else processes data</h3><p>Google Cloud (hosting, in India), our email provider [EMAIL PROVIDER] (sending emails), Meta WhatsApp Business (only if you opt in to reminders).</p>
+      <h3>Who else processes data</h3><p>Google Cloud (hosting, in India), our email provider [EMAIL PROVIDER] (sending emails), Meta WhatsApp Business (only if you opt in to reminders). Calls take place in Google Meet under Google&apos;s own terms. If you connect your Google account, we keep a permission that can only create meeting links; you can remove it in the call window at any time.</p>
       <h3>Grievance Officer</h3><p>[NAME], support@projecttracker.in, [PHONE]. We reply within [7] days. If you are not satisfied, you may complain to the Data Protection Board of India.</p>
     </>
   ) : (

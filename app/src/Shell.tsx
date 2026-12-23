@@ -51,7 +51,7 @@ function Search() {
   const go = (to: string) => { setOpen(false); setQ(''); nav(to) }
 
   return (
-    <div ref={box} style={{ position: 'relative' }}>
+    <div ref={box} className={'search-box' + (open ? ' open' : '')}>
       <label className={'search' + (open ? ' open' : '')} onClick={() => setOpen(true)}>
         <Icon name="search" size={16} />
         <input value={q} placeholder="Search tasks, people" aria-label="Search tasks, projects and people"
@@ -136,8 +136,8 @@ function MeMenu() {
 // Loaded only on festival days, so it costs nothing the rest of the year.
 const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
 
-export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
-  eyebrow?: ReactNode; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; compact?: boolean
+export function Page({ eyebrow, title, subtitle, actions, children, compact, chatting }: {
+  eyebrow?: ReactNode; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; compact?: boolean; chatting?: boolean
 }) {
   const festival = useFestival()
   const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
@@ -147,7 +147,7 @@ export function Page({ eyebrow, title, subtitle, actions, children, compact }: {
   return (
     <>
       <a href="#main" className="sr-only">Skip to content</a>
-      <header className={'hdr' + (compact ? ' compact' : '') + (festival ? ' festive' : '')}>
+      <header className={'hdr' + (compact ? ' compact' : '') + (festival ? ' festive' : '') + (chatting ? ' chatting' : '')}>
         {festival && <>
           <div className="festival-pattern" style={{ backgroundImage: `radial-gradient(${festival.pattern} 2px, transparent 2.5px)`, backgroundSize: '26px 26px' }} />
           <div className="garland" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <span key={i} style={{ background: festival.garland[i % festival.garland.length] }} />)}</div>

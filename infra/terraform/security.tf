@@ -66,14 +66,15 @@ resource "random_bytes" "pepper" { length = 32 }
 
 locals {
   secrets = {
-    "pt-db-connection"  = "Host=${google_sql_database_instance.main.private_ip_address};Port=5432;Database=${local.db_name};Username=${google_sql_user.api.name};Password=${random_password.db.result};SSL Mode=VerifyCA;Root Certificate=/secrets/db-ca/server-ca.pem;Maximum Pool Size=40"
-    "pt-db-server-ca"   = google_sql_database_instance.main.server_ca_cert[0].cert
-    "pt-jwt-key"        = random_bytes.jwt.base64
-    "pt-code-pepper"    = random_bytes.pepper.base64
-    "pt-kms-key-name"   = google_kms_crypto_key.data.id
-    "pt-smtp-password"  = var.smtp_password
-    "pt-whatsapp-token" = var.whatsapp_access_token == "" ? "unused" : var.whatsapp_access_token
-    "pt-redis"          = var.redis_enabled ? "${google_redis_instance.backplane[0].host}:${google_redis_instance.backplane[0].port},password=${google_redis_instance.backplane[0].auth_string},abortConnect=false" : "unused"
+    "pt-db-connection"        = "Host=${google_sql_database_instance.main.private_ip_address};Port=5432;Database=${local.db_name};Username=${google_sql_user.api.name};Password=${random_password.db.result};SSL Mode=VerifyCA;Root Certificate=/secrets/db-ca/server-ca.pem;Maximum Pool Size=40"
+    "pt-db-server-ca"         = google_sql_database_instance.main.server_ca_cert[0].cert
+    "pt-jwt-key"              = random_bytes.jwt.base64
+    "pt-code-pepper"          = random_bytes.pepper.base64
+    "pt-kms-key-name"         = google_kms_crypto_key.data.id
+    "pt-smtp-password"        = var.smtp_password
+    "pt-google-client-secret" = var.google_client_secret == "" ? "unused" : var.google_client_secret
+    "pt-whatsapp-token"       = var.whatsapp_access_token == "" ? "unused" : var.whatsapp_access_token
+    "pt-redis"                = var.redis_enabled ? "${google_redis_instance.backplane[0].host}:${google_redis_instance.backplane[0].port},password=${google_redis_instance.backplane[0].auth_string},abortConnect=false" : "unused"
   }
 }
 

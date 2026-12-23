@@ -76,13 +76,13 @@ export function Holidays() {
           {!holidays ? <Loading rows={2} /> : holidays.length === 0 ? <Empty title="No holidays yet">Add your company's holiday list for the year.</Empty> : holidays.map(h => (
             <div key={h.id} className="card spread" style={{ border: '1px solid var(--line)', background: h.date < todayIso() ? 'var(--sand)' : undefined }}>
               <span><b>{h.name}</b> <span className="small muted">· {fmtDay(h.date)} · {h.officeId ? offices?.find(o => o.id === h.officeId)?.city ?? 'One office' : 'All offices'}</span></span>
-              <span className="chips">{h.date < todayIso() && <Pill tone="sand">Past</Pill>}{!h.isDayOff && <Pill tone="sand">Optional</Pill>}{h.festivalKey && <Pill tone="yellow">Theme</Pill>}
+              <span className="chips">{h.date < todayIso() && <Pill tone="outline">Past</Pill>}{!h.isDayOff && <Pill tone="sand">Optional</Pill>}{h.festivalKey && <Pill tone="yellow">Theme</Pill>}
                 {isAdmin(me) && <button className="link-btn small" aria-label={`Remove ${h.name}`} onClick={() => { if (confirm(`Remove ${h.name} from the holiday list?`)) run(async () => { await del(`/holidays/${h.id}`); reload() }, 'Holiday removed.') }}>Remove</button>}</span>
             </div>))}
         </Section>
       </div>
         <Section title="Festival themes">
-          <p className="small muted" style={{ margin: 0 }}>On the day (and the day before), the header shows the festival's scene and colours for offices in those states. Point at a picture to see it move. Late, due and done colours never change.</p>
+          <p className="small muted" style={{ margin: 0 }}>On the day (and the day before), the header shows the festival's scene and colours for offices in those states. Point at a picture, or tap it, to see it move. Late, due and done colours never change.</p>
           <div className="fest-grid">
           {festivals?.map(f => (
             <div key={f.key} className="card">

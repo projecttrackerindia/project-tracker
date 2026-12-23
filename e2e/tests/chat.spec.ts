@@ -1,0 +1,108 @@
+import { expect, test } from '@playwright/test'
+import fs from 'node:fs'
+import { newPerson, seedTeam, signInUI } from './helpers'
+
+async function twoPeople(page: any, browser: any, name: string) {
+  const t = await seedTeam(name)
+  const chat = (await t.lead.call<any[]>('GET', '/conversations')).find(c => c.title === 'Mobile app')
+  await signInUI(page, t.emails.lead); await page.goto(`/messages?c=${chat.id}`)
+  const other = await newPerson(browser)
+  await signInUI(other, t.emails.dev); await other.goto(`/messages?c=${chat.id}`)
+  await expect(other.getByText('Say hello')).toBeVisible(); await expect(page.getByText('Say hello')).toBeVisible()
+  await page.waitForTimeout(800) // both live connections up
+  return { t, other, box: page.getByPlaceholder('Message Mobile app') }
+}
+
+test('chat: pasted JSON becomes a file, and a teammate opens it', async ({ page, browser }) => {
+  const { other, box } = await twoPeople(page, browser, 'json')
+  await box.fill('{"order":{"id":4182,"items":["chai","samosa"],"city":"Pune"}}')
+  await expect(page.getByText('This looks like JSON.')).toBeVisible()
+  await page.getByRole('button', { name: 'Send as .json file' }).click()
+  await expect(box).toHaveValue('')
+  await expect(page.locator('.draft', { hasText: 'data.json' })).toBeVisible()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await other.getByRole('button', { name: 'Open data.json' }).click()
+  await expect(other.getByRole('dialog').locator('pre')).toContainText('"samosa"')
+  await page.screenshot({ path: 'sweep/x-chat-json.png' })
+  const down = other.waitForEvent('download')
+  await other.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click()
+  const file = await (await down).path()
+  expect(JSON.parse(fs.readFileSync(file, 'utf8')).order.id).toBe(4182)
+})
+
+test('chat: a secret is caught, locked with a password, and the server never sees it', async ({ page, browser }) => {
+  const { other, box } = await twoPeople(page, browser, 'lock')
+  const sent: string[] = []
+  page.on('request', r => { if (r.url().includes('/attachments') || r.url().includes('/messages')) sent.push((r.postDataBuffer() ?? Buffer.from('')).toString('latin1') + r.url()) })
+  await box.fill('DB_HOST=10.0.0.4\npassword=hunter2-very-secret')
+  await expect(page.getByText(/looks like it contains a password or key/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  await page.screenshot({ path: 'sweep/x-chat-secret.png' })
+  await page.getByRole('button', { name: 'Lock with a password' }).click()
+  await page.getByRole('dialog').getByLabel('Password').fill('correct horse 42')
+  await page.getByRole('button', { name: 'Lock file' }).click()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.locator('.msg').getByRole('button', { name: 'Unlock snippet.txt' })).toBeVisible()
+  expect(sent.join()).not.toContain('hunter2'); expect(sent.join()).not.toContain('correct horse')
+
+  await other.getByRole('button', { name: 'Unlock snippet.txt' }).click()
+  await other.getByLabel('Password').fill('wrong password'); await other.getByRole('button', { name: 'Unlock', exact: true }).click()
+  await expect(other.getByText('That password doesn’t open this file.')).toBeVisible()
+  await other.getByLabel('Password').fill('correct horse 42'); await other.getByRole('button', { name: 'Unlock', exact: true }).click()
+  await expect(other.getByRole('dialog').locator('pre')).toContainText('hunter2-very-secret')
+})
+
+test('chat: emoji, stickers, reactions, edits, typing and pictures arrive live', async ({ page, browser }) => {
+  const { other, box } = await twoPeople(page, browser, 'fun')
+  await box.pressSequentially('Relese is out ')
+  await expect(other.getByText('Karan is typing…')).toBeVisible()
+  await page.getByRole('button', { name: 'Emoji and stickers' }).click()
+  await page.getByRole('button', { name: '🚀' }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const row = other.locator('.msg', { hasText: 'Relese is out 🚀' })
+  await row.getByRole('button', { name: 'React', exact: true }).click()
+  await row.getByRole('button', { name: 'React 🎉' }).click()
+  await expect(page.locator('.reactions').getByRole('button', { name: /🎉 1, Arjun/ })).toBeVisible()
+  await page.locator('.msg').getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('Edit message').fill('Release is out 🚀'); await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(other.getByText('Release is out 🚀')).toBeVisible(); await expect(other.getByText(/edited/)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Emoji and stickers' }).click()
+  await page.getByRole('button', { name: "Today's stickers" }).click()
+  await expect(page.locator('.sticker-grid button')).toHaveCount(8)
+  await page.screenshot({ path: 'sweep/x-chat-stickers.png' })
+  await page.locator('.sticker-grid button').first().click()
+  await expect(other.locator('.msg svg.sticker')).toBeVisible()
+  await page.getByRole('button', { name: 'Emoji and stickers' }).click()
+  await page.getByRole('button', { name: 'All stickers' }).click(); await page.screenshot({ path: 'sweep/x-chat-all.png' })
+  await page.getByRole('button', { name: 'Festivals' }).click(); await page.waitForTimeout(500); await page.screenshot({ path: 'sweep/x-chat-fest.png' })
+  await page.getByRole('button', { name: 'Send sticker: Happy Diwali' }).click()
+  await expect(other.locator('.msg .sticker.fest')).toBeVisible()
+
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  await page.getByLabel('Choose files').setInputFiles([{ name: 'screen.png', mimeType: 'image/png', buffer: png }, { name: 'virus.exe', mimeType: 'application/x-msdownload', buffer: Buffer.from('MZ') }])
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: "Programs can't be sent" })).toBeVisible()
+  await page.getByRole('button', { name: 'Remove virus.exe' }).click()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(other.getByRole('img', { name: 'screen.png' })).toBeVisible()
+})
+
+test('chat: a Google Meet call reaches everyone, from the chat or the project', async ({ page, browser }) => {
+  const { t, other } = await twoPeople(page, browser, 'call')
+  await page.goto(`/tasks?project=${t.project.id}`)
+  await page.getByRole('link', { name: 'Call team' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Call Mobile app' })
+  await expect(dialog.getByRole('link', { name: 'New meeting' })).toHaveAttribute('href', 'https://meet.google.com/new')
+  await page.screenshot({ path: 'sweep/x-chat-call.png' })
+  await dialog.getByLabel('Google Meet link').fill('https://evil.test/abc-defg-hij'); await dialog.getByRole('button', { name: 'Share' }).click()
+  await expect(page.getByRole('status')).toContainText('Paste a Google Meet link')
+  await dialog.getByLabel('Google Meet link').fill('meet.google.com/abc-defg-hij'); await dialog.getByRole('button', { name: 'Share' }).click()
+  await expect(page.getByRole('link', { name: 'Join now' })).toHaveAttribute('href', 'https://meet.google.com/abc-defg-hij')
+  await expect(other.getByText('Karan started a call')).toBeVisible()
+  await other.goto('/notifications')
+  await other.getByText(/started a call in Mobile app/).click()
+  await expect(other).toHaveURL(/\/messages\?c=/)
+  await expect(other.getByRole('link', { name: 'Join', exact: true })).toBeVisible()
+})

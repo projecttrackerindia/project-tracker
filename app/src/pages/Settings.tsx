@@ -26,7 +26,7 @@ export default function Settings() {
   return (
     <Page compact eyebrow="Settings" title={title} subtitle={me?.workspaceName}>
       <div className="row" style={{ alignItems: 'flex-start' }}>
-        <nav aria-label="Settings sections" className="stack" style={{ flex: '1 1 220px', maxWidth: 280, gap: 4 }}>
+        <nav aria-label="Settings sections" className="stack set-nav">
           {MENU.filter(([k]) => isAdmin(me) || !ADMIN_ONLY.includes(k)).map(([k, l]) => <NavLink key={k} to={`/settings${k ? '/' + k : ''}`} end className={({ isActive }) => 'chip' + (isActive ? ' on' : '')} style={{ textDecoration: 'none', border: 0 }}>{l}</NavLink>)}
           <NavLink to="/org" className="chip" style={{ textDecoration: 'none', border: 0 }}>Org chart</NavLink>
           <NavLink to="/holidays" className="chip" style={{ textDecoration: 'none', border: 0 }}>Holidays & festivals</NavLink>
@@ -95,6 +95,7 @@ function TeamSection() {
   return <>
     <Section title={`${members.length} people`} white action={isAdmin(me) && <button className="btn small" onClick={() => setInviteOpen(true)}><Icon name="plus" size={14} />Invite</button>}>
       <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Team table, scrolls sideways">
+        <p className="small muted phone-only" style={{ margin: 0, position: 'sticky', left: 0 }}>Swipe the table sideways to see more.</p>
         <table className="grid-week">
           <thead><tr><th>Person</th><th>Role</th><th>Reports to</th><th className="hide-phone">Team</th><th className="num">Hours/week</th><th /></tr></thead>
           <tbody>{members.map(m => (
@@ -230,12 +231,17 @@ function ReportSection() {
   </AdminOnly>
 }
 
+/** Waits for the saved details, so a slow connection can never overwrite what someone has started typing. */
 function ProfileSection() {
+  const { me } = useAuth()
+  const m = useDirectory().byId(me?.memberId)
+  return m ? <ProfileForm m={m} /> : <Loading rows={2} />
+}
+
+function ProfileForm({ m }: { m: Member }) {
   const { me, reloadMe } = useAuth()
-  const { byId, reload } = useDirectory()
-  const m = byId(me?.memberId)
-  const [v, setV] = useState({ name: me?.name ?? '', phone: m?.phone ?? '', whatsAppOptIn: m?.whatsAppOptIn ?? false, themeOptOut: me?.themeOptOut ?? false })
-  useEffect(() => { if (m) setV(x => ({ ...x, phone: m.phone ?? '', whatsAppOptIn: m.whatsAppOptIn })) }, [m])
+  const { reload } = useDirectory()
+  const [v, setV] = useState({ name: me?.name ?? '', phone: m.phone ?? '', whatsAppOptIn: m.whatsAppOptIn ?? false, themeOptOut: me?.themeOptOut ?? false })
   const { run, busy } = useAction()
   return <>
     <Section title="You" white>
@@ -262,7 +268,7 @@ function PrivacySection() {
     <Section title="How we protect your data" white>
       {[
         ['shield', 'Stored in India', 'Your data stays in secure data centres in India, with daily encrypted backups.'],
-        ['lock', 'Encrypted, with quantum-safe connections', 'Messages, comments and leave reasons are encrypted with a key unique to your workspace. Connections use post-quantum key exchange where your browser supports it.'],
+        ['lock', 'Encrypted, with quantum-safe connections', 'Messages, files, comments and leave reasons are encrypted with a key unique to your workspace. Connections use post-quantum key exchange where your browser supports it.'],
         ['user', 'No spying', 'We never record screens, keystrokes, apps or location. Hours come only from what people log or the timer they start.'],
         ['check', 'Your rights (DPDP Act 2023)', 'Download everything about you, correct it, or ask us to delete it. We never sell data or use it for ads.'],
       ].map(([icon, t, d]) => <div key={t} style={{ display: 'flex', gap: 14 }}><span className="tile-icon sand" style={{ flex: 'none' }}><Icon name={icon} /></span><span><b>{t}</b><div className="small muted">{d}</div></span></div>)}

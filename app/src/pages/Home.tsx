@@ -70,8 +70,8 @@ export default function Home() {
         <Section title="Projects" style={{ flex: '1.6 1 520px' }} action={<span className="chips">{isLead(me) && <Link to="/projects/new" className="small" style={{ fontWeight: 600 }}>+ New project</Link>}<Link to="/tasks" className="small">All tasks</Link></span>}>
           {noProjects && <p className="muted" style={{ margin: 0 }}>No projects yet.</p>}
           {d.projects.map(p => (
-            <Link key={p.id} to={`/tasks?project=${p.id}`} className="list-row" style={{ gridTemplateColumns: 'minmax(0,1.6fr) minmax(0,1fr) minmax(0,1.3fr) auto' }}>
-              <span className="stack" style={{ gap: 2 }}><span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: p.color }} />{p.name}</span>
+            <Link key={p.id} to={`/tasks?project=${p.id}`} className="list-row project-line">
+              <span className="stack" style={{ gap: 2 }}><span style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 10, height: 10, borderRadius: 3, background: p.color, flex: 'none' }} />{p.name}</span>
                 <span className="small muted">{firstName(byId(p.leadMemberId)?.name)} · {p.openTasks} open{p.budgetWarning ? ' · budget 80% used' : ''}</span></span>
               <span className="small muted hide-phone">{fmtRange(p.startDate, p.endDate)}</span>
               <span className="hide-phone"><Bar value={p.progress} grey label={`${p.name} progress`} /></span>

@@ -15,6 +15,8 @@ const NewProject = lazy(() => import('./pages/Create').then(m => ({ default: m.N
 const Time = lazy(() => import('./pages/Time'))
 const TimesheetReview = lazy(() => import('./pages/Time').then(m => ({ default: m.TimesheetReview })))
 const Messages = lazy(() => import('./pages/Messages'))
+const MeetConnected = lazy(() => import('./pages/Messages').then(m => ({ default: m.MeetConnected })))
+const OldChatLink = lazy(() => import('./pages/Messages').then(m => ({ default: m.OldChatLink })))
 const Report = lazy(() => import('./pages/Report'))
 const Notifications = lazy(() => import('./pages/Notifications'))
 const Leave = lazy(() => import('./pages/Leave'))
@@ -61,6 +63,8 @@ export default function App() {
                 <Route path="time" element={<Time />} />
                 <Route path="time/review" element={<TimesheetReview />} />
                 <Route path="messages" element={<Messages />} />
+                <Route path="messages/:id" element={<OldChatLink />} />
+                <Route path="meet/connected" element={<MeetConnected />} />
                 <Route path="report" element={<Report />} />
                 <Route path="notifications" element={<Notifications />} />
                 <Route path="leave" element={<Leave />} />

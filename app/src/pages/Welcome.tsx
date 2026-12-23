@@ -21,7 +21,7 @@ export default function Welcome() {
   }, 'Invitations sent.')
 
   return (
-    <Page eyebrow="Welcome" title={`Hi ${firstName(me?.name)}, your workspace is ready.`} subtitle="Two quick steps and your team can start.">
+    <Page eyebrow="Welcome" title={`Hi ${firstName(me?.name)}, your workspace is ready.`} subtitle={isAdmin(me) ? 'Two quick steps and your team can start.' : 'One quick step and you can start.'}>
       <div className="row">
         {isAdmin(me) && <section className="panel" style={{ flex: '1 1 420px' }}>
           <span className="pill dark" style={{ alignSelf: 'flex-start' }}>Step 1</span>

@@ -16,6 +16,9 @@ locals {
     Smtp__From              = var.email_from
     WhatsApp__Provider      = var.whatsapp_phone_number_id == "" ? "Log" : "CloudApi"
     WhatsApp__PhoneNumberId = var.whatsapp_phone_number_id
+    Files__Provider         = "Gcs"
+    Files__GcsBucket        = google_storage_bucket.files.name
+    Google__ClientId        = var.google_client_id
     Database__AutoMigrate   = "false" # the pt-migrate job changes the schema, before each rollout
     Network__ForwardLimit   = "2"     # trust 2 X-Forwarded-For hops (load balancer + Cloud Run front end) for per-IP limits
   }
@@ -25,6 +28,7 @@ locals {
     Auth__CodePepper           = "pt-code-pepper"
     Encryption__GcpKmsKeyName  = "pt-kms-key-name"
     Smtp__Password             = "pt-smtp-password"
+    Google__ClientSecret       = "pt-google-client-secret"
     WhatsApp__AccessToken      = "pt-whatsapp-token"
   }, var.redis_enabled ? { Redis__ConnectionString = "pt-redis" } : {})
 }

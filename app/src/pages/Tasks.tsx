@@ -91,6 +91,7 @@ export default function Tasks() {
       actions={<>
         <Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn light"><Icon name="plus" />New task</Link>
         {project && (isAdmin(me) || project.leadMemberId === me?.memberId) && <ProjectActions project={project} onChanged={reloadProjects} />}
+        {project && <Link to={`/messages?p=${project.id}&call=1`} className="btn on-dark-ghost">Call team</Link>}
         {!project && isLead(me) && <ArchivedProjects onChanged={reloadProjects} />}
       </>} compact>
       <FilterBar projects={projects ?? []} view="list" />
@@ -106,7 +107,7 @@ export default function Tasks() {
           {g.items.map(t => {
             const due = dueLabel(t); const who = byId(t.assigneeMemberId)
             return (
-              <div key={t.id} className="list-row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto auto auto' }}>
+              <div key={t.id} className="list-row task-line">
                 <input type="checkbox" aria-label={`Mark ${t.title} done`} checked={t.status === 'Done'} style={{ width: 20, height: 20 }}
                   onChange={e => setStatus(t, e.target.checked ? 'Done' : 'ToDo')} disabled={!isLead(me) && t.assigneeMemberId !== me?.memberId} />
                 <Link to={`/tasks/${t.id}`} style={{ textDecoration: 'none', minWidth: 0 }}>
@@ -114,15 +115,14 @@ export default function Tasks() {
                   <div className="small muted"><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: t.projectColor, marginRight: 6 }} />{t.key} · {t.projectName}
                     {t.checklistTotal > 0 && ` · ${t.checklistDone}/${t.checklistTotal}`}{t.loggedHours > 0 && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}</div>
                 </Link>
-                {t.priority === 'High' ? <Pill tone="coral">High</Pill> : <span />}
-                <Pill tone={due.tone}>{due.text}</Pill>
+                <span className="task-pills">{t.priority === 'High' && <Pill tone="coral">High</Pill>}<Pill tone={due.tone}>{due.text}</Pill></span>
                 {who ? <Avatar name={who.name} color={who.avatarColor} /> : <span className="avatar" style={{ width: 32, height: 32, border: '1px dashed #bbb' }} title="No one assigned" />}
               </div>
             )
           })}
         </section>
       ))}
-      <p className="small muted">Tip: press <kbd>/</kbd> to search from anywhere.</p>
+      <p className="small muted hide-phone">Tip: press <kbd>/</kbd> to search from anywhere.</p>
     </Page>
   )
 }

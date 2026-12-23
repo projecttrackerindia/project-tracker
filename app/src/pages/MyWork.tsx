@@ -28,10 +28,10 @@ export default function MyWork() {
         <Section title="Do these first" style={{ flex: '1.6 1 520px' }}>
           {d.today3.length === 0 && <Empty title="You're clear">When someone gives you a task, it shows up here, most urgent first.</Empty>}
           {d.today3.map((t, i) => { const due = dueLabel(t); return (
-            <Link key={t.id} to={`/tasks/${t.id}`} className="list-row" style={{ gridTemplateColumns: 'auto minmax(0,1fr) auto' }}>
+            <Link key={t.id} to={`/tasks/${t.id}`} className="list-row first-line">
               <span className="big-num" style={{ fontSize: 28, width: 32 }}>{i + 1}</span>
               <span><b>{t.title}</b><div className="small muted"><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: t.projectColor, marginRight: 6 }} />{t.projectName}{t.checklistTotal ? ` · ${t.checklistDone}/${t.checklistTotal} steps` : ''}</div></span>
-              <Pill tone={due.tone}>{due.text}</Pill>
+              <span className="task-pills"><Pill tone={due.tone}>{due.text}</Pill></span>
             </Link>)})}
         </Section>
         <div className="stack" style={{ flex: '1 1 340px', gap: 16 }}>

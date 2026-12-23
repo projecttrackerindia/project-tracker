@@ -36,6 +36,7 @@ locals {
     "artifactregistry.googleapis.com", "compute.googleapis.com", "monitoring.googleapis.com", "logging.googleapis.com",
     "servicenetworking.googleapis.com", "iam.googleapis.com", "iamcredentials.googleapis.com", "sts.googleapis.com",
     "cloudresourcemanager.googleapis.com", "billingbudgets.googleapis.com", "redis.googleapis.com",
+    "storage.googleapis.com", "meet.googleapis.com",
   ]
   registry     = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
   image_api    = "${local.registry}/api:${var.image_tag}"

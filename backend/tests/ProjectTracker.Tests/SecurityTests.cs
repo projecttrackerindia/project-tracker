@@ -270,7 +270,7 @@ public sealed class SecurityTests(ApiFactory factory) : IClassFixture<ApiFactory
 
     private static Dictionary<string, string?> GoodProduction() => new()
     {
-        ["Encryption:Provider"] = "GcpKms", ["Email:Provider"] = "Smtp",
+        ["Encryption:Provider"] = "GcpKms", ["Files:Provider"] = "Gcs", ["Email:Provider"] = "Smtp",
         ["App:PublicUrl"] = "https://app.projecttracker.in", ["App:AllowedOrigins"] = "https://app.projecttracker.in",
     };
 

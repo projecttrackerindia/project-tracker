@@ -58,10 +58,13 @@ export interface Conversation {
   id: string; kind: 'Project' | 'Direct'; projectId: string | null; otherMemberId: string | null; title: string
   color: string | null; memberIds: string[]; unread: number; preview: string; lastAt: string
 }
+export interface Attachment { id: string; name: string; contentType: string; size: number; protected: boolean; expiresAt: string | null; expired: boolean }
+export interface Reaction { emoji: string; memberIds: string[] }
 export interface Message {
   id: string; conversationId: string; authorMemberId: string; body: string; parentMessageId: string | null
   sharedTask: { id: string; key: string; title: string; status: TaskStatus } | null; createdAt: string; deleted: boolean
   replyCount: number; lastReplyAt: string | null; repliers: string[]
+  sticker: string | null; callUrl: string | null; attachments: Attachment[]; reactions: Reaction[]; editedAt: string | null
 }
 
 export interface Notification {

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { initials } from './lib'
 import type { ApiError } from './api'
@@ -84,14 +85,18 @@ export function SwitchRow({ title, desc, checked, onChange }: { title: string; d
 
 export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  useLayoutEffect(() => { close.current = onClose })
+  // Once, when the dialog opens. Running it again on a redraw would pull the cursor out of the field being typed in.
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null
     ref.current?.querySelector<HTMLElement>('input, textarea, select, button')?.focus()
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current() }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey); prev?.focus() }
-  }, [onClose])
-  return (
+  }, [])
+  // Rendered on the page itself, so a dialog opened from the dark header doesn't inherit its white text.
+  return createPortal(
     <div className="modal-back" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <div className="spread"><h2 style={{ fontSize: 26, fontWeight: 800 }}>{title}</h2>
@@ -99,7 +104,8 @@ export function Modal({ title, onClose, children, footer }: { title: string; onC
         {children}
         {footer && <div className="spread" style={{ justifyContent: 'flex-end' }}>{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

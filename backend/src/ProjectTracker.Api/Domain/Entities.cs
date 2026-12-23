@@ -264,9 +264,49 @@ public class Message : ITenantOwned
     public Guid? ParentMessageId { get; set; }
     public required byte[] BodyCipher { get; set; }
     public Guid? SharedTaskId { get; set; }
+    /// <summary>Name of a drawing the app ships with, e.g. "done-2". Never a link or an upload.</summary>
+    public string? Sticker { get; set; }
+    /// <summary>Encrypted Google Meet link when this message is a call.</summary>
+    public byte[]? CallUrlCipher { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? EditedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
+}
+
+public class MessageReaction : ITenantOwned
+{
+    public Guid MessageId { get; set; }
+    public Guid MemberId { get; set; }
+    public required string Emoji { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>A file in a chat. The bytes live in blob storage, encrypted with the workspace key; this row holds the details.</summary>
+public class Attachment : ITenantOwned
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WorkspaceId { get; set; }
+    public Guid ConversationId { get; set; }
+    public Guid UploaderMemberId { get; set; }
+    /// <summary>Empty until the message is sent. Files never sent are removed after a day.</summary>
+    public Guid? MessageId { get; set; }
+    public required byte[] NameCipher { get; set; }
+    public string ContentType { get; set; } = "application/octet-stream";
+    public long Size { get; set; }
+    /// <summary>Locked in the sender's browser with a password we never receive.</summary>
+    public bool Protected { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>A person's permission to create Google Meet links. The token can do nothing else.</summary>
+public class MeetConnection : ITenantOwned
+{
+    public Guid MemberId { get; set; }
+    public Guid WorkspaceId { get; set; }
+    public required byte[] RefreshTokenCipher { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public class Notification : ITenantOwned

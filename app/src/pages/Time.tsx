@@ -23,6 +23,7 @@ export function WeekGrid({ week }: { week: MyWeek }) {
   if (week.rows.length === 0) return <p className="muted" style={{ margin: 0 }}>No time logged this week yet.</p>
   return (
     <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Timesheet table, scrolls sideways">
+      <p className="small muted phone-only" style={{ margin: 0, position: 'sticky', left: 0 }}>Swipe the table sideways to see more.</p>
       <table className="grid-week">
         <thead><tr><th>Task</th>{days.map(d => <th key={d} className="num">{shortDay(d)} {fmtDate(d).split(' ')[0]}</th>)}<th className="num">Total</th></tr></thead>
         <tbody>
@@ -86,7 +87,7 @@ export default function Time() {
         </div>
       </div>
 
-      {timer && <div className="card lavender spread"><span className="timer-live"><span className="pulse" /><b>Timer running:</b> {timer.taskTitle} <span className="small">· {timer.projectName}</span></span><b>{elapsed}</b></div>}
+      {timer && <div className="card lavender spread"><span style={{ flex: 1, minWidth: 0 }}><span className="timer-live"><span className="pulse" /><b>Timer running</b></span><span style={{ display: 'block' }}>{timer.taskTitle} <span className="small">· {timer.projectName}</span></span></span><b>{elapsed}</b></div>}
 
       {tab === 'mine' && (loading && !week ? <Loading /> : error ? <ErrorState error={error} retry={reload} /> : week && <>
         <div className="row">
@@ -108,6 +109,7 @@ export default function Time() {
         <Section title="Team hours" white>
           {teamRows.length === 0 ? <Empty title="No one to show">Hours appear here for the people you can see under your privacy settings.</Empty> : (
             <div style={{ overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Timesheet table, scrolls sideways">
+              <p className="small muted phone-only" style={{ margin: 0, position: 'sticky', left: 0 }}>Swipe the table sideways to see more.</p>
               <table className="grid-week">
                 <thead><tr><th>Person</th>{Array.from({ length: 7 }, (_, i) => <th key={i} className="num">{shortDay(addDays(weekStart, i))}</th>)}<th className="num">Total</th><th>Timesheet</th></tr></thead>
                 <tbody>{teamRows.map(r => { const m = byId(r.memberId); return (

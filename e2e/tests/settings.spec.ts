@@ -44,6 +44,8 @@ test('admin settings: workspace, people, offices, holidays, org chart', async ({
 test('profile, WhatsApp opt-in and privacy download', async ({ page }) => {
   const t = await seedTeam('profile')
   await signInUI(page, t.emails.dev)
+  // A slow connection must not wipe what was typed.
+  await page.route('**/api/members', async r => { await new Promise(f => setTimeout(f, 1500)); await r.continue() })
   await page.goto('/settings/profile')
   await page.getByLabel('Mobile number').fill('+91 98765 43210')
   await page.getByRole('switch', { name: 'WhatsApp reminders' }).click()

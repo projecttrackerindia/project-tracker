@@ -91,8 +91,8 @@ export default function Home() {
               <div className="copy">
                 <span className="pill pink" style={{ alignSelf: 'flex-start' }}>Team chat</span>
                 <h3>Talk where the work is.</h3>
-                <p>Every project gets its own chat. Reply in threads, mention people, and message anyone directly. Messages are encrypted when stored.</p>
-                <Ticks items={['Project chats and direct messages', 'Threads keep side topics tidy', '@mentions notify the right person', 'Live updates, no refresh needed']} />
+                <p>Every project gets its own chat. Share files, react, send a sticker, or start a Google Meet call in a tap or two. Messages and files are encrypted when stored.</p>
+                <Ticks items={['Lock a file with a password only you two know', 'Paste JSON or code and send it as a proper file', 'Google Meet calls from any chat or project', 'Fresh stickers every day, and for every festival']} />
               </div>
               <Browser light src="/screens/messages.webp" alt="Mobile app v2 project chat with a reply thread open" />
             </div>
@@ -156,7 +156,7 @@ export default function Home() {
               </div>
               <div className="promise">
                 <div><span className="ico"><Icon name="pin" /></span><h3>Stored in India</h3><p>Secure data centres in India, with nightly encrypted backups and point-in-time recovery.</p></div>
-                <div><span className="ico"><Icon name="key" /></span><h3>Encrypted, per company</h3><p>Messages, comments and leave reasons are encrypted with a key only your workspace uses.</p></div>
+                <div><span className="ico"><Icon name="key" /></span><h3>Encrypted, per company</h3><p>Messages, files, comments and leave reasons are encrypted with a key only your workspace uses.</p></div>
                 <div><span className="ico"><Icon name="shield" /></span><h3>Quantum-safe connections</h3><p>Post-quantum key exchange (ML-KEM) on every connection from modern browsers.</p></div>
                 <div><span className="ico"><Icon name="download" /></span><h3>DPDP Act ready</h3><p>Consent, data download, correction and deletion are built into the product.</p></div>
               </div>

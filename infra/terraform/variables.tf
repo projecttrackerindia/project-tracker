@@ -223,3 +223,15 @@ variable "budget_currency" {
   type        = string
   default     = "INR"
 }
+
+variable "google_client_id" {
+  type        = string
+  default     = ""
+  description = "OAuth client for one-tap Google Meet calls (docs/GO-LIVE.md, step 4b). Empty: people paste a Meet link instead."
+}
+
+variable "google_client_secret" {
+  type      = string
+  default   = ""
+  sensitive = true
+}

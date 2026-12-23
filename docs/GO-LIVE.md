@@ -45,6 +45,19 @@ or **SendGrid**. Then:
 4. Create SMTP credentials. You'll put the host, username and password in `terraform.tfvars` (step 6).
    Sign-in codes arrive from `no-reply@projecttracker.in`.
 
+## 4b. One-tap Google Meet calls (Owner, optional)
+
+Calls work without this: people open Google Meet and paste the link. To let the app create the link for them:
+
+1. In the Google Cloud project, open **Google Auth Platform**. Set the app name, logo, support@projecttracker.in, and
+   `projecttracker.in` as an authorised domain.
+2. Under **Data access**, add one scope: `https://www.googleapis.com/auth/meetings.space.created`.
+   It can create meeting links and nothing else.
+3. Under **Clients**, create a **Web application** client with the redirect address `https://app.projecttracker.in/meet/connected`.
+4. Put the client ID and secret in `terraform.tfvars` (`google_client_id`, `google_client_secret`).
+5. Submit the app for **verification**. Google calls this scope sensitive, so until it is approved people see an
+   "unverified app" warning and only a limited number can connect. Have the privacy policy live first.
+
 ## 5. Terraform state bucket (Engineer)
 
 First `git clone https://github.com/projecttrackerindia/project-tracker && cd project-tracker` in Cloud Shell.

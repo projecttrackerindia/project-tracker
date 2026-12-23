@@ -43,6 +43,12 @@ builder.Services.AddSingleton<TokenService>();
 builder.Services.AddScoped<LoginCodeService>();
 builder.Services.AddScoped<CurrentMember>();
 
+// ---------- Files and calls ----------
+if (config["Files:Provider"] == "Gcs") builder.Services.AddSingleton<IBlobStore, GcsBlobStore>();
+else builder.Services.AddSingleton<IBlobStore, LocalBlobStore>();
+builder.Services.AddHttpClient("google", c => c.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddSingleton<GoogleMeet>();
+
 // ---------- Domain services ----------
 builder.Services.AddScoped<HoursCalculator>();
 builder.Services.AddScoped<ApprovalRouter>();
@@ -121,6 +127,8 @@ builder.Services.AddRateLimiter(o =>
     // Chat messages and comments: plenty for people, not for a script flooding a channel.
     o.AddPolicy("chat", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:ChatPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
+    o.AddPolicy("files", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:FilesPerMinute", 30), Window = TimeSpan.FromMinutes(1) }));
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
         http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new SlidingWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
@@ -164,6 +172,8 @@ TimeEndpoints.Map(app);
 PeopleEndpoints.Map(app);
 InsightEndpoints.Map(app);
 ExtrasEndpoints.Map(app);
+FileEndpoints.Map(app);
+CallEndpoints.Map(app);
 
 app.Run();
 
@@ -182,6 +192,7 @@ public static class ProductionGuard
         if (origins.Length == 0 || origins.Any(o => !o.StartsWith("https://") || o.Contains('*'))) problems.Add("App:AllowedOrigins must list https origins only");
         if (!auth.SecureCookies) problems.Add("Auth:SecureCookies must be true");
         if (config["Encryption:Provider"] != "GcpKms" && (config["Encryption:LocalMasterKey"] ?? "").StartsWith("DEV")) problems.Add("Encryption (use GcpKms)");
+        if (config["Files:Provider"] != "Gcs" && string.IsNullOrWhiteSpace(config["Files:LocalPath"])) problems.Add("Files (use Gcs, or set Files:LocalPath to a lasting private folder)");
         if (config["Email:Provider"] != "Smtp") problems.Add("Email:Provider must be Smtp");
         if (problems.Count > 0) throw new InvalidOperationException("Not safe for production: " + string.Join(", ", problems));
     }

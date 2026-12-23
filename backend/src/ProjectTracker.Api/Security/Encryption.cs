@@ -112,6 +112,8 @@ public interface IFieldCipher
 {
     Task<byte[]> EncryptAsync(Guid workspaceId, string plaintext, CancellationToken ct = default);
     Task<string> DecryptAsync(Guid workspaceId, byte[] cipher, CancellationToken ct = default);
+    Task<byte[]> EncryptBytesAsync(Guid workspaceId, byte[] plaintext, CancellationToken ct = default);
+    Task<byte[]> DecryptBytesAsync(Guid workspaceId, byte[] cipher, CancellationToken ct = default);
     Task EnsureWorkspaceKeyAsync(Guid workspaceId, CancellationToken ct = default);
 }
 
@@ -160,14 +162,20 @@ public sealed class FieldCipher(IServiceScopeFactory scopes, IKeyWrapper wrapper
         return raw;
     }
 
-    public async Task<byte[]> EncryptAsync(Guid workspaceId, string plaintext, CancellationToken ct = default)
+    public Task<byte[]> EncryptAsync(Guid workspaceId, string plaintext, CancellationToken ct = default) =>
+        EncryptBytesAsync(workspaceId, Encoding.UTF8.GetBytes(plaintext), ct);
+
+    public async Task<string> DecryptAsync(Guid workspaceId, byte[] cipher, CancellationToken ct = default) =>
+        Encoding.UTF8.GetString(await DecryptBytesAsync(workspaceId, cipher, ct));
+
+    public async Task<byte[]> EncryptBytesAsync(Guid workspaceId, byte[] plaintext, CancellationToken ct = default)
     {
         var (id, key) = await ActiveKeyAsync(workspaceId, ct);
-        var sealedBox = AesGcmBox.Seal(key, Encoding.UTF8.GetBytes(plaintext), Aad(workspaceId, id));
+        var sealedBox = AesGcmBox.Seal(key, plaintext, Aad(workspaceId, id));
         return [Version, .. id.ToByteArray(), .. sealedBox];
     }
 
-    public async Task<string> DecryptAsync(Guid workspaceId, byte[] cipher, CancellationToken ct = default)
+    public async Task<byte[]> DecryptBytesAsync(Guid workspaceId, byte[] cipher, CancellationToken ct = default)
     {
         if (cipher.Length < 17 || cipher[0] != Version) throw new CryptographicException("Unknown ciphertext format.");
         var keyId = new Guid(cipher.AsSpan(1, 16));
@@ -177,6 +185,6 @@ public sealed class FieldCipher(IServiceScopeFactory scopes, IKeyWrapper wrapper
             ?? throw new CryptographicException("Data key not found.");
         if (row.WorkspaceId != workspaceId) throw new CryptographicException("Data key belongs to another workspace.");
         var key = await KeyAsync(row, ct);
-        return Encoding.UTF8.GetString(AesGcmBox.Open(key, cipher[17..], Aad(workspaceId, keyId)));
+        return AesGcmBox.Open(key, cipher[17..], Aad(workspaceId, keyId));
     }
 }

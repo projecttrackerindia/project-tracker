@@ -24,12 +24,25 @@ async function visit(page: Page, who: string, route: string, size: string) {
   await page.waitForTimeout(500)
   await page.screenshot({ path: `sweep/${who}-${size}${route.replace(/[/?=&]+/g, '_') || '_home'}.png`, fullPage: true })
   for (const e of errors) findings.push({ route, size, kind: 'console', detail: e.slice(0, 300) })
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  // Compare with the real screen width: a phone browser zooms out to fit, which would hide the problem.
+  const screen = page.viewportSize()!.width
+  const overflow = await page.evaluate(w => Math.max(document.documentElement.scrollWidth, window.innerWidth) - w, screen)
   if (overflow > 1) {
-    const culprits = await page.evaluate(() => [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().right > window.innerWidth + 1)
-      .slice(0, 3).map(el => `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`.slice(0, 80)))
+    const culprits = await page.evaluate(w => [...document.querySelectorAll('body *')].filter(el => el.getBoundingClientRect().right > w + 1)
+      .slice(0, 3).map(el => `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`.slice(0, 80)), screen)
     findings.push({ route, size, kind: 'overflow', detail: `${overflow}px wider than the screen: ${culprits.join(', ')}` })
   }
+  // Text that spills out of its box, or is squeezed into a sliver: easy to miss, because the page itself still fits.
+  const squeezed = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('main *, header *, nav *')].filter(el => {
+    const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent!.trim()).join('')
+    if (own.length < 3 || el.closest('svg, option, .sr-only, .hide-phone, .cal')) return false
+    const box = el.getBoundingClientRect(), css = getComputedStyle(el)
+    if (!box.width || css.display === 'inline') return false
+    const spills = css.overflowX === 'visible' && el.scrollWidth > el.clientWidth + 2
+    const sliver = own.length > 5 && el.clientWidth < 48 && box.height > parseFloat(css.lineHeight) * 2.5
+    return spills || sliver
+  }).slice(0, 4).map(el => `${el.tagName.toLowerCase()}.${el.className} “${el.textContent!.trim().slice(0, 40)}”`))
+  for (const d of squeezed) findings.push({ route, size, kind: 'text', detail: d })
   const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
   for (const v of axe.violations.filter(v => v.impact === 'serious' || v.impact === 'critical'))
     findings.push({ route, size, kind: `a11y:${v.id}`, detail: `${v.help} — ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')}` })
@@ -42,11 +55,18 @@ test('sweep: admin with data', async ({ page, browser }) => {
   const t = await seedTeam('sweep')
   await t.dev.call('POST', '/time', { taskId: t.task.id, date: new Date().toISOString().slice(0, 10), hours: 4, note: 'Sync queue' })
   await t.lead.call('POST', `/tasks/${t.task.id}/comments`, { body: 'Looks good @Arjun' })
+  // Long names, as real teams write them.
+  await t.lead.call('POST', '/tasks', { projectId: t.project.id, title: 'Reconcile settlement reports with the payment partner before month end', priority: 'High', dueDate: '2020-01-01', assigneeMemberId: t.lead.me.memberId })
+  await t.lead.call('POST', '/projects', { name: 'International partner onboarding and compliance', goal: 'Launch with ten partners', color: '#8DE5BE', leadMemberId: t.lead.me.memberId, memberIds: [], createChat: true })
+  const chat = (await t.lead.call<any[]>('GET', '/conversations'))[0]
+  for (let i = 1; i <= 12; i++) await t.lead.call('POST', `/conversations/${chat.id}/messages`, { body: `Update ${i}: the settlement file from the partner has arrived and I am checking it now.` })
   await signInUI(page, t.emails.lead)
   for (const r of ROUTES) await visit(page, 'lead', r, 'desktop')
-  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await page.context().storageState() })).newPage()
+  const phone = await (await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, storageState: await page.context().storageState() })).newPage()
   await phone.goto('/'); await phone.locator('header.hdr').waitFor()
-  for (const r of ROUTES) await visit(phone, 'lead', r, 'phone')
+  for (const r of [...ROUTES, `/tasks/${t.task.id}`, `/messages?c=${chat.id}`, `/tasks?project=${t.project.id}`]) await visit(phone, 'lead', r, 'phone')
+  const guest = await (await browser.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })).newPage()
+  for (const r of ['/sign-in', '/sign-up']) await visit(guest, 'guest', r, 'phone')
   await page.goto(`/tasks/${t.task.id}`); await visit(page, 'lead', `/tasks/${t.task.id}`, 'desktop')
 })
 

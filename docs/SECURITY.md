@@ -7,7 +7,7 @@ This page explains how Project Tracker protects data, in plain words first and t
 ## In plain words
 
 - Your company's data is walled off from every other company's, in the database itself, not just in the screens.
-- Messages, comments and leave reasons are encrypted with a key that belongs to your workspace only. That key is itself locked by a master key in Google Cloud KMS, which never leaves Google's key service.
+- Messages, files, comments and leave reasons are encrypted with a key that belongs to your workspace only. That key is itself locked by a master key in Google Cloud KMS, which never leaves Google's key service.
 - Connections between browsers and our servers use **post-quantum** encryption where the browser supports it, so recorded traffic can't be decrypted later by a future quantum computer.
 - There are no passwords to steal. You sign in with a one-time code sent to your email.
 - We never record screens, keystrokes, apps or location.
@@ -38,6 +38,12 @@ Where each layer stands:
 **Field encryption.** `Security/Encryption.cs`. Each workspace gets a random 256-bit data key, stored only in wrapped form (wrapped by Cloud KMS in production, or by a local master key in development). Ciphertext format: `version (1) | keyId (16) | nonce (12) | tag (16) | ciphertext`. The workspace ID and key ID are bound in as additional authenticated data, so ciphertext copied into another workspace fails to decrypt. Encrypted fields: comment bodies, message bodies and leave reasons.
 
 **Sign-in.** Six-digit codes, stored as HMAC-SHA-256 with a server-side pepper and a per-code salt. Codes expire after 10 minutes, lock after 5 wrong tries, and at most 5 can be requested per 15 minutes per email. Across all codes, an address gets at most 10 wrong guesses an hour, so asking for fresh codes doesn't reset the limit. The code is only in the email body, which is erased once the email is sent (or once sending is given up), never in the subject. Codes are compared in constant time. Access tokens last 15 minutes and live only in memory in the browser, never in localStorage. The session is a rotating refresh token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie scoped to `/api/auth`. Reusing an old refresh token revokes all of that person's sessions; the one exception is a reuse within 30 seconds of rotation, which is two tabs renewing at once. Removing someone from a workspace cuts their access on their very next request.
+
+**Files.** Up to 25 MB, checked against a list of blocked program types, encrypted with the workspace key before they reach a private bucket (no public access, no signed links). Every download goes through the API, which checks that the caller is in the conversation, and is always sent as a plain download, never as a page. Deleting a message erases its files; expired and never-sent files are erased daily. There is no virus scanner yet, so treat files from teammates as you would email attachments.
+
+**Password-locked files.** The sender's browser encrypts the file (AES-256-GCM, key from PBKDF2-SHA-256 with 600,000 rounds and a random salt). The password is never sent to us, so we cannot open or recover the file. The file's name, size and type are not hidden from us. The chat box also warns before a message that seems to contain a password, key or token is sent.
+
+**Google Meet.** The only scope is `meetings.space.created`. The refresh token is encrypted with the workspace key, the sign-in state is signed and tied to the person who started it, and only `https://meet.google.com/xxx-xxxx-xxx` links are ever shown behind a Join button.
 
 **Rate limits.** Code sending and checking are limited to 10 per minute per IP in the API, plus 20 per minute at the edge (Cloud Armor). Session renewal: 120 per minute. Exports, imports, invitations, data exports and test emails: 10 per minute per user. Chat messages and comments: 60 per minute per user. Everything else: 600 per minute per user. Request bodies are capped at 2 MB (8 MB for CSV import). Limits key on the client address from `X-Forwarded-For`; set `Network:ForwardLimit` to the number of proxies in front of the API (2 behind the external load balancer) so one client can't pose as many, and all clients don't share the load balancer's address.
 

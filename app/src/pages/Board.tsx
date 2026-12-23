@@ -36,7 +36,7 @@ export default function Board() {
 
   return (
     <Page eyebrow={project ? `${project.key} · Board` : 'Board'} title={project ? project.name : 'Board'} compact
-      subtitle="Drag cards between columns. On a phone, use the status menu on each card."
+      subtitle={<><span className="hide-phone">Drag cards between columns to update them.</span><span className="phone-only">Swipe sideways for more columns. Use the menu on a card to move it.</span></>}
       actions={<Link to={`/tasks/new${project ? `?project=${project.id}` : ''}`} className="btn light"><Icon name="plus" />New task</Link>}>
       <FilterBar projects={projects ?? []} view="board" />
       {loading && !tasks ? <Loading /> : error ? <ErrorState error={error} retry={reload} /> : (

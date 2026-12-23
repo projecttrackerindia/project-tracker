@@ -10,7 +10,8 @@ export const metadata: Metadata = {
 
 const LAYERS: [string, string, string, string][] = [
   ['Your browser to our servers', 'TLS 1.3 with hybrid post-quantum key exchange (X25519 + ML-KEM-768), for browsers that support it', 'Quantum-safe', 'mint'],
-  ['Messages, comments, leave reasons', 'AES-256-GCM with a separate key for each company, bound to that company', 'Quantum-safe', 'mint'],
+  ['Password-locked files', 'AES-256-GCM in the sender\'s browser. We never receive the password and cannot open the file', 'Quantum-safe', 'mint'],
+  ['Messages, files, comments, leave reasons', 'AES-256-GCM with a separate key for each company, bound to that company', 'Quantum-safe', 'mint'],
   ['Company encryption keys', 'Locked by a master key in a hardware security module (Google Cloud KMS), rotated every 90 days', 'Quantum-safe', 'mint'],
   ['Database and nightly backups', 'AES-256 disk encryption, kept in India for 7 days, restorable to any second', 'Quantum-safe', 'mint'],
   ['Sign-in sessions', 'One-time email codes, 15-minute tokens, refresh tokens that rotate on every use', 'Quantum-safe', 'mint'],
@@ -83,7 +84,7 @@ export default function Security() {
           <div className="wrap">
             <div className="head center"><span className="kicker">More detail</span><h2>Security FAQ</h2></div>
             <Faq items={[
-              ['Can your staff read our messages?', 'Messages, comments and leave reasons are encrypted in the database. Decrypting them needs your company\'s key, which only our service can unlock through Google Cloud KMS, and every unlock is logged. Our staff don\'t browse customer data.'],
+              ['Can your staff read our messages?', 'Messages, files, comments and leave reasons are encrypted when stored. Decrypting them needs your company\'s key, which only our service can unlock through Google Cloud KMS, and every unlock is logged. Our staff don\'t browse customer data.'],
               ['Who can see someone\'s hours?', 'Your admins choose: only admins, managers for their own team (the default), or everyone. Each person always sees their own. The same rule applies to dashboards, reports and exports.'],
               ['What happens when someone leaves the company?', 'Remove them and they lose access on their very next click, on every device. Their past hours and tasks stay with the company.'],
               ['Do you sell data or use it for AI training?', 'No. We use your data only to run the service for your company. No ads, no selling, no training AI models on your content.'],

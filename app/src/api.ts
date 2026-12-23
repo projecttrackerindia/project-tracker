@@ -82,6 +82,15 @@ export const put = <T>(path: string, json: unknown) => api<T>(path, { method: 'P
 export const patch = <T>(path: string, json: unknown) => api<T>(path, { method: 'PATCH', json })
 export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' })
 
+/** Reads a file's bytes, renewing the session first if needed. */
+export async function getBytes(path: string): Promise<ArrayBuffer> {
+  const go = () => fetch('/api' + path, { credentials: 'same-origin', headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
+  let res = await go()
+  if (res.status === 401 && await refresh()) res = await go()
+  if (!res.ok) throw await readError(res)
+  return res.arrayBuffer()
+}
+
 /** Downloads a file from the API with the current session (used for CSV and data exports). */
 export async function download(path: string, fallbackName: string) {
   const res = await fetch('/api' + path, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })

@@ -129,6 +129,9 @@ public static class InsightEndpoints
         g.MapGet("/me/export", async (CurrentMember me, AppDbContext db, IFieldCipher cipher, Audit audit, CancellationToken ct) =>
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
+            var files = new List<object>();
+            foreach (var a in await db.Attachments.AsNoTracking().Where(a => a.UploaderMemberId == me.Id && a.MessageId != null).ToListAsync(ct))
+                files.Add(new { a.Id, a.ConversationId, name = await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct), a.Size, a.Protected, a.CreatedAt });
             var messages = new List<object>();
             foreach (var m in await db.Messages.AsNoTracking().Where(m => m.AuthorMemberId == me.Id && m.DeletedAt == null).ToListAsync(ct))
                 messages.Add(new { m.Id, m.ConversationId, m.CreatedAt, body = await cipher.DecryptAsync(m.WorkspaceId, m.BodyCipher, ct) });
@@ -150,7 +153,7 @@ public static class InsightEndpoints
                 timeEntries = await db.TimeEntries.AsNoTracking().Where(e => e.MemberId == me.Id).OrderBy(e => e.Date)
                     .Select(e => new { e.Date, e.Minutes, e.Note, source = e.Source.ToString(), e.TaskId }).ToListAsync(ct),
                 timesheets = await db.Timesheets.AsNoTracking().Where(s => s.MemberId == me.Id).ToListAsync(ct),
-                leave, messages, comments,
+                leave, messages, comments, files,
                 notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).ToListAsync(ct),
                 consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),
                 activity = await db.AuditLogs.AsNoTracking().Where(a => a.ActorUserId == me.UserId && a.WorkspaceId == me.WorkspaceId).OrderByDescending(a => a.CreatedAt).Take(500).ToListAsync(ct),

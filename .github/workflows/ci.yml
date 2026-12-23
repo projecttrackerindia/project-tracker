@@ -163,6 +163,7 @@ jobs:
           Email__Provider=Smtp
           Smtp__Host=localhost
           Database__AutoMigrate=false
+          Files__LocalPath=/tmp/files
           Workers__Enabled=false
           EOF
           docker network create pt
