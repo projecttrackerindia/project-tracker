@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ApiError, patch } from '../api'
 import { DayCard, DayList, EventCard } from '../calendar/Cards'
-import { daysBetween, gridDays, holidayEvent, isWeekend, monthName, monthStart, projectEvents, shiftMonth, taskEvent, useLeaveEvents, useTimeOff, type Ev } from '../calendar/data'
+import { daysBetween, gridDays, holidayEvent, isLong, isWeekend, monthName, monthStart, named, projectEvents, shiftMonth, taskEvents, useLeaveEvents, useTimeOff, type Ev } from '../calendar/data'
 import { DayStrip, DotMonth, MonthView, WeekView } from '../calendar/Grid'
+import { Running } from '../calendar/Running'
 import { useDrag } from '../calendar/useDrag'
-import { usePhone } from '../calendar/usePhone'
+import { usePhone, useShort } from '../calendar/usePhone'
 import { Checkbox, Menu, MonthGrid, Popover, Segmented, Select } from '../controls'
 import { addDays, fmtDate, fmtDay, can, canIn, parseDate, STATUS_LABEL, todayIso, useAuth, useData, useDirectory, useToast, weekStartOf } from '../lib'
 import { projectOptions, useCreate, useMemberOptions } from '../popups'
@@ -17,13 +18,15 @@ type View = 'month' | 'week' | 'agenda'
 const VIEWS: { value: View; label: string }[] = [{ value: 'month', label: 'Month' }, { value: 'week', label: 'Week' }, { value: 'agenda', label: 'Agenda' }]
 const SHOW = [['tasks', 'Tasks'], ['done', 'Finished tasks'], ['projects', 'Project start and finish'], ['leave', 'Time off'], ['holidays', 'Holidays']] as const
 const AGENDA = 35
+/** The key names only what is on screen. */
+const KEYS: [string, string, (e: Ev) => boolean][] = [['late', 'Late', e => !!e.late], ['leave', 'Time off', e => e.kind === 'leave' && !e.home], ['home', 'Working from home', e => !!e.home], ['holiday', 'Holiday', e => e.kind === 'holiday'], ['pending', 'Waiting for approval', e => !!e.pending]]
 interface TaskCalendar { items: Task[]; hidden: Record<string, number>; late: number; dueThisWeek: number }
 type Open = { el: HTMLElement; day?: string; ev?: Ev; from?: string }
 
 export default function Calendar() {
   const { me } = useAuth()
   const { byId } = useDirectory()
-  const phone = usePhone()
+  const phone = usePhone(), short = useShort()
   const myId = me?.memberId, lead = can(me, 'projects.create')
   const create = useCreate(), toast = useToast()
   const [params, setParams] = useSearchParams()
@@ -83,19 +86,20 @@ export default function Calendar() {
     if (!hidden.has('tasks')) for (const t of tasks ?? []) {
       // The list on screen may still be the last filter's, so it's checked here too.
       if ((project && t.projectId !== project) || (memberId && t.assigneeMemberId !== memberId) || (hidden.has('done') && t.status === 'Done')) continue
-      const ev = taskEvent(t, spans, byId(t.assigneeMemberId)?.name)
-      if (ev) out.push(ev)
+      out.push(...taskEvents(t, spans, byId(t.assigneeMemberId)?.name))
     }
-    return out
+    return named(out)
   }, [tasks, projects, off.holidays, leaveEvents, hidden, project, memberId, spans, byId])
   const myOffice = byId(myId)?.officeId
   // The whole of the day that is open, together with what was already here.
   const dayEvents = useMemo(() => {
     if (!full || !whole) return events
     const had = new Set(events.map(e => e.id))
-    return [...events, ...whole.items.filter(t => !had.has(t.id)).map(t => taskEvent(t, spans, byId(t.assigneeMemberId)?.name)).filter(e => !!e)]
+    return named([...events, ...whole.items.filter(t => !had.has(t.id)).flatMap(t => taskEvents(t, spans, byId(t.assigneeMemberId)?.name))])
   }, [events, whole, full, spans, byId])
   const offDays = useMemo(() => new Set(off.holidays.filter(h => h.isDayOff && (!h.officeId || h.officeId === myOffice)).map(h => h.date)), [off.holidays, myOffice])
+  const running = useMemo(() => (spans && !hidden.has('tasks') ? tasks ?? [] : []).filter(t => isLong(t) && t.status !== 'Done' && t.startDate! <= last && t.dueDate! >= first && (!project || t.projectId === project) && (!memberId || t.assigneeMemberId === memberId))
+    .sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : 1)), [tasks, spans, hidden, first, last, project, memberId])
   const late = useMemo(() => events.filter(e => e.late && e.end < date).sort((a, b) => (a.end < b.end ? -1 : 1)), [events, date])
 
   /* ---- Changes: shown at once, put back if they fail ---- */
@@ -152,6 +156,7 @@ export default function Calendar() {
           <button type="button" className="round-btn" aria-label={view === 'week' ? 'Next week' : 'Next month'} onClick={() => step(1)}><Icon name="right" /></button>
           <button type="button" className="btn ghost small cal-today" onClick={() => go(today)}>Today</button>
           <Jump title={title} date={date} onPick={go} />
+          <Running tasks={running} title={title} />
         </div>
         <div className="cal-tools">
           <Filters phone={phone} count={filters} projects={projects ?? []} project={project} person={person} hidden={hidden} set={set} toggle={toggle} />
@@ -159,7 +164,7 @@ export default function Calendar() {
         </div>
       </div>
 
-      {error && !tasks ? <ErrorState error={error} retry={reload} /> : view === 'month' ? <MonthView {...grid} month={date} label={monthName(date)} mini={phone} slots={phone ? 6 : 4} />
+      {error && !tasks ? <ErrorState error={error} retry={reload} /> : view === 'month' ? <MonthView {...grid} month={date} label={monthName(date)} mini={phone} slots={phone ? 6 : short ? 3 : 4} />
         : view === 'week' && !phone ? <WeekView {...grid} monday={monday} label={`Week of ${title}`} />
         : view === 'week' ? <DayList from={monday} count={7} events={events} every extra={extra} wait={waiting} onOpen={openEvent} onAdd={openDay} />
         : <div className="cal-agenda">
@@ -171,7 +176,7 @@ export default function Calendar() {
             <button type="button" className="btn ghost small cal-later" onClick={() => go(addDays(date, AGENDA))}>Later days<Icon name="right" size={16} /></button>
           </div></div>}
 
-      {!(view === 'agenda') && <div className="cal-key small muted"><span><i className="k late">!</i>Late</span><span><i className="k leave" />Time off</span><span><i className="k home" />Working from home</span><span><i className="k holiday" />Holiday</span><span><i className="k pending" />Waiting for approval</span>
+      {!(view === 'agenda') && <div className="cal-key small muted">{KEYS.filter(([, , has]) => events.some(has)).map(([k, name]) => <span key={k}><i className={`k ${k}`}>{k === 'late' && '!'}</i>{name}</span>)}
         {!phone && <span className="cal-tip">{view === 'month' && 'Drag a task to move it. '}Keys: T today, M month, W week, A agenda</span>}</div>}
 
       {open?.day && <DayCard key={`d${open.day}`} day={open.day} events={dayEvents} wait={!!full && dayEvents.length === events.length} anchor={open.el} onClose={shut} onOpen={ev => setOpen({ ev, el: open.el, from: open.day })}

@@ -29,8 +29,7 @@ export default function Report() {
   const pct = r?.capacity ? Math.round((r.hours / r.capacity) * 100) : 0, diff = r ? r.done - r.doneLastWeek : 0
 
   return (
-    <Page eyebrow={`Weekly report · Week ${weekNumber(weekStart)}`} title={r && `${r.done} done, ${r.late} late, ${h(r.hours)} logged`}
-      subtitle={weekLabel(weekStart)}
+    <Page title="Weekly report" subtitle={`Week ${weekNumber(weekStart)}, ${weekLabel(weekStart)}`}
       actions={<><button className="btn light" onClick={() => { setView('report'); setTimeout(() => window.print(), 50) }}>Print or save as PDF</button>
         {assistant && isLead(me) && <button type="button" className="btn on-dark-ghost" onClick={() => { setView('report'); setWriting(true) }}><Icon name="spark" />AI summary</button>}
         {can(me, 'workspace.settings') && <Menu label="More" className="icon-btn" button={<Icon name="more" />} items={[
@@ -38,13 +37,13 @@ export default function Report() {
           { label: 'Report settings', hint: 'Who gets it, and when', icon: 'settings', to: '/settings/report' }]} />}</>}>
       <div className="tm-tools report"><Segmented label="Report view" value={view} onChange={setView} options={[{ value: 'report', label: 'Report' }, { value: 'email', label: 'Email preview' }]} />
         <WeekPicker weekStart={weekStart} onChange={setWeek} /></div>
-      {!r ? error ? <ErrorState error={error} retry={reload} /> : <div className="stack" role="group" aria-busy="true" aria-label="Loading"><div className="tm-stats">{[0, 1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 156 }} />)}</div><div className="skeleton" style={{ height: 380 }} /></div>
+      {!r ? error ? <ErrorState error={error} retry={reload} /> : <div className="stack" role="group" aria-busy="true" aria-label="Loading"><div className="tm-stats">{[0, 1, 2, 3].map(i => <div key={i} className="skeleton" style={{ height: 92 }} />)}</div><div className="skeleton" style={{ height: 380 }} /></div>
         : view === 'email' ? <section className="panel tm-email" aria-label="Email preview"><p className="small muted tm-p">This is what people get in their inbox.</p>
           <iframe title="Weekly report email preview" srcDoc={data!.html} sandbox="" /></section>
           : <>
             <section className="tm-stats" aria-label="The week in numbers">
               <Stat tone="mint" to="/tasks?status=Done" label="Tasks done" value={r.done} note={diff === 0 ? 'Same as the week before' : `${Math.abs(diff)} ${diff > 0 ? 'more' : 'fewer'} than the week before`} />
-              <Stat tone={r.late ? 'coral' : 'sand'} to="/tasks?overdue=1" label="Late now" value={r.late} note={r.late ? 'Open past their due date' : 'Everything is on time'} />
+              <Stat tone={r.late ? 'coral' : 'sand'} to="/tasks?overdue=1" label="Late tasks" value={r.late} note={r.late ? 'Open past their due date' : 'None right now'} />
               <Stat tone="lavender" to={`/time?${runsTeam(me) ? 'tab=team&' : ''}week=${weekStart}`} label="Hours" value={h(r.hours)} bar={pct} note={`of ${h(r.capacity)}`} />
               <Stat tone="yellow" to="/calendar" label={weekStart === weekStartOf(todayIso()) ? 'Due next week' : 'Due the week after'} value={r.dueNextWeek} note={r.dueNextWeek ? 'See them in the calendar' : 'Nothing planned yet'} />
             </section>
@@ -52,14 +51,15 @@ export default function Report() {
               {r.summary.length > 0 && <Section title="In short"><ul className="plain tm-points">{r.summary.map((s, i) => <li key={i}>{s}</li>)}</ul></Section>}
               {r.nextWeek.length > 0 && <Section title="Coming up"><div className="tm-list">{r.nextWeek.map((n, i) => <div key={i} className="tm-row two"><span className="tm-name"><b>{n.title}</b><small>{n.person}</small></span><Pill tone="yellow">{shortDay(n.due)} {fmtDate(n.due)}</Pill></div>)}</div></Section>}
             </div>
-            <People people={r.people} />
+            <People people={r.people} now={weekStart === weekStartOf(todayIso())} />
             {assistant && isLead(me) && <WeekPanel key={weekStart} weekStart={weekStart} go={writing} onGone={() => setWriting(false)} />}
           </>}
     </Page>
   )
 }
 
-function People({ people }: { people: PersonWeek[] }) {
+/** `now`: in the week that is still running, a timesheet that isn't sent is normal, so it gets no colour. */
+function People({ people, now }: { people: PersonWeek[]; now: boolean }) {
   const { byId } = useDirectory()
   const phone = usePhone()
   const [[key, up], setSort] = useState<[Key, boolean]>(['hours', false])
@@ -71,8 +71,8 @@ function People({ people }: { people: PersonWeek[] }) {
   const [some, more] = useShown(matches(rows, q, p => p.name), 50, q + key + up, 'people')
   const name = (p: PersonWeek) => <Link to={`/tasks?assignee=${p.memberId}`} className="tm-open"><Avatar name={p.name} color={byId(p.memberId)?.avatarColor} size={32} /><span>{p.name}</span></Link>
   const hours = (p: PersonWeek) => <span className="tm-goal"><Bar value={p.expected ? (p.hours / p.expected) * 100 : 0} grey label={`Hours of ${p.name}`} /><span className="small">{h(p.hours)} of {h(p.expected)}</span>{p.overtime && <Pill tone="coral">Overtime</Pill>}</span>
-  const sheet = (p: PersonWeek) => <Pill tone={SHEET_TONE[p.timesheet]}>{SHEET_LABEL[p.timesheet] ?? p.timesheet}</Pill>
-  return <Section title="People" white action={people.length > 9 && <SearchBox label="Find a person" placeholder="Find a person" value={q} onChange={setQ} />}>
+  const sheet = (p: PersonWeek) => <Pill tone={p.timesheet === 'Draft' && now ? 'plain' : SHEET_TONE[p.timesheet]}>{SHEET_LABEL[p.timesheet] ?? p.timesheet}</Pill>
+  return <Section title="People" action={people.length > 9 && <SearchBox label="Find a person" placeholder="Find a person" value={q} onChange={setQ} />}>
     {people.length === 0 ? <Empty title="No hours to show">Under your privacy settings you can see only your own hours, or no one has logged time yet.</Empty>
       : some.length === 0 ? <p className="muted tm-p">No one matches “{q.trim()}”.</p>
       : phone ? <div className="tm-list">{some.map(p => <div key={p.memberId} className="tm-team-card">{name(p)}{hours(p)}<span className="spread"><span className="small muted">{p.done} done, {p.late} late</span>{sheet(p)}</span></div>)}</div>

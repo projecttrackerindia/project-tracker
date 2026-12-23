@@ -7,8 +7,10 @@ import { useCreate } from '../popups'
 import { useShown } from '../lists'
 import { Page } from '../Shell'
 import type { Project } from '../types'
-import { Empty, ErrorState, Icon, Pill } from '../ui'
-import { healthOf, Hours, mayManage, ProjectMenu, Team, Timeline } from './Tasks'
+import { Bar, Empty, ErrorState, Icon } from '../ui'
+import { h } from '../hours'
+import { finished, When } from '../week'
+import { mayManage, ProjectMenu, Team } from './Tasks'
 
 type Show = 'all' | 'mine' | 'late' | 'archived'
 const SORTS: Record<string, { label: string; by: (a: Project, b: Project) => number }> = {
@@ -17,8 +19,10 @@ const SORTS: Record<string, { label: string; by: (a: Project, b: Project) => num
   open: { label: 'Most open tasks', by: (a, b) => b.openTasks - a.openTasks },
   done: { label: 'Most work done', by: (a, b) => b.progress - a.progress },
 }
-/** Black or white text, whichever reads better on the project's colour. */
-const inkOn = (hex: string) => { const n = parseInt(hex.slice(1), 16) || 0xcccccc; return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 > 140 ? '#111' : '#fff' }
+type Part = 'late' | 'active' | 'finished'
+const PARTS: [Part, string][] = [['late', 'Late'], ['active', 'Active'], ['finished', 'Finished']]
+const ORDER = { late: 0, active: 1, finished: 2 }
+const partOf = (p: Project): Part => finished(p) ? 'finished' : p.health === 'Late' ? 'late' : 'active'
 
 export default function Projects() {
   const [params, setParams] = useSearchParams()
@@ -36,15 +40,20 @@ export default function Projects() {
   const found = useMemo(() => {
     const s = q.trim().toLowerCase()
     return (list ?? []).filter(p => s.split(/\s+/).every(w => `${p.name} ${p.key} ${p.goal}`.toLowerCase().includes(w)))
-      .filter(p => show === 'mine' ? p.leadMemberId === me?.memberId || p.memberIds.includes(me?.memberId ?? '') : show === 'late' ? p.health === 'Late' : true)
-      .sort((a, b) => SORTS[sort].by(a, b) || a.name.localeCompare(b.name))
+      .filter(p => show === 'mine' ? p.leadMemberId === me?.memberId || p.memberIds.includes(me?.memberId ?? '') : show === 'late' ? partOf(p) === 'late' : true)
+      // Late first, finished last; the chosen order counts inside each part.
+      .sort((a, b) => (show === 'archived' ? 0 : ORDER[partOf(a)] - ORDER[partOf(b)]) || SORTS[sort].by(a, b) || a.name.localeCompare(b.name))
   }, [list, q, show, sort, me?.memberId])
   const [shown, more] = useShown(found, 48, `${show} ${sort} ${q}`, 'projects')
-  const late = data?.filter(p => p.health === 'Late').length ?? 0
+  const count = (part: Part, l = found) => l.filter(p => partOf(p) === part).length
+  const facts = data && [[count('late', data), 'late'], [count('active', data), 'active'], [count('finished', data), 'finished']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ')
+  const only = PARTS.filter(([k]) => count(k)).length === 1
+  // Finished projects stay folded until asked for, or until a search finds one.
+  const unfolded = params.get('finished') === '1' || !!q.trim() || only
   const failed = show === 'archived' ? archived.error : error
 
   return (
-    <Page eyebrow="Workspace" title="Projects" subtitle={data ? `${data.length} active · ${late} late` : '\u00a0'}>
+    <Page title="Projects" subtitle={facts || (data ? 'None yet' : '\u00a0')}>
       <div className="proj-bar">
         <label className="find"><Icon name="search" size={16} /><input value={q} onChange={e => search(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
           {q && <button type="button" aria-label="Clear search" onClick={() => search('')}><Icon name="x" size={14} /></button>}</label>
@@ -56,32 +65,41 @@ export default function Projects() {
       </div>
       {!list ? (failed ? <ErrorState error={failed} retry={show === 'archived' ? archived.reload : reload} /> : <div className={view === 'list' ? 'proj-list' : 'proj-grid'} aria-busy="true" aria-label="Loading">{[0, 1, 2, 3].map(i => <div key={i} className={`skeleton ${view === 'list' ? 'proj-row' : 'proj-card'}`} />)}</div>)
         : shown.length === 0 ? <None show={show} q={q} any={!!data?.length} onClear={() => { setQ(''); setParams({}, { replace: true }) }} />
-          : view === 'list' ? <ul className="proj-list">{shown.map(p => <Item key={p.id} p={p} row archived={show === 'archived'} />)}</ul>
-            : <ul className="proj-grid">{shown.map(p => <Item key={p.id} p={p} archived={show === 'archived'} />)}</ul>}
-      {more}
+          : show === 'archived' || only ? <Items list={shown} row={view === 'list'} archived={show === 'archived'} />
+            : PARTS.map(([part, name]) => { const list = shown.filter(p => partOf(p) === part), folds = part === 'finished', open = !folds || unfolded; return count(part) > 0 && (folds || list.length > 0) && (
+              <section key={part} className="proj-group" aria-label={`${name} projects`}>
+                <h2>{folds && !q.trim() ? <button type="button" aria-expanded={open} onClick={() => set('finished', open ? null : '1')}><Icon name="right" size={16} />{name}<span>{count(part)}</span></button> : <>{name}<span>{count(part)}</span></>}</h2>
+                {open && list.length > 0 && <Items list={list} row={view === 'list'} />}
+              </section>) })}
+      {(unfolded || shown.some(p => partOf(p) !== 'finished')) && more}
     </Page>
   )
 }
 
-function Item({ p, row, archived }: { p: Project; row?: boolean; archived: boolean }) {
+const Items = ({ list, row, archived = false }: { list: Project[]; row: boolean; archived?: boolean }) => <ul className={row ? 'proj-list' : 'proj-grid'}>{list.map(p => <Item key={p.id} p={p} row={row} archived={archived} />)}</ul>
+
+/** Only what exists is shown: no hours line without hours, no dates without dates. */
+function Item({ p, row, archived }: { p: Project; row: boolean; archived: boolean }) {
   const { byId } = useDirectory()
   const { me } = useAuth()
   const { run, busy } = useAction()
-  const lead = byId(p.leadMemberId), health = archived ? { text: 'Archived', tone: 'sand' } : healthOf(p)
+  const lead = byId(p.leadMemberId), tasks = p.openTasks + p.doneTasks, over = !!p.hoursBudget && p.loggedHours > p.hoursBudget
   const action = !archived ? <ProjectMenu project={p} /> : mayManage(p, me) && <button type="button" className="btn small ghost" disabled={busy}
     onClick={() => run(async () => { await post(`/projects/${p.id}/archive?restore=true`); changed() }, `${p.name} is back.`)}>Restore</button>
-  const head = <div className="proj-name">
-    <span className="proj-mark" aria-hidden="true" style={{ background: p.color, color: inkOn(p.color) }}>{p.name.trim().charAt(0).toUpperCase()}</span>
-    <div><h2>{archived ? p.name : <Link to={`/tasks?project=${p.id}`} title={p.name}>{p.name}</Link>}</h2><span className="small muted">{p.key}{lead && ` · ${lead.name}`}{p.visibility === 'Team' && ' · Team only'}</span></div>
+  const who = <span className="small muted">{lead ? lead.name : 'No lead yet'}{p.visibility === 'Team' && ' · Team only'}</span>
+  const head = <div className="proj-name"><i aria-hidden="true" style={{ background: p.color }} />
+    <div><h3 title={p.goal || p.name}>{archived ? p.name : <Link to={`/tasks?project=${p.id}`}>{p.name}</Link>}</h3>{row && who}</div>
   </div>
-  const pill = <Pill tone={health.tone}>{health.text}</Pill>
-  const counts = <span className="proj-counts"><b>{p.openTasks}</b> open<i />  <b>{p.doneTasks}</b> done</span>
-  return row
-    ? <li className="proj-row">{head}<span className="proj-pill">{pill}</span><Timeline p={p} /><Hours p={p} />{counts}<Team p={p} max={4} /><span className="proj-act">{action}</span></li>
-    : <li className="proj-card"><div className="proj-top">{head}<span className="proj-act">{action}</span></div>
-      <p className="proj-goal">{p.goal || <span className="muted">No goal written yet</span>}</p>
-      <Timeline p={p} /><Hours p={p} />
-      <div className="proj-foot"><Team p={p} max={5} />{counts}{pill}</div></li>
+  const others = p.memberIds.some(m => m !== p.leadMemberId) // the lead alone is already named under the title
+  const hours = (p.loggedHours > 0 || !!p.hoursBudget) && <span className={over ? 'when-late' : p.budgetWarning ? 'when-soon' : ''}>{h(p.loggedHours)}{p.hoursBudget ? ` of ${h(p.hoursBudget)}` : ' logged'}</span>
+  const when = archived ? <span>Archived</span> : <When p={p} />
+  if (row) return <li className="proj-row">{head}
+    <div className="proj-line">{tasks > 0 ? <><Bar value={p.progress} grey label={`${p.name}: work done`} /><b>{p.progress}%</b></> : <span>No tasks yet</span>}</div>
+    <span className="proj-when">{when}</span><span className="proj-open">{p.openTasks > 0 ? `${p.openTasks} open` : hours}</span><span className="proj-people"><Team p={p} max={4} /></span><span className="proj-act">{action}</span></li>
+  return <li className="proj-card"><div className="proj-top">{head}<span className="proj-act">{action}</span></div>
+    <div className="proj-who">{who}{others && <Team p={p} max={5} />}</div>
+    <div className="proj-line">{tasks > 0 && <Bar value={p.progress} grey label={`${p.name}: work done`} />}
+      <div><span>{tasks > 0 ? <><b>{p.progress}%</b> · {p.openTasks ? `${p.openTasks} open` : `${p.doneTasks} done`}</> : 'No tasks yet'}{hours && <> · {hours}</>}</span>{when}</div></div></li>
 }
 
 function None({ show, q, any, onClear }: { show: Show; q: string; any: boolean; onClear: () => void }) {

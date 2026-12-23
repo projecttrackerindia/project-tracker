@@ -11,6 +11,7 @@ import { DeletedModal, LabelChips, useLabels, useSaveTask } from '../task-parts'
 import { ShowMore } from '../lists'
 import { Page } from '../Shell'
 import { inOrder, MAX_EACH, putTask, type TaskGroup, type TaskGroups } from '../tasklist'
+import { repeats, TaskName } from '../taskname'
 import type { Me, Project, Task, TaskStatus } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Modal, Pill } from '../ui'
 
@@ -56,7 +57,7 @@ function FindTask({ value, onChange }: { value: string; onChange: (v: string) =>
     {text && <button type="button" aria-label="Clear search" onClick={() => setText('')}><Icon name="x" size={14} /></button>}</label>
 }
 
-export function FilterBar({ projects, view, picked }: { projects: Project[]; view: 'list' | 'board'; picked?: Picked }) {
+export function FilterBar({ projects, view, picked, children }: { projects: Project[]; view: 'list' | 'board'; picked?: Picked; /** Shares the first line with the views. */ children?: ReactNode }) {
   const { params, set, on } = useTaskFilters(view)
   const people = useMemberOptions('Everyone')
   const { all: labels } = useLabels()
@@ -75,6 +76,7 @@ export function FilterBar({ projects, view, picked }: { projects: Project[]; vie
         <Link to={`/calendar${project ? `?project=${project}` : ''}`}><Icon name="calendar" size={15} />Calendar</Link>
         {project && <Link to={`/files?project=${project}`}><Icon name="clip" size={15} />Files</Link>}
       </nav>
+      {children}
       <div className="bar-end hide-phone">{choose('')}{group('')}</div>
       <div className="filters" role="group" aria-label="Filters">
         <FindTask value={params.get('q') ?? ''} onChange={q => set({ q })} />
@@ -139,7 +141,7 @@ export function ProjectStrip({ project: p }: { project?: Project }) {
     <section className="strip" aria-label="Project summary">
       <div><span className="strip-label">Health</span><span className="strip-line"><Pill tone={health.tone === 'sand' ? 'outline' : health.tone}>{health.text}</Pill><span className="small">{p.openTasks} open · {p.doneTasks} done</span></span></div>
       <div><span className="strip-label">Dates and work</span><Timeline p={p} /></div>
-      <div><span className="strip-label">Hours</span><Hours p={p} /></div>
+      {(p.loggedHours > 0 || !!p.hoursBudget) && <div><span className="strip-label">Hours</span><Hours p={p} /></div>}
       <div><span className="strip-label">Team{byId(p.leadMemberId) && ` · led by ${byId(p.leadMemberId)!.name}`}</span><Team p={p} max={6} /></div>
     </section>
   )
@@ -226,7 +228,7 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
   const header = {
     ...(id ? { back: { to: '/projects', label: 'Projects' } } : { eyebrow: 'All projects' }),
     title: missing ? 'Project not found' : id ? project?.name : 'Tasks',
-    subtitle: id ? <span className="goal">{missing ? '\u00a0' : project ? project.goal || 'No goal written yet' : '\u00a0'}</span>
+    subtitle: id ? <span className="goal">{missing ? '\u00a0' : project?.goal || '\u00a0'}</span>
       : tasks ? `${tasks.open.toLocaleString('en-IN')} open · ${tasks.late.toLocaleString('en-IN')} late` : '\u00a0',
     actions: missing ? undefined : <>
       {project && can(me, 'calls.start') && <Link to={`/messages?p=${project.id}&call=1`} onClick={callFromLink} className="btn light">Call team</Link>}
@@ -272,6 +274,7 @@ export default function Tasks() {
   const { id, project, missing, header } = useWorkHeader('list', projects, tasks)
   const groups = tasks?.groups.filter(g => g.count > 0) ?? []
   const picked = usePicked(groups.filter(g => !(shut[g.key] ?? g.items.length === 0)).flatMap(g => g.items))
+  const twice = useMemo(() => (id ? undefined : repeats(tasks?.groups.flatMap(g => g.items) ?? [])), [tasks, id])
   const put = (t: Task, was?: Task) => setData(l => l && putTask(l, t, by, was, k => byId(k)?.name ?? 'Someone who left'))
 
   /** Shows the change at once and puts it back if the server says no. */
@@ -288,9 +291,8 @@ export default function Tasks() {
     <Page {...header}>
       {missing ? <ProjectMissing /> : <>
         {id && <ProjectStrip project={project} />}
-        <FilterBar projects={projects ?? []} view="list" picked={picked} />
-        {(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} assignee={params.get('mine') ? me?.memberId : params.get('assignee') ?? undefined}
-          onAdded={t => { put(t); setFresh(t.id); reloadProjects() }} />}
+        <FilterBar projects={projects ?? []} view="list" picked={picked}>{(projects?.length ?? 0) > 0 && <QuickAdd projects={projects!} projectId={project?.id} assignee={params.get('mine') ? me?.memberId : params.get('assignee') ?? undefined}
+          onAdded={t => { put(t); setFresh(t.id); reloadProjects() }} />}</FilterBar>
         {!tasks ? (error ? <ErrorState error={error} retry={reload} /> : <ListWait />) : groups.length === 0 ? (
           projects?.length === 0 ? <Empty title="Start with a project" action={can(me, 'projects.create') && <button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button>}>
             {can(me, 'projects.create') ? 'Tasks live inside projects. Create the first one, then add its tasks.' : `There are no projects for you yet. ${askWho(me, 'to add you to one')}`}</Empty>
@@ -308,7 +310,7 @@ export default function Tasks() {
               <h2><button type="button" className="group-head" aria-expanded={!closed} onClick={flip}>
                 {by === 'project' ? <Dot color={g.color ?? '#ddd'} /> : by === 'status' && <span aria-hidden="true" className={`st-dot ${g.key}`} />}<span className="group-name">{name}</span><span className="group-n">{g.count.toLocaleString('en-IN')}</span><Icon name="down" size={17} /></button></h2>
               {!closed && g.items.length === 0 && <div className="tl" aria-busy="true">{Array.from({ length: Math.min(g.count, 6) }, (_, i) => <div key={i} className="tl-row"><i className="wait" style={{ width: 22, height: 22 }} /><i className="wait" style={{ width: `${34 + ((i * 17) % 30)}%` }} /></div>)}</div>}
-              {!closed && g.items.length > 0 && <ul className="tl">{g.items.map(t => <Row key={t.id} t={t} picked={picked} labels={<LabelChips labels={labels.of(t.labels)} />} fresh={t.id === fresh} can={t.canEdit} people={people} showProject={!id} who={byId(t.assigneeMemberId)?.name}
+              {!closed && g.items.length > 0 && <ul className="tl">{g.items.map(t => <Row key={t.id} t={t} twice={twice} picked={picked} labels={<LabelChips labels={labels.of(t.labels)} />} fresh={t.id === fresh} can={t.canEdit} people={people} showProject={!id} who={byId(t.assigneeMemberId)?.name}
                 onStatus={s => setStatus(t, s)} onWho={v => change(t, v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })}
                 onDue={d => change(t, d ? { dueDate: d } : { clearDueDate: true }, { dueDate: d || null, isLate: !!d && d < todayIso() })} />)}</ul>}
               {!closed && g.items.length > 0 && (g.items.length < MAX_EACH ? <ShowMore what={`in ${name}`} left={g.count - g.items.length} step={100} busy={loading} onMore={() => ask(g.key, g.items.length + 100)} />
@@ -322,8 +324,8 @@ export default function Tasks() {
   )
 }
 
-function Row({ t, can, people, who, showProject, fresh, picked, labels, onStatus, onWho, onDue }: {
-  t: Task; picked: Picked; labels: ReactNode; can: boolean; people: Option[]; who?: string; showProject: boolean; fresh: boolean; onStatus: (s: TaskStatus) => void; onWho: (id: string) => void; onDue: (d: string) => void
+function Row({ t, twice, can, people, who, showProject, fresh, picked, labels, onStatus, onWho, onDue }: {
+  t: Task; twice?: Set<string>; picked: Picked; labels: ReactNode; can: boolean; people: Option[]; who?: string; showProject: boolean; fresh: boolean; onStatus: (s: TaskStatus) => void; onWho: (id: string) => void; onDue: (d: string) => void
 }) {
   const at = people.find(o => o.value === (t.assigneeMemberId ?? ''))
   const on = picked.ids.has(t.id), hold = useRef(0), held = useRef(false)
@@ -336,8 +338,8 @@ function Row({ t, can, people, who, showProject, fresh, picked, labels, onStatus
       onClickCapture={e => { if (held.current) { held.current = false; e.preventDefault(); e.stopPropagation() } else if (picked.on && (e.target as HTMLElement).closest('.tl-title')) { e.preventDefault(); e.stopPropagation(); picked.pick(t.id, !on, e.shiftKey) } }}>
       {picked.on ? <input type="checkbox" className="pick-box" aria-label={`Select ${t.title}`} checked={on} onChange={e => picked.pick(t.id, e.target.checked, !!(e.nativeEvent as MouseEvent).shiftKey)} />
         : <input type="checkbox" aria-label={`Mark ${t.title} done`} checked={t.status === 'Done'} disabled={!can} onChange={e => onStatus(e.target.checked ? 'Done' : 'ToDo')} />}
-      <Link to={`/tasks/${t.id}`} className="tl-title"><span title={t.title}>{t.title}</span>
-        <small>{t.parentTitle && <span className="part-of" title={`Part of ${t.parentTitle}`}><Icon name="under" size={13} />{t.parentTitle}</span>}{showProject && <Dot color={t.projectColor} />}{t.key}{showProject && <> · {t.projectName}</>}{t.loggedHours > 0 && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}{t.subtasksTotal > 0 && ` · ${t.subtasksDone} of ${t.subtasksTotal} sub-tasks`}{t.repeats && <span className="sign" title="Repeats"><Icon name="repeat" size={13} /></span>}{labels}</small></Link>
+      <Link to={`/tasks/${t.id}`} className="tl-title"><span title={t.title}><TaskName t={t} twice={twice} /></span>
+        <small>{t.parentTitle && <span className="part-of" title={`Part of ${t.parentTitle}`}><Icon name="under" size={13} />{t.parentTitle}</span>}{showProject && <Dot color={t.projectColor} />}{t.key}{showProject && !twice?.has(t.title) && <> · {t.projectName}</>}{t.loggedHours > 0 && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}{t.subtasksTotal > 0 && ` · ${t.subtasksDone} of ${t.subtasksTotal} sub-tasks`}{t.repeats && <span className="sign" title="Repeats"><Icon name="repeat" size={13} /></span>}{labels}</small></Link>
       <div className="tl-meta">
         <span className="tl-check">{t.checklistTotal > 0 && <span title={`${t.checklistDone} of ${t.checklistTotal} steps done`}><Icon name="check" size={14} />{t.checklistDone}/{t.checklistTotal}</span>}</span>
         <span className="tl-pri">{t.priority === 'High' ? <Pill tone="outline">High</Pill> : t.priority === 'Low' ? <span className="small muted">Low</span> : null}</span>

@@ -62,12 +62,12 @@ export default function Billing() {
 
     <Section title={v.current.source === 'paid' ? 'Change plan or seats' : 'Choose a plan'} white action={<Segmented label="Billing period" value={period} onChange={setPeriod} options={periods(off)} />}>
       <div className="s-plans">
-        {v.plans.map(p => { const mine = v.current.plan === p.id && v.current.source === 'paid', pct = Math.round((1 - p.yearly / p.monthly) * 100); return <div key={p.id} className={`s-plan ${p.id === 'team' ? 'lavender' : 'mint'}`}>
+        {v.plans.map(p => { const mine = v.current.plan === p.id && v.current.source === 'paid', pct = Math.round((1 - p.yearly / p.monthly) * 100); return <div key={p.id} className={'s-plan' + (p.id === 'team' ? ' best' : '')}>
           <div className="spread"><h3>{p.name}</h3>{mine && <span className="pill dark">Your plan</span>}</div>
           <p className="s-flat"><span className="plan-price">₹{period === 'yearly' ? p.yearly : p.monthly}</span> per person a month</p>
           <p className="small s-flat">{period === 'yearly' ? `₹${(p.yearly * 12).toLocaleString('en-IN')} per person, paid once a year.${pct > 0 ? ` You save ${pct}%.` : ''}` : `Paid every month.${pct > 0 ? ` Yearly is ₹${p.yearly}.` : ''}`}{v.gstPercent > 0 && ` Plus ${v.gstPercent}% GST.`}</p>
           <p className="small s-flat">{FOR[p.id]}</p>
-          {v.online ? <button className="btn" onClick={() => setChoose(p)}>{mine ? 'Change seats' : `Choose ${p.name}`}</button>
+          {v.online ? <button className={'btn' + (p.id === 'team' ? '' : ' ghost')} onClick={() => setChoose(p)}>{mine ? 'Change seats' : `Choose ${p.name}`}</button>
             : <a className="btn" href={`mailto:support@projecttracker.in?subject=${encodeURIComponent(p.name + ' plan')}`}>Email support</a>}
         </div> })}
       </div>

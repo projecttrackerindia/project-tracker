@@ -65,9 +65,9 @@ function Overview() {
   ]
   return <>
     <div className="stats">
-      <Stat tone="lavender" label="Workspaces" value={d.workspaces} note={`${d.newWorkspaces} new in 30 days · ${d.activeWorkspaces} active this week`} />
-      <Stat tone="yellow" label="People" value={d.people} note={`${fileSize(d.fileBytes)} of files`} />
-      <Stat tone="mint" label="Monthly income" value={inr(d.monthlyPaise)} note={`${d.paying} paying`} />
+      <Stat tone="sand" label="Workspaces" value={d.workspaces} note={`${d.newWorkspaces} new in 30 days · ${d.activeWorkspaces} active this week`} />
+      <Stat tone="sand" label="People" value={d.people} note={`${fileSize(d.fileBytes)} of files`} />
+      <Stat tone={d.monthlyPaise ? 'mint' : 'sand'} label="Monthly income" value={inr(d.monthlyPaise)} note={`${d.paying} paying`} />
       <Stat tone="sand" label="Collected in 30 days" value={inr(d.collectedPaise)} note={d.failedPayments ? `${d.failedPayments} failing` : 'No failed renewals'} />
     </div>
     <div className="s-pair">

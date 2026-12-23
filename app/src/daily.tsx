@@ -54,7 +54,7 @@ export function HeaderLookSelect({ id }: { id: string }) {
 export const useLookName = () => { const { look } = useLook(); return look.scene ? `Today's look: ${look.name}` : undefined }
 
 /* ---------------- The scenes ----------------
-   Drawn on 900 × 240. The left fades out under the title; the middle band around x 420–680 is the part nothing covers. */
+   Drawn on 900 × 240. The header is a low band, so it shows the middle of the picture; the left fades out under the title. */
 type Rand = () => number
 type Draw = (c: Look['art'], r: Rand) => ReactNode
 const W = 900, H = 240
@@ -148,5 +148,5 @@ const SCENES: Record<SceneName, Draw> = {
 export function DailyArt() {
   const { look, seed } = useLook()
   return useMemo(() => look.scene && <div className="day-art" aria-hidden="true" data-look={look.name}>
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMaxYMax slice" focusable="false">{SCENES[look.scene](look.art, random(seed))}</svg></div>, [look, seed])
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMaxYMid slice" focusable="false">{SCENES[look.scene](look.art, random(seed))}</svg></div>, [look, seed])
 }

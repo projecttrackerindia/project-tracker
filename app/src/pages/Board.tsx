@@ -6,6 +6,7 @@ import { canIn, dueLabel, hrs, STATUS_LABEL, useAction, useAuth, useData, useDir
 import { useCreate } from '../popups'
 import { ShowMore } from '../lists'
 import { Page } from '../Shell'
+import { repeats, TaskName } from '../taskname'
 import type { Member, Project, Task, TaskStatus } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Pill } from '../ui'
 import { LabelChips, useLabels, useSaveTask } from '../task-parts'
@@ -24,6 +25,7 @@ export default function Board() {
   const { path, ask } = useSizes(`board=true&each=${FIRST}${query ? '&' + query : ''}`)
   const { data, setData, error, reload, loading } = useData<TaskGroups>(`/tasks/groups?${path}`)
   const tasks = useMemo(() => data?.groups.flatMap(g => g.items) ?? null, [data])
+  const twice = useMemo(() => repeats(tasks ?? []), [tasks])
   const countOf = (s: TaskStatus) => data?.groups.find(g => g.key === s)?.count ?? 0
   const put = (t: Task, was: Task) => setData(l => l && putTask(l, t, 'status', was, undefined, byOrder))
   const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
@@ -121,7 +123,7 @@ export default function Board() {
               {STATUSES.map(s => {
                 const all = (tasks ?? []).filter(t => t.status === s).sort(byOrder), items = drag ? all.filter(t => t.id !== drag.id) : all
                 const gap = drag?.status === s ? <div key="gap" className="landing" style={{ height: drag.h }} /> : null
-                const cards = items.map(t => <article key={t.id} data-card="" className={'task-card' + (t.canEdit ? '' : ' fixed')} onPointerDown={t.canEdit ? e => press(e, t) : undefined}><Card t={t} labels={<LabelChips labels={labels.of(t.labels)} />} who={byId(t.assigneeMemberId)} menu={t.canEdit ? menu(t) : <span className="card-menu" />} showProject={!id} /></article>)
+                const cards = items.map(t => <article key={t.id} data-card="" className={'task-card' + (t.canEdit ? '' : ' fixed')} onPointerDown={t.canEdit ? e => press(e, t) : undefined}><Card t={t} labels={<LabelChips labels={labels.of(t.labels)} />} who={byId(t.assigneeMemberId)} menu={t.canEdit ? menu(t) : <span className="card-menu" />} showProject={!id} twice={twice} /></article>)
                 if (gap) cards.splice(Math.min(drag!.at, cards.length), 0, gap)
                 return (
                   <section key={s} data-status={s} aria-label={STATUS_LABEL[s]} className={'column' + (gap ? ' over' : '')}>
@@ -137,16 +139,16 @@ export default function Board() {
               })}
             </div>)}
       </>}
-      {drag && held && <div ref={ghost} className="task-card ghost" aria-hidden="true" style={{ width: drag.w }}><Card t={held} labels={<LabelChips labels={labels.of(held.labels)} />} who={byId(held.assigneeMemberId)} menu={<span className="card-menu" />} showProject={!id} /></div>}
+      {drag && held && <div ref={ghost} className="task-card ghost" aria-hidden="true" style={{ width: drag.w }}><Card t={held} labels={<LabelChips labels={labels.of(held.labels)} />} who={byId(held.assigneeMemberId)} menu={<span className="card-menu" />} showProject={!id} twice={twice} /></div>}
     </Page>
   )
 }
 
-function Card({ t, who, menu, showProject, labels }: { t: Task; labels: React.ReactNode; who?: Member; menu: React.ReactNode; showProject: boolean }) {
+function Card({ t, who, menu, showProject, labels, twice }: { t: Task; twice: Set<string>; labels: React.ReactNode; who?: Member; menu: React.ReactNode; showProject: boolean }) {
   const due = dueLabel(t)
   return <>
-    <div className="card-top"><span className="dot-sq" style={{ background: t.projectColor }} aria-hidden="true" /><span className="card-key" title={t.projectName}>{t.key}{showProject && ` · ${t.projectName}`}</span>{menu}</div>
-    <Link to={`/tasks/${t.id}`} className="card-title" draggable={false}>{t.title}</Link>
+    <div className="card-top"><span className="dot-sq" style={{ background: t.projectColor }} aria-hidden="true" /><span className="card-key" title={t.projectName}>{t.key}{showProject && !twice.has(t.title) && ` · ${t.projectName}`}</span>{menu}</div>
+    <Link to={`/tasks/${t.id}`} className="card-title" draggable={false}><TaskName t={t} twice={twice} /></Link>
     {t.parentTitle && <span className="part-of"><Icon name="under" size={13} />{t.parentTitle}</span>}{labels}
     <div className="card-foot">
       {t.status !== 'Done' && t.dueDate && <Pill tone={due.tone}>{due.text}</Pill>}{t.priority === 'High' && t.status !== 'Done' && <Pill tone="outline">High</Pill>}

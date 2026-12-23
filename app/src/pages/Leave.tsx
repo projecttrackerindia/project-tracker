@@ -61,9 +61,9 @@ export default function Leave() {
           <Section title="Your time off" white>
             {book?.on ? <MyBalances data={book} /> : <div className="lv-sums" aria-label={`Taken in ${year}`}>
               {([['Leave', ['Leave', 'HalfDay'], 'pink'], ['Sick leave', ['Sick'], 'pink'], ['From home', ['WorkFromHome'], 'lavender']] as const).map(([name, types, tone]) => { const n = taken([...types]); return (
-                <div key={name}><i className={tone} /><b>{whole.data ? n : '–'}</b><span>{name}<small>{n === 1 ? 'day' : 'days'} in {year}</small></span></div>) })}
+                <div key={name} className={n ? '' : 'zero'}><i className={tone} /><b>{whole.data ? n : '–'}</b><span>{name}<small>{n === 1 ? 'day' : 'days'} in {year}</small></span></div>) })}
             </div>}
-            {mine.length === 0 && whole.data && <Empty title="No time off yet" action={<button className="btn ghost" onClick={() => create.leave()}>Request time off</button>}>Your requests and their answers show here.</Empty>}
+            {mine.length === 0 && whole.data && <p className="muted lv-none">No requests yet. They show here with their answers.</p>}
             {coming.length > 0 && <Mine title="Coming up" list={coming} busy={busy} onCancel={cancel} />}
             {past.length > 0 && <Mine title={`Earlier in ${year}`} list={past} busy={busy} />}
             <p className="small muted lv-note"><Icon name="lock" size={14} />Reasons are encrypted. Only you, your approver and admins can read them.</p>

@@ -189,6 +189,14 @@ if (args is ["link-subtasks", ..])
     return;
 }
 
+// "name-imported check|run": names the stage plans and notes of the import after their projects, then exits.
+if (args is ["name-imported", ..])
+{
+    if (args is not ["name-imported", "check" or "run"]) { Console.Error.WriteLine("Say check or run"); Environment.ExitCode = 1; return; }
+    await NameImported.RunAsync(app.Services, args[1] == "run", Console.WriteLine);
+    return;
+}
+
 if (config.GetValue("Database:AutoMigrate", false))
 {
     using var scope = app.Services.CreateScope();

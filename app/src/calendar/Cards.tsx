@@ -13,15 +13,15 @@ const range = (a: string, b: string) => (a === b ? fmtDay(a) : `${fmtDate(a)} 鈥
 export function EvRow({ ev, onOpen }: { ev: Ev; onOpen: (ev: Ev, el: HTMLElement) => void }) {
   const { byId } = useDirectory(), office = useOfficeName()
   const t = ev.task, who = t ? byId(t.assigneeMemberId) : undefined, l = ev.leave
-  const title = l ? byId(l.memberId)?.name ?? 'Someone' : ev.title
-  const sub = t ? `${t.projectName} 路 ${STATUS_LABEL[t.status]}` : l ? `${LEAVE_LABEL[l.type]}${l.endDate !== l.startDate ? `, ${range(l.startDate, l.endDate)}` : ''}` : ev.holiday ? `${ev.holiday.isDayOff ? 'Holiday' : 'Optional holiday'} 路 ${office(ev.holiday.officeId)}` : 'Project date'
+  const title = l ? byId(l.memberId)?.name ?? 'Someone' : t ? ev.name ?? ev.title : ev.title
+  const sub = t ? `${ev.aside ?? t.projectName} 路 ${ev.part ? `${ev.part === 'start' ? 'Starts' : 'Due'} 路 ${fmtDate(t.startDate)} to ${fmtDate(t.dueDate)}` : STATUS_LABEL[t.status]}` : l ? `${LEAVE_LABEL[l.type]}${l.endDate !== l.startDate ? `, ${range(l.startDate, l.endDate)}` : ''}` : ev.holiday ? `${ev.holiday.isDayOff ? 'Holiday' : 'Optional holiday'} 路 ${office(ev.holiday.officeId)}` : 'Project date'
   const due = t && dueLabel(t)
   return (
     <button type="button" className={`cal-line ${ev.kind}${ev.done ? ' done' : ''}${ev.pending ? ' pending' : ''}${ev.home ? ' home' : ''}`} style={{ ['--c' as string]: ev.color }} onClick={e => onOpen(ev, e.currentTarget)}>
       <span className="cal-line-mark"><Mark ev={ev} size={18} /></span>
       <span className="cal-line-text"><b>{title}</b><small>{sub}</small></span>
       {ev.pending && <Pill tone="yellow">Pending</Pill>}
-      {t && (t.isLate || t.dueDate === todayIso()) && !ev.done && <Pill tone={due!.tone}>{due!.text}</Pill>}
+      {t && (t.isLate || t.dueDate === todayIso()) && !ev.done && ev.part !== 'start' && <Pill tone={due!.tone}>{due!.text}</Pill>}
       {who && <Avatar name={who.name} color={who.avatarColor} size={28} />}
     </button>
   )

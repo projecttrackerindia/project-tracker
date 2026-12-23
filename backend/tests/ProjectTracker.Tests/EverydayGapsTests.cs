@@ -60,6 +60,18 @@ public sealed class EverydayGapsTests(ApiFactory factory) : IClassFixture<ApiFac
     }
 
     [Fact]
+    public async Task Home_counts_projects_past_their_finish_date_and_people_who_have_not_joined()
+    {
+        var (owner, _) = await SignIn("owner@gaps.test", "Asha Rao", "Gaps");
+        await Project(owner); // finished in February, nothing in it
+        await Ok(owner.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "new@gaps.test" }, role = "Member" }));
+        var home = await Ok(owner.GetAsync("/api/dashboard"));
+        Assert.Equal(1, home.GetProperty("lateProjectCount").GetInt32());
+        Assert.Equal("1 project is past its finish date.", home.GetProperty("headline").GetString());
+        Assert.Contains(home.GetProperty("needs").EnumerateArray(), n => n.GetProperty("kind").GetString() == "invited");
+    }
+
+    [Fact]
     public async Task Dates_and_budget_can_be_cleared()
     {
         var (c, _) = await SignIn("owner@gaps.test", "Asha Rao", "Gaps");

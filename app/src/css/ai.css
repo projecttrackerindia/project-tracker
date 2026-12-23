@@ -27,19 +27,6 @@
 .ai-who .btn { margin-left: auto; }
 .ai-week { scroll-margin-top: 16px; }
 
-.ai-now { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
-.ai-now .card { display: flex; align-items: center; gap: 14px; min-height: 84px; border: 0; text-align: left; font: inherit; cursor: pointer; }
-.ai-now button.card { background: var(--sand); }
-.ai-now button.card:hover:not(:disabled) { background: #ecece7; }
-.ai-now button.card:disabled { cursor: default; color: var(--muted); }
-.ai-now .card > span:not(.tile-icon) { flex: 1; min-width: 0; }
-.ai-now b, .ai-now small { display: block; overflow-wrap: anywhere; }
-.ai-now small { font-size: 13px; color: var(--muted); margin-top: 2px; }
-.ai-now .tile-icon, .ai-now svg { flex: none; }
-.ai-now-wait { min-height: 84px; border-radius: var(--radius-lg); background: #fff; opacity: .6; }
-.ai-meet { display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-radius: 22px; background: var(--sand); }
-.ai-meet > span:nth-of-type(1) { flex: 1; min-width: 0; }
-.ai-meet small { display: block; font-size: 13px; color: var(--muted); }
 
 .risk { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
 .risk > p { margin: 0; max-width: 75ch; }
@@ -76,10 +63,28 @@
   .agent { min-height: 0; display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 4px 14px; padding: 16px; border-radius: 22px; }
   .agent-top { grid-row: 1 / 4; margin: 0; } .agent-top > svg:last-child { display: none; } .agent h2 { font-size: 17px; } .agent p { font-size: 14px; } .agent-needs { margin: 0; padding: 2px 0 0; }
   .ai-ask-row, .ai-turn-on { flex-direction: column; align-items: stretch !important; } .ai-ask-row .field { flex: none; }
-  .ai-meet { flex-wrap: wrap; } .ai-meet .chips { width: 100%; }
   .hours-line { grid-template-columns: auto minmax(0, 1fr); } .hours-line .input, .hours-line .num-box { grid-column: 2; }
   .risk-fix .btn { width: 100%; }
 }
 .ai-out > .panel { flex: none; }
 .ai-head .ai-tag { align-self: center; }
 .less-sure { display: inline-block; white-space: nowrap; }
+
+/* What an agent can do with one task */
+.ai-now { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.ai-now .card { display: flex; align-items: center; gap: 14px; min-height: 84px; border: 0; text-align: left; font: inherit; cursor: pointer; }
+.ai-now button.card { background: var(--sand); }
+.ai-now button.card:hover:not(:disabled) { background: #ecece7; }
+.ai-now button.card:disabled { cursor: default; color: var(--muted); }
+.ai-now .card > span:not(.tile-icon) { flex: 1; min-width: 0; }
+.ai-now b, .ai-now small { display: block; overflow-wrap: anywhere; }
+.ai-now small { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.ai-now .tile-icon, .ai-now svg { flex: none; }
+
+/* Home: one quiet line */
+.ai-line { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 6px 6px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.ai-line > svg { flex: none; color: var(--focus); }
+.ai-line a { flex: 1; min-width: 0; font-size: var(--t-sm); line-height: 18px; text-decoration: none; }
+.ai-line a b, .ai-line a span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-line a b { font-weight: 600; } .ai-line a span { color: var(--muted); } .ai-line a:hover b { text-decoration: underline; }
+.ai-line-x { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; } .ai-line-x:hover { background: var(--sand); color: var(--ink); }

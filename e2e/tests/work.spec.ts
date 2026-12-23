@@ -119,7 +119,7 @@ test('quick add, assign to me, due date, then edit and archive the project', asy
   await page.getByLabel('Hours budget').fill('')
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('heading', { name: 'Mobile app v2' })).toBeVisible()
-  await expect(page.getByText('No budget')).toBeVisible()
+  await expect(page.getByLabel('Project summary').getByText(/of \d+h/)).toHaveCount(0)
 
   await page.getByRole('button', { name: 'More for this project' }).click()
   await page.getByRole('menuitem', { name: 'Archive' }).click()

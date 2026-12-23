@@ -9,6 +9,21 @@ namespace ProjectTracker.Api.Features;
 
 public static class InsightEndpoints
 {
+    /// <summary>The most important true thing about the week, and where to act on it. It never says "nothing late" while something is.</summary>
+    public static (string Text, string? Link, string? Action) Headline(int lateTasks, int lateProjects, int projects, int due, string? overloaded, decimal logged, decimal expected, DateOnly today)
+    {
+        static string N(int n, string one) => $"{n} {one}{(n == 1 ? "" : "s")}";
+        if (lateTasks > 0 && lateProjects > 0) return ($"{N(lateTasks, "task")} and {N(lateProjects, "project")} are late.", "/tasks?overdue=1", "See late tasks");
+        if (lateTasks > 0) return ($"{N(lateTasks, "task")} {(lateTasks == 1 ? "is" : "are")} late.", "/tasks?overdue=1", "See late tasks");
+        if (lateProjects > 0) return (lateProjects == 1 ? "1 project is past its finish date." : $"{lateProjects} projects are past their finish dates.", "/projects?show=late", lateProjects == 1 ? "See it" : "See them");
+        if (projects == 0) return ("Ready when you are.", null, null);
+        if (overloaded is not null) return ($"Nothing is late, but {overloaded} has too much.", null, null);
+        // From Thursday, a week without a single hour is worth saying.
+        if (logged == 0 && expected > 0 && (today.DayOfWeek is DayOfWeek.Thursday or DayOfWeek.Friday or DayOfWeek.Saturday or DayOfWeek.Sunday)) return ("No hours logged this week.", "/time", "Log time");
+        if (due > 0) return ($"{N(due, "task")} due this week.", "/tasks?dueThisWeek=1", due == 1 ? "See it" : "See them");
+        return ("Nothing is late or due this week.", null, null);
+    }
+
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api").RequireAuthorization("member");
@@ -38,6 +53,8 @@ public static class InsightEndpoints
             var projectCount = await active.CountAsync(ct);
             var projects = (await WorkEndpoints.ProjectDtosAsync(db, active.OrderBy(p => p.EndDate < today && db.Tasks.Any(t => t.ProjectId == p.Id) && !db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done))
                 .ThenBy(p => p.EndDate).ThenBy(p => p.Name).Take(50), today, ct));
+            // Late the way a project's own page says it: the finish date has passed and the work isn't all done.
+            var lateProjectCount = await active.CountAsync(p => p.EndDate < today && (!db.Tasks.Any(t => t.ProjectId == p.Id) || db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done)), ct);
             var report = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct, (all, everyone)), may);
 
             var busiest = visible.OrderByDescending(m => week[m.Id].Overtime).ThenByDescending(m => week[m.Id].Logged).Take(50).ToList();
@@ -79,18 +96,22 @@ public static class InsightEndpoints
                 }
             }
 
-            var headline = overdueCount > 0
-                ? $"{overdueCount} task{(overdueCount == 1 ? " is" : "s are")} late." + (team.FirstOrDefault(t => t.overtime) is { } o ? $" {o.name.Split(' ')[0]} needs help." : "")
-                : team.Any(t => t.overtime) ? $"Nothing late. {team.First(t => t.overtime).name.Split(' ')[0]} is overloaded." : "Nothing late. A calm week.";
+            var waiting = me.Can(Perm.Invite) ? await db.Members.AsNoTracking().CountAsync(m => m.Status == MemberStatus.Invited, ct) : 0;
+            if (waiting > 0) needs.Add(new { kind = "invited", tone = "sand", text = waiting == 1 ? "1 person hasn't joined yet." : $"{waiting} people haven't joined yet.", action = "Send again", link = "/settings/team" });
+
+            var logged = week.Values.Sum(w => w.Logged);
+            var capacity = week.Values.Sum(w => w.Expected);
+            var (headline, headlineLink, headlineAction) = Headline(overdueCount, lateProjectCount, projectCount, dueCount,
+                team.FirstOrDefault(t => t.overtime)?.name.Split(' ')[0], logged, capacity, today);
 
             return Results.Ok(new
             {
-                today, weekStart, headline, summary = report.Summary,
+                today, weekStart, headline, headlineLink, headlineAction, summary = report.Summary,
                 overdueCount, oldestOverdueDays = overdue.Select(t => t.DaysLate).DefaultIfEmpty(0).Max(),
                 overdue, dueThisWeek = dueCount, nextDue,
-                hours = week.Values.Sum(w => w.Logged), capacity = week.Values.Sum(w => w.Expected),
+                hours = logged, capacity,
                 done = report.Done, doneDiff = report.Done - report.DoneLastWeek,
-                projects, projectCount, team, teamCount = visible.Count, needs,
+                projects, projectCount, lateProjectCount, team, teamCount = visible.Count, needs,
             });
         });
 

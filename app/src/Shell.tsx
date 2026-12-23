@@ -274,7 +274,7 @@ function useSteadyScroll() {
 const LiveApp = lazy(() => import('./live-app'))
 
 /* ---------------- The frame around every page ---------------- */
-interface Frame { slot: HTMLElement | null; setChatting: (v: boolean) => void }
+interface Frame { slot: HTMLElement | null; setChatting: (v: boolean) => void; still: boolean; toggleStill: () => void }
 const FrameCtx = createContext<Frame | null>(null)
 
 /** Header, menu and phone bar. It stays in place while pages change inside it, so moving around never blinks or jumps. */
@@ -282,7 +282,7 @@ export function Layout() {
   const tabs = useTabs()
   const festival = useFestival()
   const [still, setStill] = useState(() => { try { return localStorage.getItem('pt:festival-still') === '1' } catch { return false } })
-  const toggleStill = () => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v })
+  const toggleStill = useCallback(() => setStill(v => { try { localStorage.setItem('pt:festival-still', v ? '0' : '1') } catch { /* private window: applies to this page only */ } return !v }), [])
   const unread = useUnread()
   const { status: ai, on: aiOn } = useAi()
   const { me } = useAuth()
@@ -290,7 +290,7 @@ export function Layout() {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const [chatting, setChat] = useState(false)
   const setChatting = useCallback((v: boolean) => setChat(v), [])
-  const frame = useMemo<Frame>(() => ({ slot, setChatting }), [slot, setChatting])
+  const frame = useMemo<Frame>(() => ({ slot, setChatting, still, toggleStill }), [slot, setChatting, still, toggleStill])
   useSteadyScroll()
   const ahead = useAhead()
   return (
@@ -316,9 +316,6 @@ export function Layout() {
               <MeMenu />
             </div>
           </div>
-          {festival && <span className="eyebrow greeting">{festival.greeting}
-            <button type="button" onClick={toggleStill} aria-label={still ? 'Play festival animation' : 'Pause festival animation'} title={still ? 'Play animation' : 'Pause animation'}>
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">{still ? <path d="M2 0.5 9 5 2 9.5Z" /> : <path d="M1.5 0.5h2.4v9H1.5zM6.1 0.5h2.4v9H6.1z" />}</svg></button></span>}
           <div className="hero-slot" ref={setSlot} />
         </div>
       </header>
@@ -330,21 +327,30 @@ export function Layout() {
   )
 }
 
-/** A page's title area and content. `back` shows where the page belongs and leads there; use it on every page that isn't in the main menu. */
+/** The date belongs to pages about days. Anywhere else the title is enough. */
+const DATED = /^\/($|my-work|calendar)/
+/** A page's title area and content: the title, one quiet line under it, and the page's own actions on the right.
+    `back` shows where the page belongs and leads there; use it on every page that isn't in the main menu. */
 export function Page({ eyebrow, back, title, subtitle, actions, children, chatting }: {
   eyebrow?: ReactNode; back?: { to: string; label: string }; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; /** Older pages pass it; every page has the same header now. */ compact?: boolean; chatting?: boolean
 }) {
   const frame = useContext(FrameCtx)
-  const lookName = useLookName(), festival = useFestival()
+  const lookName = useLookName(), festival = useFestival(), { pathname } = useLocation()
   useEffect(() => { if (typeof title === 'string') document.title = `${title} · Project Tracker` }, [title])
   const setChatting = frame?.setChatting
   useLayoutEffect(() => { setChatting?.(!!chatting); return () => setChatting?.(false) }, [chatting, setChatting])
+  // Long names get smaller letters, so the header stays as tall as it is.
+  const size = typeof title !== 'string' || title.length <= 24 ? '' : title.length <= 48 ? 'mid' : 'long'
+  const first = back ? <Link to={back.to} state={{ back: true }} className="eyebrow back"><Icon name="back" size={14} />{back.label}</Link>
+    : festival && frame ? <span className="eyebrow greeting"><span className="dot" />{festival.greeting}
+      <button type="button" onClick={frame.toggleStill} aria-label={frame.still ? 'Play festival animation' : 'Pause festival animation'} title={frame.still ? 'Play animation' : 'Pause animation'}>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">{frame.still ? <path d="M2 0.5 9 5 2 9.5Z" /> : <path d="M1.5 0.5h2.4v9H1.5zM6.1 0.5h2.4v9H6.1z" />}</svg></button></span>
+      : eyebrow && DATED.test(pathname) ? <span className="eyebrow" title={lookName}><Icon name="calendar" size={14} />{eyebrow}</span> : null
   const hero = (
     <div className="hero">
       <div className="hero-text">
-        {back ? <Link to={back.to} state={{ back: true }} className="eyebrow back"><Icon name="back" size={14} />{back.label}</Link> : <span className={'eyebrow' + (eyebrow ? '' : ' none')} title={festival ? undefined : lookName}><span className="dot" />{eyebrow ?? '\u00a0'}</span>}
-        {title ? <h1>{title}</h1> : <span className="hero-wait" aria-hidden="true" />}
-        {subtitle ? <p>{subtitle}</p> : !title && <p aria-hidden="true">{"\u00a0"}</p>}
+        {title ? <h1 className={size} title={size && typeof title === 'string' ? title : undefined}><span>{title}</span></h1> : <span className="hero-wait" aria-hidden="true" />}
+        <div className="hero-line">{first}{subtitle && <p>{subtitle}</p>}</div>
       </div>
       {actions && <div className="hero-actions">{actions}</div>}
     </div>

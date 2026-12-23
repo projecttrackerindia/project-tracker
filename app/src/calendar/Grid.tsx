@@ -36,6 +36,7 @@ export function Mark({ ev, size = 16 }: { ev: Ev; size?: number }) {
   if (ev.kind === 'holiday') return <Icon name="sun" size={size - 2} />
   if (ev.kind === 'milestone') return <i className="cal-diamond" style={{ background: ev.color }} />
   if (ev.done) return <Icon name="check" size={size - 2} stroke={3} />
+  if (ev.part === 'start') return <i className="cal-dot opens" style={{ color: ev.color }} />
   if (ev.late) return <i className="cal-late" style={{ width: size - 1, height: size - 1 }}>!</i>
   return <i className="cal-dot" style={{ background: ev.color }} />
 }
@@ -46,8 +47,8 @@ function Bar({ s, onEvent, begin, drag, children }: { s: Seg; onEvent: Shared['o
   return (
     <div className={`cal-ev ${look(ev)}${long ? ' long' : ''}${s.from ? '' : ' cut-l'}${s.to ? '' : ' cut-r'}${ev.canMove ? ' can' : ''}${drag?.ev.id === ev.id ? ' moving' : ''}`}
       style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 1, ['--c' as string]: ev.color }}>
-      <button type="button" aria-label={ev.says} title={ev.title} onPointerDown={begin && ev.canMove ? e => begin(e, ev) : undefined} onClick={e => onEvent(ev, e.currentTarget)}>
-        <Mark ev={ev} /><span className="cal-name">{ev.title}</span>{children}</button>
+      <button type="button" aria-label={ev.says} title={ev.aside ? `${ev.name} · ${ev.aside}` : ev.title} onPointerDown={begin && ev.canMove ? e => begin(e, ev, ev.part === 'due') : undefined} onClick={e => onEvent(ev, e.currentTarget)}>
+        <Mark ev={ev} /><span className="cal-name">{ev.word && <em>{ev.word}</em>}{ev.name ?? ev.title}{ev.aside && <small>{ev.aside}</small>}</span>{children}</button>
       {begin && ev.canMove && s.to && ev.task?.startDate && <span className="cal-edge" aria-hidden="true" onPointerDown={e => { e.stopPropagation(); begin(e, ev, true) }} />}
     </div>
   )
@@ -97,8 +98,8 @@ export function WeekView({ monday, events, focus, onFocus, onDay: openDay, onEve
       {lanes > 0 && <div className="cal-lanes">{segs.map(s => <Bar key={s.ev.id} s={s} onEvent={onEvent} begin={begin} drag={drag} />)}</div>}
       <div className="cal-cards">{days.map(d => <div key={d}>{onDay(events, d).filter(single).sort(byWeight).map(ev => { const who = byId(ev.task!.assigneeMemberId); return (
         <button key={ev.id} type="button" aria-label={ev.says} className={`cal-card ${look(ev)}${ev.canMove ? ' can' : ''}${drag?.ev.id === ev.id ? ' moving' : ''}`} style={{ ['--c' as string]: ev.color }}
-          onPointerDown={begin && ev.canMove ? e => begin(e, ev) : undefined} onClick={e => onEvent(ev, e.currentTarget)}>
-          <b>{ev.title}</b><span className="cal-card-foot"><Mark ev={ev} /><span className="cal-name">{ev.task!.projectName}</span>{who && <Avatar name={who.name} color={who.avatarColor} size={22} />}</span></button>) })}
+          onPointerDown={begin && ev.canMove ? e => begin(e, ev, ev.part === 'due') : undefined} onClick={e => onEvent(ev, e.currentTarget)}>
+          <b>{ev.word && <em>{ev.word}</em>}{ev.name ?? ev.title}</b><span className="cal-card-foot"><Mark ev={ev} /><span className="cal-name">{ev.aside ?? ev.task!.projectName}</span>{who && <Avatar name={who.name} color={who.avatarColor} size={22} />}</span></button>) })}
         {!!extra?.[d] && <button type="button" className="cal-more" aria-label={`${extra[d]} more on ${fullDay(d)}`} onClick={e => openDay(d, e.currentTarget)}>+{extra[d]} more</button>}</div>)}</div>
     </div>
   )
