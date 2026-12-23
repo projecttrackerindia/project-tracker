@@ -60,7 +60,7 @@ trim() { # trim <name part> <keep>: removes older release images that no contain
   local repo
   for repo in $(docker images --format '{{.Repository}}' | grep "^$IMAGES/$1" | sort -u); do
     docker images "$repo" --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | sort -r | tail -n "+$(($2 + 1))" | cut -f2 | grep -v '<none>' |
-      while IFS= read -r image; do docker rmi "$image" >/dev/null 2>&1 && echo "Removed $image" || true; done # one in use is refused by Docker, and stays
+      while IFS= read -r image; do docker rmi "$image" >/dev/null 2>&1 && echo "Removed $image" || true; done || true # one in use is refused by Docker, and stays; none to remove is fine
   done
 }
 
