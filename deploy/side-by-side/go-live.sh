@@ -28,8 +28,8 @@ G=(gcloud --project "$PROJECT_ID" --quiet)
 server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' SITE='${SITE:-}' SITE_HOST='$SITE_HOST' bash /opt/pt2/on-server.sh $1"; }
 
 upload() {
-  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml Caddyfile.app Caddyfile.site on-server.sh "$VM":/tmp/
-  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml Caddyfile.app Caddyfile.site on-server.sh /opt/pt2/'
+  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site on-server.sh local-db.sh "$VM":/tmp/
+  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site on-server.sh local-db.sh /opt/pt2/'
 }
 if [ "${1:-}" = off ]; then server off; exit 0; fi
 if [ "${1:-}" = clean ]; then upload; server clean; exit 0; fi
@@ -42,8 +42,9 @@ echo "Free disk space on the server: ${FREE:-unknown} MB"
 [ "${FREE:-0}" -ge 4000 ] || { echo "Too little to add the new app safely (4000 MB needed). Nothing was changed. Free some first: $0 clean" >&2; exit 1; }
 
 echo "== 2/6 Backing up the current database, then making the new app's own database, key and file store"
-"${G[@]}" services enable cloudkms.googleapis.com storage.googleapis.com sqladmin.googleapis.com
-if ! "${G[@]}" sql databases describe project_tracker --instance "$SQL" >/dev/null 2>&1; then
+"${G[@]}" services enable cloudkms.googleapis.com storage.googleapis.com
+LOCAL_DB=$("${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo test -e /opt/pt2/db-local && echo yes || echo no' | tr -d '\r' | tail -1)
+if [ "$LOCAL_DB" = no ] && ! "${G[@]}" sql databases describe project_tracker --instance "$SQL" >/dev/null 2>&1; then
   "${G[@]}" sql backups create --instance "$SQL" --description "Before the new app"
   "${G[@]}" sql databases create project_tracker --instance "$SQL"
 fi

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Runs on the server as root, called by cheap.sh. Commands: export-old | move | back | backup | timer | stop-old
+set -euo pipefail
+OLD=/opt/pt; NEW=/opt/pt2; PG=mirror.gcr.io/library/postgres:18-alpine
+cd "$NEW"
+# shellcheck disable=SC1091
+. "$NEW/.env"
+BACKUPS="${BACKUPS:-$(cat "$NEW/backup-bucket" 2>/dev/null || true)}"
+dc() { if [ -e "$NEW/db-local" ] || [ "${WITH_DB:-}" = 1 ]; then docker compose -f docker-compose.yml -f docker-compose.db.yml "$@"; else docker compose -f docker-compose.yml "$@"; fi; }
+part() { tr ';' '\n' <<<"$1" | sed 's/^ *//' | grep -i "^\($2\)=" | head -1 | cut -d= -f2-; }
+setting() { grep -h '^ConnectionStrings__Default=' "$1" | tail -1 | cut -d= -f2-; }
+tool() { docker run --rm -i --network "$SITE_NETWORK" -e PGPASSWORD -v "$NEW/dumps:/dumps" "$PG" "$@"; }
+upload() { gcloud storage cp --quiet "$1" "gs://$BACKUPS/$2" >/dev/null 2>&1; }
+healthy() { for _ in $(seq 40); do docker compose -f "$OLD/docker-compose.yml" --project-directory "$OLD" exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && return; sleep 3; done; return 1; }
+# Every table with its exact number of rows and a checksum of its content, to compare two databases.
+FINGERPRINT="select format('select %L, count(*), coalesce(md5(string_agg(md5(t::text), '''' order by md5(t::text))), '''') from %I.%I t;', table_name, table_schema, table_name) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name"
+fingerprint() { tool psql -h "$1" -U "$2" -d "$3" -At -v ON_ERROR_STOP=1 -c "$FINGERPRINT" | tool psql -h "$1" -U "$2" -d "$3" -At -v ON_ERROR_STOP=1; }
+mkdir -p "$NEW/dumps"; chmod 700 "$NEW/dumps"; umask 077
+
+export_old() { # the earlier site's whole database, into one file in the backup bucket
+  local c; c=$(setting "$OLD/api.env"); local user; user=$(part "$c" "Username\|User Id\|User"); PGPASSWORD=$(part "$c" Password); export PGPASSWORD
+  tool pg_dump -h cloudsql -U "$user" -d projectmanagement -Fc --no-owner --no-privileges -f /dumps/earlier-site.dump
+  local tables; tables=$(tool pg_restore --list /dumps/earlier-site.dump | grep -c 'TABLE DATA'); [ "$tables" -gt 20 ] || { echo "The export of the earlier site looks incomplete ($tables tables)." >&2; exit 1; }
+  # A copy that was never restored is only a hope: load it into a throwaway database and count the people in it.
+  local there here; there=$(tool psql -h cloudsql -U "$user" -d projectmanagement -Atc 'select count(*) from "Users"')
+  docker run --rm -i -v "$NEW/dumps:/dumps" -e POSTGRES_PASSWORD=x --tmpfs /var/lib/postgresql:size=700m "$PG" sh -c 'docker-entrypoint.sh postgres -c fsync=off >/dev/null 2>&1 & until psql -h 127.0.0.1 -U postgres -c "select 1" >/dev/null 2>&1; do sleep 1; done; pg_restore -h 127.0.0.1 -U postgres -d postgres --no-owner --no-privileges /dumps/earlier-site.dump 2>/tmp/err || true; psql -h 127.0.0.1 -U postgres -Atc "select count(*) from \"Users\""' </dev/null > /tmp/restored
+  here=$(tail -1 /tmp/restored); rm -f /tmp/restored
+  [ -n "$there" ] && [ "$there" = "$here" ] || { echo "The export of the earlier site did not restore correctly ($there people there, '$here' restored)." >&2; exit 1; }
+  upload "$NEW/dumps/earlier-site.dump" "earlier-site/earlier-site.dump" || { echo "Could not store the export." >&2; exit 1; }
+  echo "Earlier site exported and test-restored: $tables tables, $there accounts."
+}
+
+move() { # Cloud SQL -> this server. The app is off only between the copy and the switch.
+  if [ -e "$NEW/db-local" ]; then echo "The database is already on this server."; return; fi
+  local c user pass; c=$(setting "$NEW/api.env"); user=$(part "$c" Username); pass=$(part "$c" Password)
+  printf '%s' "$pass" > "$NEW/db-password"; chmod 644 "$NEW/db-password" # the folder itself is closed to everyone but root
+  export WITH_DB=1 PGPASSWORD="$pass"
+  dc pull -q pt2-db; dc up -d pt2-db
+  for _ in $(seq 40); do tool pg_isready -h pt2-db -U pt2 -d project_tracker >/dev/null 2>&1 && break; sleep 2; done
+  dc stop pt2-api
+  undo() { echo "The move failed, so the app goes back to its previous database. Nothing was lost." >&2; [ ! -e "$NEW/api.env.cloud" ] || cp -p "$NEW/api.env.cloud" "$NEW/api.env"; rm -f "$NEW/db-local"; dc up -d pt2-api; dc stop pt2-db; exit 1; }
+  cp -p "$NEW/api.env" "$NEW/api.env.cloud"
+  tool pg_dump -h cloudsql -U "$user" -d project_tracker -Fc --no-owner --no-privileges -f /dumps/move.dump || undo
+  tool pg_restore -h pt2-db -U pt2 -d project_tracker --clean --if-exists --no-owner --no-privileges --exit-on-error --single-transaction /dumps/move.dump || undo
+  fingerprint cloudsql "$user" project_tracker > "$NEW/dumps/a" || undo
+  fingerprint pt2-db pt2 project_tracker > "$NEW/dumps/b" || undo
+  if [ ! -s "$NEW/dumps/a" ] || ! cmp -s "$NEW/dumps/a" "$NEW/dumps/b"; then echo "The two copies differ." >&2; undo; fi
+  sed -i '/^ConnectionStrings__Default=/s/Host=cloudsql;/Host=pt2-db;/' "$NEW/api.env"
+  grep -q 'Host=pt2-db;' "$NEW/api.env" || undo
+  touch "$NEW/db-local"; dc up -d pt2-api; healthy || undo
+  echo "Moved: $(wc -l < "$NEW/dumps/a") tables, every row checked. The app runs on the new database."
+  rm -f "$NEW/dumps/a" "$NEW/dumps/b" "$NEW/dumps/move.dump"
+}
+
+backup() {
+  local f; f="project-tracker-$(date -u +%Y-%m-%dT%H%M).dump"; PGPASSWORD=$(cat "$NEW/db-password"); export PGPASSWORD
+  if tool pg_dump -h pt2-db -U pt2 -d project_tracker -Fc --no-owner --no-privileges -f "/dumps/$f" && tool pg_restore --list "/dumps/$f" >/dev/null && upload "$NEW/dumps/$f" "app/$f"; then
+    rm -f "$NEW/dumps/$f"; date -u +%FT%TZ > "$NEW/last-backup"; echo "Backup stored: $f"
+  else rm -f "$NEW/dumps/$f"; logger -p user.err -t pt2-backup "Database backup FAILED" || true; echo "Database backup FAILED" >&2; exit 1; fi
+}
+
+timer() { # every 6 hours, also catching up after the server was off
+  cat > /etc/systemd/system/pt2-backup.service <<UNIT
+[Unit]
+Description=Project Tracker database backup
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash $NEW/local-db.sh backup
+UNIT
+  cat > /etc/systemd/system/pt2-backup.timer <<'UNIT'
+[Unit]
+Description=Project Tracker database backup every 6 hours
+[Timer]
+OnCalendar=*-*-* 00/6:20:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload; systemctl enable --now pt2-backup.timer >/dev/null 2>&1; echo "Backups run every 6 hours."
+}
+
+stop_old() { # the earlier site stops and stays off: the server starts everything in /opt/pt at boot, so it is taken out of that list
+  local off=(web api meetbot redis); [ ! -e "$NEW/db-local" ] || off+=(cloudsql)
+  { echo "# Made by local-db.sh: these stay off. Delete this file and run docker compose up -d to bring them back."; echo "services:"
+    echo "  caddy: { depends_on: !reset [] }"; for s in "${off[@]}"; do echo "  $s: { profiles: [earlier-site] }"; done; } > "$OLD/docker-compose.override.yml.new"
+  (cd "$OLD" && docker compose -f docker-compose.yml -f docker-compose.override.yml.new config --services) > /tmp/left
+  grep -qx caddy /tmp/left && ! grep -qx api /tmp/left || { rm -f "$OLD/docker-compose.override.yml.new"; echo "Could not take the earlier site out of the start list." >&2; exit 1; }
+  (cd "$OLD" && docker compose stop "${off[@]}"); mv "$OLD/docker-compose.override.yml.new" "$OLD/docker-compose.override.yml"
+  echo "The earlier site is off and stays off after a restart. Its files and settings are kept."
+}
+
+case "$1" in export-old) export_old;; move) move;; backup) backup;; timer) timer;; stop-old) stop_old;; *) echo "Unknown command" >&2; exit 1;; esac

@@ -1,0 +1,24 @@
+# The database on this server, used instead of Cloud SQL once /opt/pt2/db-local exists (see local-db.sh).
+services:
+  pt2-db:
+    image: mirror.gcr.io/library/postgres:18-alpine
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    networks: [site] # no published port: only containers on this server can reach it
+    environment:
+      POSTGRES_USER: pt2
+      POSTGRES_DB: project_tracker
+      POSTGRES_PASSWORD_FILE: /run/secrets/db
+    secrets: [db]
+    volumes: ["pt2-db:/var/lib/postgresql"] # keep this volume: it is the data
+    command: [postgres, -c, shared_buffers=128MB, -c, max_connections=40, -c, work_mem=4MB, -c, effective_cache_size=384MB]
+    shm_size: 128m
+    mem_limit: 512m
+    stop_grace_period: 60s
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "pt2", "-d", "project_tracker"], interval: 10s, retries: 6 }
+secrets:
+  db: { file: ./db-password }
+volumes:
+  pt2-db:

@@ -27,6 +27,13 @@ removes old release images that nothing uses (the 3 newest of each stay, and all
 site lead to the new app. The earlier site keeps running and its data is untouched, but it is only reachable at old.projecttracker.in, once
 you add that DNS record. `SITE=off` in front of the same command gives the address back.
 
+**Keeping the bill small.** `./deploy/side-by-side/cheap.sh` stops the earlier site, moves the database from Cloud SQL onto the server and
+makes the server smaller; `cheap.sh finish` then deletes Cloud SQL. The app is backed up every 6 hours to the bucket
+`<project>-pt2-backups` and each backup is kept 30 days, so a lost server can cost up to 6 hours of work. The earlier site's whole database
+is kept there as `earlier-site/earlier-site.dump`. To restore a backup: copy it to `/opt/pt2/dumps/` on the server, stop pt2-api, and run
+`pg_restore --clean --if-exists --no-owner` against pt2-db. `clean-account.sh` lists leftovers; `clean-account.sh delete` removes them.
+Move back to a managed database once paying customers depend on the app.
+
 **Payments.** The script takes the Razorpay key from Secret Manager (`razorpay-key-id`, `razorpay-key-secret`) without printing it. With a
 live key, customers are really charged. `PAYMENTS=off` in front of the command goes live without online payment. Set `GSTIN=…` to add 18%
 GST; without it no GST is charged, because an unregistered business must not collect it. Optional, for instant updates: in the Razorpay

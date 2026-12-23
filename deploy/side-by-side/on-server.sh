@@ -4,7 +4,8 @@
 set -euo pipefail
 OLD=/opt/pt; NEW=/opt/pt2; CADDY="$OLD/Caddyfile"
 get() { grep -h "^$1=" "$OLD/api.env" | tail -1 | cut -d= -f2- || true; }
-old() { (cd "$OLD" && docker compose "$@"); }
+old() { (cd "$OLD" && env -u COMPOSE_FILE docker compose "$@"); }
+if [ -e "$NEW/db-local" ]; then export COMPOSE_FILE=docker-compose.yml:docker-compose.db.yml; fi # the database runs here too (cheap.sh)
 
 settings() { # makes api.env once; later runs keep every key
   mkdir -p "$NEW"; chmod 700 "$NEW"
@@ -79,6 +80,7 @@ start() {
   echo "Free memory: ${free} MB"
   [ "$free" -ge 450 ] || [ "${FORCE:-}" = 1 ] || { echo "Too little memory to add the new app safely. Use a larger server (e2-standard-2), or run again with FORCE=1." >&2; exit 1; }
   docker compose --profile migrate --profile site pull -q
+  if [ -e "$NEW/db-local" ]; then docker compose up -d --wait pt2-db; bash "$NEW/local-db.sh" backup; fi
   docker compose run --rm pt2-migrate
   docker compose up -d pt2-api pt2-app
   if [ "${SITE:-}" = on ]; then touch "$NEW/site-on"; elif [ "${SITE:-}" = off ]; then rm -f "$NEW/site-on"; docker compose --profile site stop pt2-site; fi
