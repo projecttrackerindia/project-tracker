@@ -30,7 +30,7 @@ public sealed class FileTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
     /// <summary>The verdict comes from words in the file, so these tests don't depend on the real inspector's rules.</summary>
     private sealed class FakeInspector : IFileInspector
     {
-        public TaskCompletionSource? Hold; public FilePolicy? Asked;
+        public TaskCompletionSource? Hold; public FilePolicy? Asked; public Func<string, FileVerdict>? Says;
         public async Task<FileCheck> InspectAsync(Stream s, string name, long size, FilePolicy policy, CancellationToken ct)
         {
             Asked = policy;
@@ -40,6 +40,7 @@ public sealed class FileTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
             Assert.Equal(size, s.Length); s.Seek(-1, SeekOrigin.End); Assert.Equal(1, s.Read(new byte[8], 0, 8));
             var t = Encoding.ASCII.GetString(head);
             var v = t.StartsWith("BAD") ? FileVerdict.Blocked : t.StartsWith("ODD") ? FileVerdict.Careful : FileVerdict.Clean;
+            v = Says?.Invoke(name) ?? v;
             return new(v, v == FileVerdict.Clean ? "ok" : "test", v == FileVerdict.Clean ? "" : "Told by the test.", "text/plain", "rules", DateTimeOffset.UtcNow);
         }
     }
@@ -265,6 +266,20 @@ public sealed class FileTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
         Assert.Equal(HttpStatusCode.OK, await Status(b, $"/api/attachments/{seen}"));
         await _app.Services.GetRequiredService<FileChecker>().CheckAsync(Guid.Empty, seen);
         Assert.Equal(HttpStatusCode.Gone, await Status(b, $"/api/attachments/{seen}"));
+    }
+
+    [Fact]
+    public async Task Files_from_before_the_checks_are_looked_at_and_only_a_virus_takes_one_away()
+    {
+        var (own, b, _, chat, _, _) = await Team();
+        var (fine, _) = await Send(own, new { conversationId = chat }, Bytes(500, "OK"), "photo.jpg"); var (risky, _) = await Send(own, new { conversationId = chat }, Bytes(500, "OK"), "setup.bin");
+        await Say(own, chat, fine); await Say(own, chat, risky);
+        await Db(db => db.Attachments.IgnoreQueryFilters().ExecuteUpdateAsync(s => s.SetProperty(a => a.CheckedBy, "")));
+        _rules.Says = name => name == "setup.bin" ? FileVerdict.Blocked : FileVerdict.Clean;
+        await Sweeper().RunOnceAsync(default);
+        var states = await Db(db => db.Attachments.IgnoreQueryFilters().ToDictionaryAsync(a => a.Id, a => (a.State, a.CheckedBy.Length > 0, a.Size > 0)));
+        Assert.Equal((FileState.Ready, true, true), states[fine]); Assert.Equal((FileState.Careful, true, true), states[risky]);
+        Assert.Equal(HttpStatusCode.OK, await Status(b, $"/api/attachments/{risky}"));
     }
 
     [Fact]

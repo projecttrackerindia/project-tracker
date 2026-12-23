@@ -27,6 +27,8 @@ public sealed class FileChecker(IServiceScopeFactory scopes, IFileInspector insp
         finally { _room.Release(); _running.TryRemove(fileId, out Lazy<Task>? _); }
     }))).Value;
 
+    internal static bool NeverChecked(Attachment a) => a is { State: FileState.Ready, CheckedBy: "", Protected: false };
+
     private async Task RunAsync(Guid workspaceId, Guid fileId, CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
@@ -38,17 +40,18 @@ public sealed class FileChecker(IServiceScopeFactory scopes, IFileInspector insp
         var a = await db.Attachments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == fileId, ct);
         if (a is null || a.Protected && a.State != FileState.Checking || a.State is FileState.Uploading or FileState.Blocked) return;
         var first = a.State == FileState.Checking;
-        if (!first && !scanner.Configured) return;
+        var old = NeverChecked(a); // from before files were checked here
+        if (!first && !old && !scanner.Configured) return;
         var parts = await db.FileParts.AsNoTracking().Where(p => p.AttachmentId == fileId).ToListAsync(ct);
         await using var file = await vault.OpenAsync(a, parts, ct);
-        if (file is null) { log.LogWarning("File {File} has no bytes to check", fileId); if (!first) return; }
+        if (file is null) { log.LogWarning("File {File} has no bytes to check", fileId); if (old) await db.Attachments.Where(x => x.Id == fileId && x.CheckedBy == "").ExecuteUpdateAsync(s => s.SetProperty(x => x.CheckedBy, "missing"), ct); if (!first) return; }
 
         Task<string> NameAsync() => cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct);
         async Task<FilePolicy> PolicyAsync() => new(await db.Workspaces.Where(w => w.Id == workspaceId).Select(w => w.ProgramFiles).FirstAsync(ct));
         FileCheck said;
         if (file is null) said = new(FileVerdict.Blocked, "missing", "This file didn't arrive whole. Please send it again.", "", RulesOnly, DateTimeOffset.UtcNow);
         else if (a.Protected) { said = FileInspector.Locked(await NameAsync(), await PolicyAsync()); if (said.Verdict == FileVerdict.Unknown) said = said with { Verdict = FileVerdict.Clean }; } // its label says that nobody could look inside
-        else if (!first) // a later look: only the engine has learnt something new
+        else if (!first && !old) // a later look: only the engine has learnt something new
         {
             var engine = await ScanAsync(file, a.Size, once: true, ct);
             if (engine.Verdict == FileVerdict.Unknown) return;
@@ -71,7 +74,9 @@ public sealed class FileChecker(IServiceScopeFactory scopes, IFileInspector insp
                 else if (engine.Verdict != FileVerdict.Unknown) said = said with { Engine = engine.Engine };
             }
         }
-        await SaveAsync(a, said, first, db, vault, sp, ct);
+        // People have had an old file for a while: our own rules warn about it, and only a virus takes it away.
+        if (old && said.Verdict == FileVerdict.Blocked && said.Engine == RulesOnly) said = said with { Verdict = FileVerdict.Careful, Message = "This file was sent before we checked files, and wouldn't be allowed now. Open it only if you know the sender and were expecting it." };
+        await SaveAsync(a, said, first || old, db, vault, sp, ct);
     }
 
     /// <summary>The engine sleeps when unused and needs up to a minute to wake, so the first check asks a few times.</summary>
@@ -156,6 +161,7 @@ public sealed class FileSweeper(IServiceScopeFactory scopes, FileChecker checker
             if (await db.Attachments.IgnoreQueryFilters().Where(x => x.Id == a.Id && x.State == FileState.Uploading).ExecuteDeleteAsync(ct) > 0) await vault.DeleteAsync(a, ct);
         }
         var waiting = await all.Where(a => a.State == FileState.Checking).OrderBy(a => a.CreatedAt).Take(20).Select(a => new { a.WorkspaceId, a.Id }).ToListAsync(ct);
+        waiting.AddRange(await all.Where(a => a.State == FileState.Ready && !a.Protected && a.CheckedBy == "" && a.Size > 0).OrderByDescending(a => a.CreatedAt).Take(20).Select(a => new { a.WorkspaceId, a.Id }).ToListAsync(ct));
         if (scanner.Configured)
             waiting.AddRange(await all.Where(a => (a.State == FileState.Ready || a.State == FileState.Careful) && !a.Protected && a.CheckedBy == FileChecker.RulesOnly && a.Size > 0 && a.CreatedAt > now.AddDays(-30))
                 .OrderBy(a => a.CreatedAt).Take(5).Select(a => new { a.WorkspaceId, a.Id }).ToListAsync(ct));

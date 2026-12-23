@@ -32,12 +32,9 @@ public static partial class FileEndpoints
     private const int UnfinishedEach = 20, OldTabBytes = 25 * 1024 * 1024;
     private const string TooBig = "Files can be up to 99 MB.";
 
-    /// <summary>Sent before files were checked: nobody has looked inside, and people are told so.</summary>
-    private static bool NeverChecked(Attachment a) => a is { State: FileState.Ready, CheckedBy: "", Protected: false };
-
     internal static async Task<AttachmentDto> ToDto(Attachment a, IFieldCipher cipher, CancellationToken ct) =>
         new(a.Id, await cipher.DecryptAsync(a.WorkspaceId, a.NameCipher, ct), a.ContentType, a.Size, a.Protected, a.ExpiresAt, a.ExpiresAt <= DateTimeOffset.UtcNow,
-            NeverChecked(a) ? nameof(FileState.Careful) : a.State.ToString(), NeverChecked(a) ? "This file was sent before we checked files, so nobody has looked inside it. Open it only if you know the sender." : a.CheckMessage, a.RealType, a.HasThumb, a.CheckedBy == FileChecker.RulesOnly, a.UploaderMemberId, a.CreatedAt);
+            a.State.ToString(), a.CheckMessage, a.RealType, a.HasThumb, a.CheckedBy is "" or FileChecker.RulesOnly, a.UploaderMemberId, a.CreatedAt);
 
     /// <summary>Just the file name: no folders, no control or text-direction characters that could disguise the ending.</summary>
     internal static string CleanName(string? name)
