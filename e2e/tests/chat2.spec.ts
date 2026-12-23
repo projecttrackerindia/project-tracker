@@ -2,6 +2,8 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { newPerson, seedTeam, signInUI } from './helpers'
 
+test.describe.configure({ timeout: 180_000 }) // several people and a hundred messages each
+
 /** Karan (lead), Arjun (dev) and Meera (qa) with their project's chat; Karan and Arjun have the app open. */
 async function open(page: Page, browser: Browser, tag: string) {
   const t = await seedTeam(tag)
@@ -64,7 +66,7 @@ test('mentions from the list, answers with a quote, pins and drafts', async ({ p
   await page.keyboard.press('Enter'); await expect(box).toHaveValue('Look @Meera Iyer ')
   await page.keyboard.type('and @arj'); await page.getByRole('option', { name: /Arjun Singh/ }).click()
   await expect(box).toHaveValue('Look @Meera Iyer and @Arjun Singh '); await page.keyboard.type('please'); await page.keyboard.press('Enter')
-  await expect(other.locator('.msg.tome .at.me')).toHaveText('@Arjun Singh'); await expect(other.locator('.msg .at')).toHaveCount(2)
+  await expect(other.locator('.msg.tome .at-name.me')).toHaveText('@Arjun Singh'); await expect(other.locator('.msg .at-name')).toHaveCount(2)
 
   // Answering: the quote stands over the box, goes along, and leads back.
   const row = other.locator('.msg', { hasText: 'please' })
@@ -92,7 +94,8 @@ test('search finds old messages and opens them in their place', async ({ page, b
   const { t, chat, other } = await open(page, browser, 'find')
   await t.qa.call('POST', `/conversations/${chat}/messages`, { body: 'The marigold order is confirmed for Pune' })
   for (let i = 0; i < 130; i++) await t.dev.call('POST', `/conversations/${chat}/messages`, { body: `Line ${i}` })
-  await page.reload(); await expect(page.getByText('Line 129', { exact: true })).toBeVisible()
+  await t.lead.call('POST', `/conversations/${chat}/read`, {}) // so the chat opens at its end and the old message isn't loaded
+  await page.reload(); await expect(page.getByText('Line 129', { exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('marigold')).toHaveCount(0) // not loaded
   await page.getByLabel('Search chats and people').fill('MARIGOLD pune')
   const hit = page.getByLabel('In messages').locator('.hit')

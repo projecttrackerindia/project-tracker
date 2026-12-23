@@ -208,8 +208,8 @@ html.kb #root:has(.msgr.fit) > .main { padding-bottom: 0; } html.kb .tabbar { di
 .mention-list [aria-selected='true'] { background: var(--sand); }
 .mention-list button > span:last-child { min-width: 0; } .mention-list b, .mention-list small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mention-list b { font-size: 14.5px; font-weight: 600; } .mention-list small { font-size: 12.5px; color: var(--muted); }
 .mention-all { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--lavender); }
-.at { padding: 1px 4px; margin: 0 -1px; border-radius: 6px; background: #ece5ff; color: #4a2aa8; font-weight: 600; } .at.me { background: #ffe6a3; color: #5a3d00; }
-.msgs .msg.tome { box-shadow: inset 3px 0 #f0b429; }
+.at-name { padding: 1px 4px; margin: 0 -1px; border-radius: 6px; background: #ece5ff; color: #4a2aa8; font-weight: 600; } .at-name.me { background: #ffe6a3; color: #5a3d00; }
+.msgs .msg.tome::after { content: ''; position: absolute; left: 0; top: 8px; bottom: 6px; width: 3px; border-radius: 3px; background: #f0b429; }
 
 /* Answers, forwarded and pinned messages */
 .quote-box { display: block; min-width: 0; max-width: min(560px, 100%); margin: 3px 0 5px; padding: 6px 12px; border: 0; border-left: 3px solid #b9a5f2; border-radius: 4px 12px 12px 4px; background: #f3f2ee; color: var(--ink); text-align: left; font-size: 13.5px; line-height: 1.4; }

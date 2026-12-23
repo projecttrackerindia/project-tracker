@@ -90,5 +90,5 @@ export function useMentionNames(ids?: string[], all?: boolean): { name: string; 
 export function withNames(text: string, names: { name: string; me: boolean }[], key: string | number = ''): ReactNode {
   if (!names.length || !text.includes('@')) return text
   const parts = text.split(new RegExp(`@(${names.map(n => n.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{M}\\p{N}_])`, 'giu'))
-  return parts.map((x, i) => (i % 2 ? <span key={`${key}-${i}`} className={'at' + (names.find(n => n.name.toLowerCase() === x.toLowerCase())?.me ? ' me' : '')}>@{x}</span> : x))
+  return parts.map((x, i) => (i % 2 ? <span key={`${key}-${i}`} className={'at-name' + (names.find(n => n.name.toLowerCase() === x.toLowerCase())?.me ? ' me' : '')}>@{x}</span> : x))
 }

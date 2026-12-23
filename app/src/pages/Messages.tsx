@@ -84,7 +84,7 @@ export default function Messages() {
   const [pinTick, setPinTick] = useState(0)
   const [quotes, setQuotes] = useState<Record<string, Quote | undefined>>({})
   const [find, setFind] = useState<Find>(NO_FIND)
-  const [findNow, setFindNow] = useState(0) // the search box is wanted
+  const [findNow, setFindNow] = useState(false) // the search box should get the cursor, once
   const results = useMessageSearch(find)
   const outbox = useOutbox()
   const [newOpen, setNewOpen] = useState(false)
@@ -401,13 +401,13 @@ export default function Messages() {
     keep: { get: (): Unsent => ({ text: draft(key)?.text ?? '', ids: draft(key)?.ids, files: unsent.current.get(key)?.files ?? [] }), set: (x: Unsent) => { unsent.current.set(key, x); setDraft(key, { text: x.text, ids: x.ids, quote: draft(key)?.quote }) } } })
   const goal = at ? chat?.items.find(m => m.id === at) : undefined
   // The search box stands in the list, which a phone shows instead of the chat.
-  const searchHere = () => { setFind({ ...NO_FIND, chat: activeId }); if (phone) toList(); setFindNow(n => n + 1) }
+  const searchHere = () => { setFind({ ...NO_FIND, chat: activeId }); if (phone) toList(); setFindNow(true) }
   return (
     <Page chatting={phone && !!activeId} title="Messages" actions={<button className="btn light" onClick={() => setNewOpen(true)}><Icon name="plus" />New message</button>}>
       {!convos && error ? <div className="msgr-none"><ErrorState error={error} retry={reload} /></div> : none ? <div className="msgr-none">
         <Empty title="No conversations yet" action={<button className="btn" onClick={() => setNewOpen(true)}>Message someone</button>}>Every project gets its own chat. You can also message anyone in your team directly.</Empty></div> : (
         <div className={'msgr' + (threadId ? ' with-thread' : '') + (phone && !activeId ? ' list-only' : ' fit')}>
-          {(!phone || !activeId) && <ChatList find={find} setFind={setFind} findNow={findNow} results={results} hit={wanted} onHit={h => show(h, h.conversationId)} typing={id => { const t = typers(id); return t.length ? typingWords(t) : '' }} convos={convos} activeId={activeId} title={title} people={others} onOpen={openChat} onDirect={direct} onNew={() => setNewOpen(true)} />}
+          {(!phone || !activeId) && <ChatList find={find} setFind={setFind} findNow={findNow} onFindNow={() => setFindNow(false)} results={results} hit={wanted} onHit={h => show(h, h.conversationId)} typing={id => { const t = typers(id); return t.length ? typingWords(t) : '' }} convos={convos} activeId={activeId} title={title} people={others} onOpen={openChat} onDirect={direct} onNew={() => setNewOpen(true)} />}
 
           {(!phone || activeId) && <section ref={pane} className="chat-pane" aria-label="Messages">
             {convos && fresh && activeId && !active ? <Empty title="This chat isn't here" action={<button className="btn" onClick={() => setParams({}, { replace: true })}>See your chats</button>}>It may have been removed, or you are no longer part of it.</Empty> : <>
@@ -461,13 +461,13 @@ function ChatFace({ c, name, size }: { c: Conversation; name: string; size: numb
   return <span className="chat-face" aria-hidden="true" style={{ width: size, height: size, background: c.color ?? (c.projectId ? 'var(--lavender)' : '#e6e6e0') }}>{c.projectId ? '#' : <GroupIcon s={Math.round(size * .52)} />}</span>
 }
 
-function ChatList({ find: want, setFind, findNow, results, hit, onHit, typing, convos, activeId, title, people, onOpen, onDirect, onNew }: { find: Find; setFind: (f: Find) => void; /** Goes up when the box should have the cursor. */ findNow: number; results: Results; /** the message that is open */ hit: string | null; onHit: (h: Hit) => void; typing: (id: string) => string; convos: Conversation[] | null; activeId: string | null; title: (c: Conversation) => string; people: Member[]; onOpen: (id: string) => void; onDirect: (memberId: string) => void; onNew: () => void }) {
+function ChatList({ find: want, setFind, findNow, onFindNow, results, hit, onHit, typing, convos, activeId, title, people, onOpen, onDirect, onNew }: { find: Find; setFind: (f: Find) => void; findNow: boolean; onFindNow: () => void; results: Results; /** the message that is open */ hit: string | null; onHit: (h: Hit) => void; typing: (id: string) => string; convos: Conversation[] | null; activeId: string | null; title: (c: Conversation) => string; people: Member[]; onOpen: (id: string) => void; onDirect: (memberId: string) => void; onNew: () => void }) {
   const { me } = useAuth()
   const { byId } = useDirectory()
   const { q } = want, setQ = (q: string) => setFind(q ? { ...want, q } : NO_FIND)
   const drafts = useDrafts()
-  const input = useRef<HTMLInputElement>(null), asked = useRef(0)
-  useEffect(() => { if (findNow && findNow !== asked.current) { asked.current = findNow; input.current?.focus() } }, [findNow])
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (findNow) { input.current?.focus(); onFindNow() } }, [findNow, onFindNow])
   const [shut, setShut] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('pt:chats-shut') ?? '[]') } catch { return [] } })
   const box = useRef<HTMLElement>(null)
   const toggle = (k: string) => setShut(s => { const n = s.includes(k) ? s.filter(x => x !== k) : [...s, k]; try { localStorage.setItem('pt:chats-shut', JSON.stringify(n)) } catch { /* for this visit only */ } return n })
