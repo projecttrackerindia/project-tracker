@@ -4,6 +4,7 @@ import { post } from '../api'
 import { useAction, useAuth } from '../lib'
 import { answered, loadMeet, type MeetState } from './calls'
 import type { Message } from '../types'
+import { withNames } from '../mention'
 import { Field, Loading, Modal } from '../ui'
 import { allStickers, festivalStickers, Sticker, stickerLabel, todaysStickers } from './Stickers'
 import { parseJson, saveFile, suggestPassword } from './secure'
@@ -46,6 +47,7 @@ export function EmojiStickerPanel({ today, festival, onEmoji, onSticker, onClose
 }
 
 /* ---------------- Text, links and code ---------------- */
+type Names = Parameters<typeof withNames>[1]
 export function Code({ text, lang }: { text: string; lang?: string }) {
   const [copied, setCopied] = useState(false)
   const ext = lang || (parseJson(text) ? 'json' : 'txt')
@@ -58,12 +60,12 @@ export function Code({ text, lang }: { text: string; lang?: string }) {
     </div>
   )
 }
-const linked = (s: string): ReactNode[] => s.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]])/g).map((x, i) => i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer nofollow">{x}</a> : x)
-export function MessageText({ body }: { body: string }) {
+const linked = (s: string, names: Names = []): ReactNode[] => s.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]])/g).map((x, i) => i % 2 ? <a key={i} href={x} target="_blank" rel="noopener noreferrer nofollow">{x}</a> : withNames(x, names, i))
+export function MessageText({ body, names }: { body: string; names?: Names }) {
   const json = body.trim().length > 40 ? parseJson(body) : null
   if (json) return <Code text={json} lang="json" />
   if (/^\p{Extended_Pictographic}[\p{Extended_Pictographic}\u200d\ufe0f\u{1f3fb}-\u{1f3ff}\s]*$/u.test(body) && [...body].length <= 9) return <div className="msg-body jumbo">{body}</div>
-  return <>{body.split(/```([a-z0-9]{0,10})\n?([\s\S]*?)```/g).map((x, i, all) => i % 3 === 1 ? null : i % 3 === 2 ? <Code key={i} text={x.replace(/\n$/, '')} lang={all[i - 1]} /> : x.trim() && <div key={i} className="msg-body">{linked(x.trim())}</div>)}</>
+  return <>{body.split(/```([a-z0-9]{0,10})\n?([\s\S]*?)```/g).map((x, i, all) => i % 3 === 1 ? null : i % 3 === 2 ? <Code key={i} text={x.replace(/\n$/, '')} lang={all[i - 1]} /> : x.trim() && <div key={i} className="msg-body">{linked(x.trim(), names)}</div>)}</>
 }
 
 /* ---------------- Files (cards and viewer are in files/parts.tsx) ---------------- */

@@ -4,7 +4,7 @@ import { getToken } from '../api'
 import type { Message, Reaction } from '../types'
 import type { Mark } from './receipts'
 
-export interface HubEvents { onMessage: (m: Message) => void; onDeleted: (id: string) => void; onChanged: (m: Message) => void; onReactions: (id: string, r: Reaction[]) => void; onTyping: (conversationId: string, memberId: string) => void; onReceipts: (conversationId: string, people: Mark[]) => void }
+export interface HubEvents { onMessage: (m: Message) => void; onDeleted: (id: string) => void; onChanged: (m: Message) => void; onReactions: (id: string, r: Reaction[]) => void; onTyping: (conversationId: string, memberId: string) => void; onReceipts: (conversationId: string, people: Mark[], threadId?: string | null) => void; /** Something about the chats themselves: a new one, a name, who is in it. */ onChats: () => void; onPins: (conversationId: string, id: string, pinned: boolean) => void }
 
 /** One live connection for the whole app: the call ring keeps it open on every page, and Messages joins its chats on it. */
 let shared: { c: HubConnection; version: number; up: boolean; users: Set<() => void>; stop: () => void } | null = null
@@ -50,7 +50,9 @@ export function useChatHub(events: HubEvents) {
       ['changed', (m: Message) => handlers.current.onChanged(m)],
       ['reactions', (x: { id: string; reactions: Reaction[] }) => handlers.current.onReactions(x.id, x.reactions)],
       ['typing', (x: { conversationId: string; memberId: string }) => handlers.current.onTyping(x.conversationId, x.memberId)],
-      ['receipts', (x: { conversationId: string; people: Mark[] }) => handlers.current.onReceipts(x.conversationId, x.people)],
+      ['receipts', (x: { conversationId: string; people: Mark[]; threadId?: string | null }) => handlers.current.onReceipts(x.conversationId, x.people, x.threadId)],
+      ['chats', () => handlers.current.onChats()],
+      ['pins', (x: { conversationId: string; id: string; pinned: boolean }) => handlers.current.onPins(x.conversationId, x.id, x.pinned)],
       ['deleted', (x: { id: string }) => handlers.current.onDeleted(x.id)],
     ]
     on.forEach(([k, f]) => hub.on(k, f as (...a: unknown[]) => void))

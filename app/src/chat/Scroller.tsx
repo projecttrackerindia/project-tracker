@@ -5,10 +5,10 @@ import { Icon } from '../ui'
  * The part of a chat that scrolls. It stays at the newest message while you are there, whatever loads or grows,
  * and leaves you alone once you scroll up: then a button tells you about new messages.
  */
-export function Scroller({ first, last, mine, onTop, onLook, ready, jump, label, children }: { /** the newest message on the screen (its data-mid), and whether that is the end */ onLook?: (id: string, end: boolean) => void; /** changes when it is time to look again */ ready?: unknown; /** there is something unread further up: a line marked data-new, or older messages that `load` brings in first */ jump?: { id: string; load: () => Promise<void> } | null; /** id of the oldest message shown */ first?: string; /** id of the newest */ last?: string; /** the newest is your own */ mine?: boolean; onTop?: () => void; label: string; children: ReactNode }) {
+export function Scroller({ first, last, mine, onTop, onLook, ready, jump, label, children, target, below, onBottom, onLatest }: { /** Shows this message (its data-mid) in the upper part and marks it for a moment, once for every `key`. */ target?: { id: string; key: string }; /** What is shown is a stretch from the past: newer messages follow, and `onLatest` goes to the end of the chat. */ below?: boolean; onBottom?: () => void; onLatest?: () => void; /** the newest message on the screen (its data-mid), and whether that is the end */ onLook?: (id: string, end: boolean) => void; /** changes when it is time to look again */ ready?: unknown; /** there is something unread further up: a line marked data-new, or older messages that `load` brings in first */ jump?: { id: string; load: () => Promise<void> } | null; /** id of the oldest message shown */ first?: string; /** id of the newest */ last?: string; /** the newest is your own */ mine?: boolean; onTop?: () => void; label: string; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
-  const was = useRef({ first, last, height: 0, top: 0 })
+  const was = useRef({ first, last, below, height: 0, top: 0 })
   const [away, setAway] = useState(false)
   const [fresh, setFresh] = useState(0)
   const [above, setAbove] = useState(false), done = useRef<string | null>(null)
@@ -47,13 +47,21 @@ export function Scroller({ first, last, mine, onTop, onLook, ready, jump, label,
     const b = box.current!, p = was.current
     if (last !== p.last) {
       if (mine) { stuck.current = true; setAway(false) }
-      else if (!stuck.current && p.last) setFresh(n => n + 1)
+      else if (!stuck.current && p.last && !p.below) setFresh(n => n + 1)
     }
     if (stuck.current) down()
     // Older messages were added above: keep what you were reading where it was.
     else if (first !== p.first && p.first) b.scrollTop = p.top + (b.scrollHeight - p.height)
-    p.first = first; p.last = last; note()
-  }, [first, last, mine])
+    p.first = first; p.last = last; p.below = below; note()
+  }, [first, last, mine, below])
+  const gone = useRef('')
+  useLayoutEffect(() => {
+    const b = box.current!, el = target && gone.current !== target.key ? [...inner.current!.querySelectorAll<HTMLElement>('[data-mid]')].find(x => x.dataset.mid === target.id) : undefined
+    if (!el) return
+    gone.current = target!.key; stuck.current = false
+    b.scrollTop += el.getBoundingClientRect().top - b.getBoundingClientRect().top - Math.max(24, (b.clientHeight - el.offsetHeight) / 3)
+    note(); el.classList.add('found'); setTimeout(() => el.classList.remove('found'), 2600)
+  }, [target, first, last])
   useEffect(() => {
     const watch = new ResizeObserver(() => { if (stuck.current) down(); note() })
     watch.observe(box.current!); watch.observe(inner.current!)
@@ -61,8 +69,9 @@ export function Scroller({ first, last, mine, onTop, onLook, ready, jump, label,
   }, [])
   const scrolled = () => {
     const b = box.current!, left = b.scrollHeight - b.scrollTop - b.clientHeight
-    stuck.current = left < 40; note()
+    stuck.current = left < 40 && !below; note()
     setAway(left > 160); if (left < 40) setFresh(0)
+    if (below && left < 300) onBottom?.()
     if (b.scrollTop < 240) onTop?.()
     lookSoon()
   }
@@ -77,7 +86,7 @@ export function Scroller({ first, last, mine, onTop, onLook, ready, jump, label,
     <div className="msgs-wrap">
       <div ref={box} className="msgs" role="log" aria-label={label} onScroll={scrolled} onKeyDown={key}><div ref={inner} className="msgs-in">{children}</div></div>
       {above && <button type="button" className="to-latest to-new" onClick={() => { void toNew() }}><Icon name="down" size={18} /><span>Jump to first unread</span></button>}
-      {(away || fresh > 0) && <button type="button" className={'to-latest' + (fresh ? ' fresh' : '')} title="Go to the latest message" onClick={() => { box.current!.scrollTo({ top: box.current!.scrollHeight, behavior: 'smooth' }) }}>
+      {(away || below || fresh > 0) && <button type="button" className={'to-latest' + (fresh ? ' fresh' : '')} title="Go to the latest message" onClick={() => { if (below) onLatest?.(); else box.current!.scrollTo({ top: box.current!.scrollHeight, behavior: 'smooth' }) }}>
         {fresh > 0 ? <span>{fresh} new message{fresh === 1 ? '' : 's'}</span> : <span className="sr-only">Go to the latest message</span>}<Icon name="down" size={18} /></button>}
     </div>
   )

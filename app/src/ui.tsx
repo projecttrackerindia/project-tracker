@@ -53,6 +53,10 @@ const PATHS: Record<string, ReactNode> = {
   pause: <path d="M9 6v12M15 6v12" strokeWidth="3" />,
   camera: <><path d="M4 8.500a2 2 0 0 1 2-2h2l1.500-2h5l1.500 2h2a2 2 0 0 1 2 2v8.500a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><circle cx="12" cy="12.500" r="3.500" /></>,
   again: <path d="M19.500 12a7.500 7.500 0 1 1-2.200-5.300L20 9.300M20 4.500v4.800h-4.800" />,
+  pin: <path d="M9 4h6l-1 6 3.500 3.500v1.500h-11v-1.500L10 10zM12 15v5.500" />,
+  reply: <path d="M9.500 6 4 11.500 9.500 17M4.500 11.500H14a6 6 0 0 1 6 6v1" />,
+  forward: <path d="M14.500 6 20 11.500 14.500 17M19.500 11.500H10a6 6 0 0 0-6 6v1" />,
+  mute: <path d="M6 16.500V11a6 6 0 0 1 9-5.200M18 10v6.500H9M10 19.500a2.200 2.200 0 0 0 4 0M4 4l16 16" />,
   trash: <path d="M5 7h14M10 11v6M14 11v6M7 7l1 13h8l1-13M9 7V4h6v3" />,
 }
 export function Icon({ name, size = 18, stroke = 2 }: { name: keyof typeof PATHS | string; size?: number; stroke?: number }) {

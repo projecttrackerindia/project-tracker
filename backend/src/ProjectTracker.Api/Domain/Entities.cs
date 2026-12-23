@@ -286,8 +286,12 @@ public class Conversation : ITenantOwned
     public ConversationKind Kind { get; set; }
     public Guid? ProjectId { get; set; }
     public string Title { get; set; } = "";
+    /// <summary>Who made a group. Empty for project and direct chats, and for groups from the earlier product.</summary>
+    public Guid? CreatedByMemberId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<ConversationMember> Members { get; set; } = [];
+    /// <summary>A chat people made themselves. A project's chat follows the project's team instead.</summary>
+    public bool IsGroup => Kind == ConversationKind.Project && ProjectId is null;
 }
 
 public class ConversationMember : ITenantOwned
@@ -301,6 +305,12 @@ public class ConversationMember : ITenantOwned
     public DateTimeOffset? LastDeliveredAt { get; set; }
     /// <summary>Everything up to here was on their screen: what others see as "Seen". Only moves forward, and not while they keep it to themselves.</summary>
     public DateTimeOffset? LastSeenAt { get; set; }
+    /// <summary>Groups only: may take people out and make others admins.</summary>
+    public bool IsAdmin { get; set; }
+    /// <summary>What reaches this person from this chat.</summary>
+    public ChatAlerts Alerts { get; set; }
+    /// <summary>Nothing until then, whatever Alerts says.</summary>
+    public DateTimeOffset? MutedUntil { get; set; }
 }
 
 public class Message : ITenantOwned
@@ -320,6 +330,13 @@ public class Message : ITenantOwned
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     /// <summary>Made up by the sender's page, so sending the same message again after a lost answer can't double it.</summary>
     public Guid? ClientId { get; set; }
+    /// <summary>The message this one answers, in the same chat. Its text is read from there each time, never copied.</summary>
+    public Guid? QuotedMessageId { get; set; }
+    /// <summary>A copy of a message from somewhere. From where, and from whom, isn't kept.</summary>
+    public bool Forwarded { get; set; }
+    public bool MentionsAll { get; set; }
+    public DateTimeOffset? PinnedAt { get; set; }
+    public Guid? PinnedByMemberId { get; set; }
     public DateTimeOffset? EditedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
 }

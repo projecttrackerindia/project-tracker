@@ -52,6 +52,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     public DbSet<ConversationMember> ConversationMembers => Set<ConversationMember>();
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<MessageReaction> MessageReactions => Set<MessageReaction>();
+    public DbSet<MessageMention> MessageMentions => Set<MessageMention>();
+    public DbSet<ThreadSeen> ThreadSeen => Set<ThreadSeen>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<FilePart> FileParts => Set<FilePart>();
     public DbSet<MeetConnection> MeetConnections => Set<MeetConnection>();
@@ -160,6 +162,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
 
         b.AddPresence();
         b.AddTaskExtras();
+        b.AddChat();
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))
@@ -181,6 +184,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<Message>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
         b.Entity<Attachment>().HasQueryFilter(Visible, e => (e.ConversationId == null || !HiddenChats.Contains(e.ConversationId.Value))
             && (e.TaskId == null || !Tasks.Any(t => t.Id == e.TaskId && HiddenProjects.Contains(t.ProjectId))));
+        b.Entity<MessageMention>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
+        b.Entity<ThreadSeen>().HasQueryFilter(Visible, e => !HiddenChats.Contains(e.ConversationId));
     }
 
     private const string Visible = "visible", Deleted = "deleted";

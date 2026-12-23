@@ -72,6 +72,7 @@ builder.Services.AddScoped<EmailOutbox>();
 builder.Services.AddScoped<MailGroups>();
 builder.Services.AddScoped<Notifier>();
 builder.Services.AddScoped<Audit>();
+builder.Services.AddScoped<ChatSearch>();
 builder.Services.AddLive();
 if (config["Email:Provider"] == "Smtp") builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
 else builder.Services.AddSingleton<IEmailSender, LogEmailSender>();
@@ -146,6 +147,9 @@ builder.Services.AddRateLimiter(o =>
     // Chat messages and comments: plenty for people, not for a script flooding a channel.
     o.AddPolicy("chat", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:ChatPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
+    // Reads and decrypts up to 20,000 messages each time (ChatSearch).
+    o.AddPolicy("search", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:SearchPerMinute", 20), Window = TimeSpan.FromMinutes(1) }));
     o.AddPolicy("files", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:FilesPerMinute", 60), Window = TimeSpan.FromMinutes(1) }));
     // Parts of files: 240 of 5 MB is more than a gigabyte a minute. The app waits and goes on when told to slow down.
@@ -226,6 +230,7 @@ AiEndpoints.Map(app);
 EmailEndpoints.Map(app);
 PresenceEndpoints.Map(app);
 ReceiptEndpoints.Map(app);
+ChatEndpoints.Map(app);
 RoleEndpoints.Map(app);
 
 app.Run();

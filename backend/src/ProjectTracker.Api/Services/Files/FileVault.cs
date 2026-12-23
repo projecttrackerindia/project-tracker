@@ -70,6 +70,33 @@ public sealed class FileVault(IFieldCipher cipher, IBlobStore blobs)
         return await blobs.GetAsync(Folder(a), ct) is { } box ? new MemoryStream(await cipher.DecryptBytesAsync(a.WorkspaceId, box, ct), writable: false) : null;
     }
 
+    /// <summary>Stores the same bytes again for another file. Every file has its own key, so they are opened and sealed anew, one part at a time.</summary>
+    /// <returns>The parts of the copy, or null when the first file isn't there any more.</returns>
+    public async Task<List<FilePart>?> CopyAsync(Attachment from, IReadOnlyList<FilePart> parts, Attachment to, CancellationToken ct)
+    {
+        try
+        {
+            if (from.PartBytes == 0)
+            {
+                if (await blobs.GetAsync(Folder(from), ct) is not { } box) return null;
+                await blobs.PutAsync(Folder(to), new MemoryStream(box, writable: false), ct);
+                return [];
+            }
+            await using var plain = await OpenAsync(from, parts, ct);
+            if (plain is null) return null;
+            var made = new List<FilePart>(); var room = new byte[from.PartBytes];
+            for (var n = 0; n < PartsOf(from.Size); n++)
+            {
+                var piece = room.AsMemory(0, (int)PartLength(from, n));
+                await plain.ReadExactlyAsync(piece, ct);
+                made.Add(new FilePart { AttachmentId = to.Id, Number = n, WorkspaceId = to.WorkspaceId, Blob = await PutPartAsync(to, n, new MemoryStream(room, 0, piece.Length, writable: false), SHA256.HashData(piece.Span), ct) });
+            }
+            if (from.HasThumb && await GetThumbAsync(from, ct) is { } thumb) await PutThumbAsync(to, thumb, ct);
+            return made;
+        }
+        catch { await DeleteAsync(to, CancellationToken.None); throw; }
+    }
+
     public async Task PutThumbAsync(Attachment a, byte[] jpeg, CancellationToken ct) =>
         await blobs.PutAsync(ThumbName(a), new MemoryStream(await cipher.EncryptBytesAsync(a.WorkspaceId, jpeg, ct), writable: false), ct);
     public async Task<byte[]?> GetThumbAsync(Attachment a, CancellationToken ct) =>

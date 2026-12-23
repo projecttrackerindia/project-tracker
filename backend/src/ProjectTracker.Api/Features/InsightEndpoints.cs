@@ -176,6 +176,9 @@ public static class InsightEndpoints
                     .Select(e => new { e.Date, e.Minutes, e.Note, source = e.Source.ToString(), e.TaskId }).ToListAsync(ct),
                 timesheets = await db.Timesheets.AsNoTracking().Where(s => s.MemberId == me.Id).ToListAsync(ct),
                 leave, messages, comments, files,
+                chats = await db.ConversationMembers.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(c => c.MemberId == me.Id)
+                    .Select(c => new { c.ConversationId, alerts = c.Alerts.ToString(), c.MutedUntil, groupAdmin = c.IsAdmin, c.LastReadAt }).ToListAsync(ct),
+                mentions = await db.MessageMentions.IgnoreQueryFilters(AppDbContext.AlsoHidden).AsNoTracking().Where(x => x.MemberId == me.Id).Select(x => new { x.MessageId, x.ConversationId }).ToListAsync(ct),
                 notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).StillVisible(db, me.Id).ToListAsync(ct),
                 assistantUse = await db.AiUsage.AsNoTracking().Where(u => u.MemberId == me.Id).OrderBy(u => u.Day).Select(u => new { u.Day, u.Requests }).ToListAsync(ct),
                 consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),

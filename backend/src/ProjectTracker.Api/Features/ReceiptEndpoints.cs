@@ -25,14 +25,15 @@ public sealed partial class ChatHub
 /// <summary>Sent, delivered, seen; reading a chat, and marking it unread.</summary>
 public static class ReceiptEndpoints
 {
-    /// <summary>Everyone else in the chat who is here and may open it, with how far they got. SeenAt is left out for people who keep it to themselves, and for a viewer who does.</summary>
-    private static async Task<List<ReceiptDto>> OthersAsync(AppDbContext db, CurrentMember me, Guid chat, CancellationToken ct)
+    /// <summary>Everyone else in the chat who is here and may open it, with how far they got. SeenAt is left out for people who keep it to themselves, and for a viewer who does.
+    /// With a thread, SeenAt is about its replies.</summary>
+    internal static async Task<List<ReceiptDto>> OthersAsync(AppDbContext db, CurrentMember me, Guid chat, CancellationToken ct, Guid? thread = null)
     {
         var project = await db.Conversations.Where(c => c.Id == chat).Select(c => c.ProjectId).FirstOrDefaultAsync(ct);
         var sees = project is { } p ? await ProjectAccess.WhoSeesAsync(db, p, ct) : null;
         var mine = !me.Member!.ReceiptsOff;
         var rows = await db.ConversationMembers.AsNoTracking().Where(c => c.ConversationId == chat && c.MemberId != me.Id)
-            .Join(db.Members.Where(m => m.Status == MemberStatus.Active), c => c.MemberId, m => m.Id, (c, m) => new { c.MemberId, c.LastDeliveredAt, SeenAt = mine && !m.ReceiptsOff ? c.LastSeenAt : null }).ToListAsync(ct);
+            .Join(db.Members.Where(m => m.Status == MemberStatus.Active), c => c.MemberId, m => m.Id, (c, m) => new { c.MemberId, c.LastDeliveredAt, SeenAt = !mine || m.ReceiptsOff ? null : thread == null ? c.LastSeenAt : db.ThreadSeen.Where(t => t.MessageId == thread && t.MemberId == c.MemberId).Select(t => (DateTimeOffset?)t.SeenAt).FirstOrDefault() }).ToListAsync(ct);
         return [.. rows.Where(r => sees?.Contains(r.MemberId) != false).Select(r => new ReceiptDto(r.MemberId, r.LastDeliveredAt, r.SeenAt))];
     }
 
@@ -81,6 +82,29 @@ public static class ReceiptEndpoints
             return Results.Ok(new { unread = all ? 0 : await Unread(db, me.Id, id).CountAsync(ct) });
         });
 
+        // The same for the replies under a message, while its thread is open in a window in use.
+        g.MapPost("/messages/{id:guid}/thread/seen", async (Guid id, ReadRequest req, CurrentMember me, AppDbContext db, Receipts receipts, CancellationToken ct) =>
+        {
+            var chat = await db.Messages.Where(m => m.Id == id && m.ParentMessageId == null).Select(m => m.ConversationId).FirstOrDefaultAsync(ct);
+            if (chat == Guid.Empty || !await db.ConversationMembers.AnyAsync(c => c.ConversationId == chat && c.MemberId == me.Id, ct)) return Results.NotFound();
+            if (me.Member!.ReceiptsOff) return Results.NoContent();
+            var at = DateTimeOffset.UtcNow;
+            var others = db.Messages.Where(m => m.ParentMessageId == id && m.AuthorMemberId != me.Id && m.CreatedAt <= at);
+            if (req.MessageId is { } mid)
+            {
+                if (await db.Messages.Where(m => m.Id == mid && m.ParentMessageId == id).Select(m => (DateTimeOffset?)m.CreatedAt).FirstOrDefaultAsync(ct) is not { } upTo) return Refs.Invalid("messageId", "That reply isn't in this thread.");
+                if (await others.AnyAsync(m => m.CreatedAt > upTo && m.DeletedAt == null, ct)) at = upTo;
+            }
+            var had = await db.ThreadSeen.Where(t => t.MessageId == id && t.MemberId == me.Id).Select(t => (DateTimeOffset?)t.SeenAt).FirstOrDefaultAsync(ct);
+            if (!await others.AnyAsync(m => m.CreatedAt <= at && (had == null || m.CreatedAt > had), ct)) return Results.NoContent();
+            await db.Database.ExecuteSqlAsync($"""
+                insert into "ThreadSeen" ("MessageId", "MemberId", "ConversationId", "WorkspaceId", "SeenAt") values ({id}, {me.Id}, {chat}, {me.WorkspaceId}, {at})
+                on conflict ("MessageId", "MemberId") do update set "SeenAt" = greatest("ThreadSeen"."SeenAt", excluded."SeenAt")
+                """, ct);
+            receipts.Tell(chat, new ReceiptDto(me.Id, null, at), id);
+            return Results.NoContent();
+        });
+
         // From a message on, or the newest one. Only for this person: what others saw as "Seen" stays.
         g.MapPost("/conversations/{id:guid}/unread", async (Guid id, ReadRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
@@ -95,10 +119,10 @@ public static class ReceiptEndpoints
         // "Message info", for its author. Exact is false when the person has been back for newer messages since: then the time is the latest it can have been.
         g.MapGet("/messages/{id:guid}/receipts", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
-            var m = await db.Messages.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.AuthorMemberId == me.Id && x.ParentMessageId == null && x.DeletedAt == null, ct);
+            var m = await db.Messages.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.AuthorMemberId == me.Id && x.DeletedAt == null, ct);
             if (m is null || !await db.ConversationMembers.AnyAsync(c => c.ConversationId == m.ConversationId && c.MemberId == me.Id, ct)) return Results.NotFound();
-            var people = await OthersAsync(db, me, m.ConversationId, ct);
-            var later = await db.Messages.AsNoTracking().Where(x => x.ConversationId == m.ConversationId && x.ParentMessageId == null && x.CreatedAt > m.CreatedAt).OrderBy(x => x.CreatedAt).Select(x => new { x.CreatedAt, x.AuthorMemberId }).Take(50).ToListAsync(ct);
+            var people = await OthersAsync(db, me, m.ConversationId, ct, m.ParentMessageId);
+            var later = await db.Messages.AsNoTracking().Where(x => x.ConversationId == m.ConversationId && x.ParentMessageId == m.ParentMessageId && x.CreatedAt > m.CreatedAt).OrderBy(x => x.CreatedAt).Select(x => new { x.CreatedAt, x.AuthorMemberId }).Take(50).ToListAsync(ct);
             object Line(Guid who, DateTimeOffset at) => new { id = who, at, exact = !later.Any(x => x.AuthorMemberId != who && x.CreatedAt <= at) };
             var seen = people.Where(p => p.SeenAt >= m.CreatedAt).OrderBy(p => p.SeenAt).ToList();
             var reached = people.Except(seen).Where(p => p.DeliveredAt >= m.CreatedAt).OrderBy(p => p.DeliveredAt).ToList();

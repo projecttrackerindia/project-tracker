@@ -16,8 +16,10 @@ export interface Up {
   key: string; batch: string; name: string; size: number; stage: Stage; sent: number
   /** Bytes a second over the last few seconds. */ speed: number; note: string; id?: string; restored?: boolean
 }
+/** What else the message carries, sent along with it. */
+export interface Extra { mentionIds?: string[]; mentionAll?: boolean; quoteOf?: string }
 /** What was sent together: one message with its files, or files for one task. */
-export interface Batch { key: string; where: Where; label: string; body: string; posting: boolean; note: string }
+export interface Batch { key: string; where: Where; label: string; body: string; extra?: Extra; posting: boolean; note: string }
 
 interface Job extends Up { file: Blob | null; type: string; days: number; locked: boolean; stop: AbortController | null; unlock?: () => void; samples: [number, number][]; at: number }
 interface Saved { key: string; member: string; batch: Omit<Batch, 'posting' | 'note'>; name: string; size: number; type: string; days: number; locked: boolean; id?: string; done: boolean; file: Blob | null; at: number }
@@ -68,8 +70,8 @@ async function onDisk<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDB
 function save(j: Job) {
   const b = batches.get(j.batch)
   if (!b || !jobs.has(j.key) || !member) return
-  const { key, where, label, body } = b
-  void onDisk('readwrite', s => s.put({ key: j.key, member, batch: { key, where, label, body }, name: j.name, size: j.size, type: j.type, days: j.days, locked: j.locked, id: j.id, done: j.stage === 'done', file: j.stage === 'done' ? null : j.file, at: j.at } satisfies Saved))
+  const { key, where, label, body, extra } = b
+  void onDisk('readwrite', s => s.put({ key: j.key, member, batch: { key, where, label, body, extra }, name: j.name, size: j.size, type: j.type, days: j.days, locked: j.locked, id: j.id, done: j.stage === 'done', file: j.stage === 'done' ? null : j.file, at: j.at } satisfies Saved))
 }
 /** One tab works on a file. Others see that it is taken and leave it alone. */
 function claim(j: Job) { navigator.locks?.request(`pt-up:${j.key}`, () => new Promise<void>(free => { j.unlock = free })).catch(() => {}) }
@@ -103,8 +105,8 @@ addEventListener('online', () => { for (const j of jobs.values()) if (j.stage ==
 
 /* ---------------- What people do ---------------- */
 export interface Chosen { file: File; password?: string; days?: number }
-export function send(where: Where, label: string, body: string, files: Chosen[]) {
-  const b: Batch = { key: crypto.randomUUID(), where, label, body, posting: false, note: '' }
+export function send(where: Where, label: string, body: string, files: Chosen[], extra?: Extra) {
+  const b: Batch = { key: crypto.randomUUID(), where, label, body, extra, posting: false, note: '' }
   batches.set(b.key, b)
   for (const { file, password, days } of files) {
     const j: Job = { key: crypto.randomUUID(), batch: b.key, name: file.name, size: file.size, type: file.type || 'application/octet-stream', days: days ?? 0, locked: !!password, file, stage: 'waiting', sent: 0, speed: 0, note: '', stop: null, samples: [], at: Date.now() + jobs.size / 1000 }
@@ -231,7 +233,7 @@ async function settle(key: string) {
   if (!b || !('chat' in b.where) || b.posting || !mine.length || mine.some(j => j.stage !== 'done' || j.restored)) return
   b.posting = true; b.note = ''; show()
   try {
-    const m = await stubborn(() => post<Message>(`/conversations/${(b.where as { chat: string }).chat}/messages`, { body: b.body, attachmentIds: mine.map(j => j.id), parentMessageId: (b.where as { thread?: string }).thread, clientId: b.key }), new AbortController().signal)
+    const m = await stubborn(() => post<Message>(`/conversations/${(b.where as { chat: string }).chat}/messages`, { body: b.body, attachmentIds: mine.map(j => j.id), parentMessageId: (b.where as { thread?: string }).thread, clientId: b.key, ...b.extra }), new AbortController().signal)
     mine.forEach(drop); batches.delete(key)
     dispatchEvent(new CustomEvent('pt:sent', { detail: m }))
   } catch (e) { b.posting = false; b.note = e instanceof ApiError ? e.message : 'Network problem. Check your connection.' }

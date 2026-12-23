@@ -20,6 +20,8 @@ export const seenBy = (m: Message, people: Mark[]) => people.filter(p => ms(p.se
 const reached = (m: Message, p: Mark) => Math.max(ms(p.deliveredAt), ms(p.seenAt)) >= ms(m.createdAt)
 /** In a group it counts once everyone has it, or has seen it. */
 export const statusOf = (m: Message, people: Mark[]): Status => (!people.length ? 'sent' : people.every(p => ms(p.seenAt) >= ms(m.createdAt)) ? 'seen' : people.every(p => reached(m, p)) ? 'delivered' : 'sent')
+/** In a thread it is about the people talking there, not everyone who could look. Alone in it: everyone in the chat. */
+export const talkingIn = (people: Mark[], top: Message | null, replies: Message[]) => { const who = new Set([top?.authorMemberId, ...replies.map(r => r.authorMemberId)]), some = people.filter(p => who.has(p.id)); return some.length ? some : people }
 export const deliveredTo = (m: Message, people: Mark[]) => people.filter(p => reached(m, p)).length
 
 export const WORDS: Record<Status, string> = { sending: 'Sending', failed: 'Not sent', sent: 'Sent', delivered: 'Delivered', seen: 'Seen' }

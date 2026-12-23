@@ -18,7 +18,7 @@ public sealed class Receipts(IServiceScopeFactory scopes, IHubContext<ChatHub> h
 {
     private static readonly TimeSpan Every = TimeSpan.FromMilliseconds(300);
     private readonly ConcurrentDictionary<(Guid Chat, Guid Member), DateTimeOffset> _reached = new();
-    private readonly ConcurrentQueue<(Guid Chat, ReceiptDto Mark)> _news = new();
+    private readonly ConcurrentQueue<(Guid Chat, Guid? Thread, ReceiptDto Mark)> _news = new();
     private sealed record Saved(Guid Chat, Guid Member, DateTimeOffset At);
 
     /// <summary>Connections in this chat whose person shares and sees read receipts.</summary>
@@ -28,7 +28,7 @@ public sealed class Receipts(IServiceScopeFactory scopes, IHubContext<ChatHub> h
     public void Reached(Guid chat, Guid member) => _reached[(chat, member)] = DateTimeOffset.UtcNow;
 
     /// <summary>Already saved; the people who have the chat open are told.</summary>
-    public void Tell(Guid chat, ReceiptDto mark) => _news.Enqueue((chat, mark));
+    public void Tell(Guid chat, ReceiptDto mark, Guid? thread = null) => _news.Enqueue((chat, thread, mark));
 
     /// <summary>Tells every page of these people that there is something new, so it can answer that it arrived.</summary>
     public static async Task AnnounceAsync(IHubContext<ChatHub> hub, Message m, IEnumerable<Guid> people, CancellationToken ct) =>
@@ -57,7 +57,7 @@ public sealed class Receipts(IServiceScopeFactory scopes, IHubContext<ChatHub> h
 
     public async Task FlushAsync(CancellationToken ct)
     {
-        var news = new List<(Guid Chat, ReceiptDto Mark)>();
+        var news = new List<(Guid Chat, Guid? Thread, ReceiptDto Mark)>();
         while (news.Count < 5000 && _news.TryDequeue(out var n)) news.Add(n);
         var reached = new List<((Guid Chat, Guid Member) Key, DateTimeOffset At)>();
         foreach (var k in _reached.Keys.Take(5000).ToList()) if (_reached.TryRemove(k, out var at)) reached.Add((k, at));
@@ -73,16 +73,16 @@ public sealed class Receipts(IServiceScopeFactory scopes, IHubContext<ChatHub> h
                 where c."ConversationId" = x.chat and c."MemberId" = x.member and (c."LastDeliveredAt" is null or c."LastDeliveredAt" < x.at)
                 returning c."ConversationId" as "Chat", c."MemberId" as "Member", c."LastDeliveredAt" as "At"
                 """).ToListAsync(ct);
-            news.AddRange(saved.Select(s => (s.Chat, new ReceiptDto(s.Member, s.At, null))));
+            news.AddRange(saved.Select(s => (s.Chat, (Guid?)null, new ReceiptDto(s.Member, s.At, null))));
         }
-        foreach (var chat in news.GroupBy(n => n.Chat))
+        foreach (var chat in news.GroupBy(n => (n.Chat, n.Thread)))
         {
             // One line a person, the latest of each kind.
             var all = chat.GroupBy(n => n.Mark.Id).Select(g => new ReceiptDto(g.Key, g.Max(x => x.Mark.DeliveredAt), g.Max(x => x.Mark.SeenAt))).ToList();
             var reachedOnly = all.Where(p => p.DeliveredAt is not null).Select(p => p with { SeenAt = null }).ToList();
             var seen = all.Where(p => p.SeenAt is not null).ToList();
-            if (reachedOnly.Count > 0) await hub.Clients.Group(chat.Key.ToString()).SendAsync("receipts", new { conversationId = chat.Key, people = reachedOnly }, ct);
-            if (seen.Count > 0) await hub.Clients.Group(Room(chat.Key)).SendAsync("receipts", new { conversationId = chat.Key, people = seen }, ct);
+            if (reachedOnly.Count > 0) await hub.Clients.Group(chat.Key.Chat.ToString()).SendAsync("receipts", new { conversationId = chat.Key.Chat, threadId = chat.Key.Thread, people = reachedOnly }, ct);
+            if (seen.Count > 0) await hub.Clients.Group(Room(chat.Key.Chat)).SendAsync("receipts", new { conversationId = chat.Key.Chat, threadId = chat.Key.Thread, people = seen }, ct);
         }
     }
 }

@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react'
 import { ApiError, del, post } from '../api'
 import { beforeSignOut } from '../lib'
-import type { Attachment, Message } from '../types'
+import type { Attachment, Message, Quote } from '../types'
 
 /** A message on its way, or one that didn't make it. It lives outside the page, so leaving Messages doesn't stop or lose it. */
-export interface Pending { clientId: string; author: string; chat: string; parentId?: string; body: string; sticker?: string; attachments: Attachment[]; createdAt: string; state: 'sending' | 'failed' | 'sent'; /** the server said no, and why */ why?: string }
+export interface Pending { clientId: string; author: string; chat: string; parentId?: string; body: string; sticker?: string; attachments: Attachment[]; mentionIds?: string[]; mentionAll?: boolean; quote?: Quote; createdAt: string; state: 'sending' | 'failed' | 'sent'; /** the server said no, and why */ why?: string }
 
 // Kept for this tab until it is closed, so a reload doesn't lose words that weren't sent.
 const KEY = 'pt:outbox'
@@ -30,7 +30,7 @@ function deliver(p: Pending) {
     if (!list.some(x => x.clientId === p.clientId)) return
     try {
       // The server knows this id: sending again after a lost answer returns the message that is already there.
-      const m = await post<Message>(`/conversations/${p.chat}/messages`, { body: p.body, sticker: p.sticker, attachmentIds: p.attachments.map(a => a.id), parentMessageId: p.parentId, clientId: p.clientId })
+      const m = await post<Message>(`/conversations/${p.chat}/messages`, { body: p.body, sticker: p.sticker, attachmentIds: p.attachments.map(a => a.id), parentMessageId: p.parentId, clientId: p.clientId, mentionIds: p.mentionIds, mentionAll: p.mentionAll, quoteOf: p.quote?.id })
       change(p.clientId, { state: 'sent' }); told.forEach(f => f(m))
       setTimeout(() => set(list.filter(x => x.clientId !== p.clientId)), 3000)
     } catch (e) { change(p.clientId, { state: 'failed', why: e instanceof ApiError && e.status >= 400 && e.status < 500 ? e.message : undefined }) }
@@ -38,7 +38,7 @@ function deliver(p: Pending) {
   const line = (lines.get(p.chat) ?? Promise.resolve()).then(go)
   lines.set(p.chat, line)
 }
-const newId = () => crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16))
+export const newId = () => crypto.randomUUID?.() ?? '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16))
 
 export function send(x: Omit<Pending, 'clientId' | 'createdAt' | 'state'>) {
   const p: Pending = { ...x, clientId: newId(), createdAt: new Date().toISOString(), state: 'sending' }
@@ -57,4 +57,4 @@ addEventListener('online', () => list.filter(p => p.state === 'failed' && !p.why
 
 /** Drawn like any other message. */
 export const asMessage = (p: Pending): Message => ({ id: p.clientId, clientId: p.clientId, conversationId: p.chat, authorMemberId: p.author, body: p.body, parentMessageId: p.parentId ?? null, sharedTask: null, createdAt: p.createdAt, deleted: false,
-  replyCount: 0, lastReplyAt: null, repliers: [], sticker: p.sticker ?? null, callUrl: null, attachments: p.attachments, reactions: [], editedAt: null })
+  replyCount: 0, lastReplyAt: null, repliers: [], sticker: p.sticker ?? null, callUrl: null, attachments: p.attachments, reactions: [], editedAt: null, mentionIds: p.mentionIds, mentionsAll: p.mentionAll, quote: p.quote ?? null })

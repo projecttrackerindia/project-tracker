@@ -38,7 +38,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
     public async Task InitializeAsync()
     {
         await baseFactory.ResetDatabaseAsync();
-        factory = baseFactory.WithWebHostBuilder(b => { foreach (var k in new[] { "Heavy", "Ai", "Chat", "Files", "Requests" }) b.UseSetting($"RateLimits:{k}PerMinute", "100000"); });
+        factory = baseFactory.WithWebHostBuilder(b => { foreach (var k in new[] { "Heavy", "Ai", "Chat", "Files", "Requests", "Search" }) b.UseSetting($"RateLimits:{k}PerMinute", "100000"); });
         var first = factory.CreateClient();
         await first.PostAsJsonAsync("/api/auth/start", new { email = "o@roles.test" });
         var s = await Json(await first.PostAsJsonAsync("/api/auth/verify", new { email = "o@roles.test", code = await baseFactory.LatestCodeAsync("o@roles.test"), name = "Omar Owner", workspaceName = "Roles", acceptTerms = true }));
@@ -96,6 +96,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
     private Task<Guid> NewSheet() => Add(new Timesheet { MemberId = id['D'], WeekStart = Week.AddDays(-700 - 7 * ++n), Status = TimesheetStatus.Submitted }, t => t.Id);
     private Task<Guid> NewLeave() { var d = Today.AddDays(-2000 - ++n); return Add(new LeaveRequest { MemberId = id['D'], StartDate = d, EndDate = d, Type = LeaveType.Leave }, l => l.Id); }
     private async Task<Guid> NewMessage(Guid chat, char by, string text = "Hello") => await Add(new Message { ConversationId = chat, AuthorMemberId = id[by], BodyCipher = await factory.Services.GetRequiredService<IFieldCipher>().EncryptAsync(ws, text, default) }, m => m.Id);
+    private async Task<Guid> Unpinned(Guid chat) { await Db(db => db.Messages.Where(m => m.ConversationId == chat).ExecuteUpdateAsync(s => s.SetProperty(m => m.PinnedAt, (DateTimeOffset?)null))); return await NewMessage(chat, 'D'); }
     private async Task<Guid> NewFile(bool sent)
     {
         var a = (await Json(await http['D'].PostAsync($"/api/conversations/{openChat}/attachments?name=a.txt&type=text/plain", new ByteArrayContent("hi"u8.ToArray())))).GetProperty("id").GetGuid();
@@ -103,6 +104,9 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         return a;
     }
     private async Task<Guid> NewPerson() { var u = new User { Email = $"x{++n}@roles.test", Name = $"Extra {n}" }; await Add(u, x => x.Id); return await Add(new Member { UserId = u.Id, Status = MemberStatus.Active }, m => m.Id); }
+    /// <summary>D's own group with P, G and O. O runs the workspace, so O may also take people out.</summary>
+    private Task<Guid> NewGroup() => Add(new Conversation { Kind = ConversationKind.Project, Title = "Lunch", CreatedByMemberId = id['D'],
+        Members = [.. "DPGO".Select(c => new ConversationMember { MemberId = id[c], IsAdmin = c == 'D' })] }, c => c.Id);
     private Task<Guid> NewStep(Guid task) => Add(new ChecklistItem { TaskId = task, Text = "Step" }, c => c.Id);
 
     /// <summary>Route: as registered, plus an optional note after #. Who: everyone who may. Call: address and body for one try by that person.</summary>
@@ -221,6 +225,21 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("GET /api/messages/{id:guid}/receipts", "D", async _ => ($"/api/messages/{await NewMessage(openChat, 'D')}/receipts", null)),
             R("GET /api/messages/{id:guid}/receipts #own", inChat, async c => ($"/api/messages/{await NewMessage(openChat, inChat.Contains(c) ? c : 'D')}/receipts", null)),
             R("GET /api/messages/{id:guid}/receipts #own, in a chat since closed to them", "OJD", async c => ($"/api/messages/{await NewMessage(closedChat, "OJLPG".Contains(c) ? c : 'D')}/receipts", null)),
+            R("POST /api/messages/{id:guid}/thread/seen", inChat, async _ => ($"/api/messages/{await NewMessage(openChat, 'D')}/thread/seen", new { })), R("POST /api/messages/{id:guid}/thread/seen #team-only", "OJD", async _ => ($"/api/messages/{await NewMessage(closedChat, 'D')}/thread/seen", new { })),
+            // Groups: made by whoever may start calls, changed by staff in them, people taken out by the group's admins and workspace admins in it
+            R("POST /api/conversations/group", Staff, body: new { title = "Lunch", memberIds = new[] { id['D'], id['P'] } }),
+            R("PATCH /api/conversations/{id:guid}", "DPO", async _ => ($"/api/conversations/{await NewGroup()}", new { title = "Tea" })),
+            R("POST /api/conversations/{id:guid}/members", "DPO", async _ => ($"/api/conversations/{await NewGroup()}/members", new { memberIds = Array.Empty<Guid>() })),
+            R("DELETE /api/conversations/{id:guid}/members/{memberId:guid}", "DPO", async _ => ($"/api/conversations/{await NewGroup()}/members/{id['P']}", null)), // P leaves
+            R("DELETE /api/conversations/{id:guid}/members/{memberId:guid} #someone else", "DO", async c => ($"/api/conversations/{await NewGroup()}/members/{(c is 'O' ? id['D'] : id['O'])}", null)),
+            R("PUT /api/conversations/{id:guid}/members/{memberId:guid}/admin", "DO", async _ => ($"/api/conversations/{await NewGroup()}/members/{id['P']}/admin", new { on = true })),
+            R("PUT /api/conversations/{id:guid}/alerts", inChat, $"/api/conversations/{openChat}/alerts", new { alerts = "Mentions" }), R("PUT /api/conversations/{id:guid}/alerts #team-only", "OJD", $"/api/conversations/{closedChat}/alerts", new { alerts = "Mentions" }),
+            R("GET /api/conversations/{id:guid}/pins", inChat, $"/api/conversations/{openChat}/pins"), R("GET /api/conversations/{id:guid}/pins #team-only", "OJD", $"/api/conversations/{closedChat}/pins"),
+            R("PUT /api/messages/{id:guid}/pin", inChat, async _ => ($"/api/messages/{await Unpinned(openChat)}/pin", null)), R("PUT /api/messages/{id:guid}/pin #team-only", "OJD", async _ => ($"/api/messages/{await Unpinned(closedChat)}/pin", null)),
+            R("DELETE /api/messages/{id:guid}/pin", inChat, async _ => ($"/api/messages/{await NewMessage(openChat, 'D')}/pin", null)), R("DELETE /api/messages/{id:guid}/pin #team-only", "OJD", async _ => ($"/api/messages/{await NewMessage(closedChat, 'D')}/pin", null)),
+            R("PUT /api/messages/{id:guid}/task", inChat, async c => ($"/api/messages/{await NewMessage(openChat, 'D')}/task", new { taskId = await NewTask(open, c) })),
+            R("PUT /api/messages/{id:guid}/task #team-only", "OJD", async c => ($"/api/messages/{await NewMessage(closedChat, 'D')}/task", new { taskId = await NewTask(closed, c) })),
+            R("POST /api/messages/search", Everyone, body: new { q = "hello" }),
             // Who is here, and what reaches you
             R("GET /api/presence", Everyone), R("PUT /api/presence/mode", Everyone, body: new { mode = "Auto" }), R("PUT /api/presence/status", Everyone, body: new { emoji = "", text = "" }),
             R("PUT /api/presence/share", Everyone, body: new { on = true }), R("POST /api/presence/call", Everyone, body: new { on = false }),

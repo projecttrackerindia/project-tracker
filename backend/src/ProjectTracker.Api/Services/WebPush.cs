@@ -76,7 +76,7 @@ public sealed class LiveChanges(AlertQueue queue, IPresence presence) : SaveChan
         foreach (var x in e.Context!.ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList())
             switch (x.Entity)
             {
-                case Notification n when x.State == EntityState.Added:
+                case Notification n when x.State == EntityState.Added || x.State == EntityState.Modified && x.Property(nameof(Notification.CreatedAt)).IsModified: // brought to the top again: a chat has one line
                     var group = AlertRules.Group(n.Kind, n.Title);
                     // Switched off in the app: kept in the list, but already read.
                     if ((await presence.FactsAsync(n.WorkspaceId, ct)).Alerts.GetValueOrDefault(n.RecipientMemberId) is { } a && AlertRules.Has(a.AppOff, group)) n.ReadAt ??= DateTimeOffset.UtcNow;
