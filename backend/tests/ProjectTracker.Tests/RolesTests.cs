@@ -176,7 +176,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("GET /api/leave/rules", Everyone), R("PUT /api/leave/rules", Admins, body: new { on = false, yearStartMonth = 1 }), R("POST /api/leave/adjust", Admins, body: new { memberId = id['D'], kind = "Paid", days = 1, note = "x" }),
             R("GET /api/leave/balances", Everyone), R("GET /api/leave/balances #of someone", line, $"/api/leave/balances?memberId={id['D']}"), R("GET /api/leave/team", Everyone),
             R("GET /api/leave/export.csv", Admins, $"/api/leave/export.csv?from={Week:yyyy-MM-dd}&to={Today:yyyy-MM-dd}"),
-            R("POST /api/leave #for someone else", Admins, _ => Task.FromResult<(string, object?)>(("/api/leave", new { type = "Leave", startDate = Today.AddDays(400 + 7 * ++n), endDate = Today.AddDays(400 + 7 * n), onBehalfOf = id['P'] }))),
+            R("POST /api/leave #for someone else", Admins, async _ => ("/api/leave", new { type = "Leave", startDate = Today.AddDays(400), endDate = Today.AddDays(400), onBehalfOf = await NewPerson() })),
             // Chats, files, calls
             R("GET /api/conversations", Everyone),
             R("POST /api/conversations/direct", Everyone, body: new { memberId = id['D'] }),

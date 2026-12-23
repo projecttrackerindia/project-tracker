@@ -5,7 +5,7 @@ test('leave is counted: rules, asking, approving and days by hand', async ({ pag
   const t = await seedTeam('allowance')
   await signInUI(page, t.emails.owner, undefined, '/settings/leave')
   await page.getByRole('switch', { name: 'Count leave against allowances' }).click()
-  await page.getByRole('checkbox', { name: 'Paid leave' }).check()
+  await page.getByRole('checkbox', { name: 'Paid leave', exact: true }).check()
   await page.getByLabel('Days a year').fill('2')
   await page.getByRole('checkbox', { name: 'Comp-off' }).check()
   await page.getByRole('button', { name: 'Save', exact: true }).click()
