@@ -23,7 +23,6 @@ const inkOn = (hex: string) => { const n = parseInt(hex.slice(1), 16) || 0xccccc
 export default function Projects() {
   const [params, setParams] = useSearchParams()
   const { me } = useAuth()
-  const create = useCreate()
   const { data, error, reload } = useData<Project[]>('/projects')
   const show = (['mine', 'late', 'archived'].find(x => x === params.get('show')) ?? 'all') as Show
   const archived = useData<Project[]>(show === 'archived' ? '/projects?archived=true' : null)
@@ -45,8 +44,7 @@ export default function Projects() {
   const failed = show === 'archived' ? archived.error : error
 
   return (
-    <Page eyebrow="Workspace" title="Projects" subtitle={data ? `${data.length} active · ${late} late` : '\u00a0'}
-      actions={can(me, 'projects.create') && <button type="button" className="btn light" onClick={create.project}><Icon name="plus" />New project</button>}>
+    <Page eyebrow="Workspace" title="Projects" subtitle={data ? `${data.length} active · ${late} late` : '\u00a0'}>
       <div className="proj-bar">
         <label className="find"><Icon name="search" size={16} /><input value={q} onChange={e => search(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
           {q && <button type="button" aria-label="Clear search" onClick={() => search('')}><Icon name="x" size={14} /></button>}</label>

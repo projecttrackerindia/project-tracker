@@ -7,6 +7,7 @@ export interface Me {
   workspaceName: string; avatarColor: string; themeOptOut: boolean; isPlatformAdmin: boolean
   /** What the role allows in this workspace (names in the server's Permissions.cs). */ can: string[]
   /** Someone reports to them, or they stand in for a manager today. */ managesPeople: boolean; /** Who can allow more. */ ask: string | null
+  /** The workspace's one clock: what "today", weeks and deadlines mean. */ timeZone?: string
 }
 export interface WorkspaceChoice { id: string; name: string; role: Role }
 export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[]; /** Set once: what to congratulate this person on. */ welcome?: 'created' | 'joined' | null }

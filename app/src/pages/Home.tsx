@@ -27,8 +27,7 @@ export default function Home() {
   const lead = runsTeam(me), starts = can(me, 'projects.create')
 
   const actions = <>
-    {lead && can(me, 'tasks.create') ? <button className="btn light" onClick={() => create.task()}><Icon name="plus" />New task</button>
-      : <button className="btn light" onClick={() => create.time()}><Icon name="clock" />Log time</button>}
+    <button className="btn light" onClick={() => create.time()}><Icon name="clock" />Log time</button>
     {assistant ? <Link to="/assistant?do=day" state={{ go: true }} className="btn on-dark-ghost"><Icon name="sun" />Start my day</Link>
       : <Link to="/my-work" className="btn on-dark-ghost">My work</Link>}
   </>

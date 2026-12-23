@@ -13,7 +13,7 @@ public record WorkspaceChoice(Guid Id, string Name, string Role);
 public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces, string? Welcome = null);
 public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
     string WorkspaceName, string AvatarColor, bool ThemeOptOut, bool IsPlatformAdmin,
-    string[] Can, bool ManagesPeople, string? Ask);
+    string[] Can, bool ManagesPeople, string? Ask, string TimeZone);
 
 public static class AuthEndpoints
 {
@@ -192,7 +192,7 @@ public static class AuthEndpoints
     public static async Task<MeResponse> ToMeAsync(AppDbContext db, User u, Member m, Workspace ws, bool platformAdmin, CancellationToken ct) =>
         new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut, platformAdmin,
             Services.Perm.For(ws, m.Role), m.Role != MemberRole.Guest && (m.StandsInFor.Count > 0 || await db.Members.AnyAsync(x => x.ReportsToMemberId == m.Id && x.Status != MemberStatus.Removed, ct)),
-            m.Role == MemberRole.Owner ? null : await db.Members.Where(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active).OrderBy(x => x.CreatedAt).Select(x => x.User!.Name).FirstOrDefaultAsync(ct));
+            m.Role == MemberRole.Owner ? null : await db.Members.Where(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active).OrderBy(x => x.CreatedAt).Select(x => x.User!.Name).FirstOrDefaultAsync(ct), WorkCalendar.Zone(ws).Id);
 
     private static async Task<SessionResponse> IssueSessionAsync(HttpContext http, AppDbContext db, TokenService tokens,
         AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null, string? welcome = null)

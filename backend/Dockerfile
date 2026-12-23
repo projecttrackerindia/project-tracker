@@ -12,6 +12,8 @@ COPY src/ProjectTracker.Api/ProjectTracker.Api.csproj src/ProjectTracker.Api/
 RUN dotnet restore src/ProjectTracker.Api/ProjectTracker.Api.csproj
 COPY src/ src/
 RUN dotnet publish src/ProjectTracker.Api/ProjectTracker.Api.csproj -c Release -o /out --no-restore /p:UseAppHost=false
+# The small final image has no time zone list, and without it every "today" would silently be UTC.
+RUN test -e /usr/share/zoneinfo/Asia/Kolkata
 
 # ---------- Migrations bundle ----------
 # A self-contained executable that applies pending EF Core migrations and exits. Deploys run it before
@@ -39,6 +41,7 @@ ENTRYPOINT ["./efbundle"]
 # (see infra/terraform/run.tf); there is no shell here for a Docker HEALTHCHECK command.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled@sha256:b0d2fb5222beaf8dd6501192a8cafbef42a04fcfcc72602ecd4c4e756aacc2fb AS api
 WORKDIR /app
+COPY --from=build /usr/share/zoneinfo /usr/share/zoneinfo
 COPY --from=build /out .
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production \

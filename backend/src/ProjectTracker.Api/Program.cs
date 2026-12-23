@@ -153,6 +153,8 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
+if (WorkCalendar.India.BaseUtcOffset != TimeSpan.FromMinutes(330)) throw new InvalidOperationException("The server's time zone list is missing or wrong.");
+
 // "import-earlier check|run": brings workspaces over from the earlier product's database, then exits. Never starts the web app.
 if (args is ["import-earlier", ..])
 {

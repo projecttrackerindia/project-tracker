@@ -21,9 +21,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceChoice[]>([])
   const [ready, setReady] = useState(false)
 
-  const signedIn = useCallback((s: Session) => { forget(); setToken(s.accessToken); setMe(s.me); setWorkspaces(s.workspaces) }, [])
+  const signedIn = useCallback((s: Session) => { forget(); setToken(s.accessToken); setZone(s.me.timeZone); setMe(s.me); setWorkspaces(s.workspaces) }, [])
   const reloadMe = useCallback(async () => {
-    setMe(await get<Me>('/me'))
+    const m = await get<Me>('/me'); setZone(m.timeZone); setMe(m)
   }, [])
 
   useEffect(() => {
@@ -178,7 +178,12 @@ export const parseDate = (d: string) => { const [y, m, day] = d.slice(0, 10).spl
 export const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 export const addDays = (d: string, n: number) => { const x = parseDate(d); x.setDate(x.getDate() + n); return iso(x) }
 export const weekStartOf = (d: string) => { const x = parseDate(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return iso(x) }
-export const todayIso = () => iso(new Date())
+/* One clock for work: "today", weeks, late and due follow the workspace's time zone, as on the server, wherever the person or their laptop is.
+   Moments (when a message came) and greetings follow the person's own device. */
+let zone = 'Asia/Kolkata'
+export const setZone = (z: string | undefined) => { if (z) zone = z }
+export const todayIso = () => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()) } catch { return iso(new Date()) } }
+export const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 12 ? 'Good morning' : h >= 12 && h < 17 ? 'Good afternoon' : 'Good evening' }
 export const fmtDate = (d: string | null | undefined) => { if (!d) return '—'; const x = parseDate(d); return `${x.getDate()} ${MONTHS[x.getMonth()]}` }
 export const fmtDay = (d: string) => { const x = parseDate(d); return `${DAYS[x.getDay()]}, ${x.getDate()} ${MONTHS[x.getMonth()]}` }
 export const shortDay = (d: string) => DAYS[parseDate(d).getDay()].slice(0, 3)

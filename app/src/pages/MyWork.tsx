@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { patch, post } from '../api'
 import { MonthGrid, Popover } from '../controls'
 import { days, h, num, SHEET_LABEL, SHEET_TONE, useDailyTarget, useSendTimesheet } from '../hours'
-import { addDays, ago, can, dueLabel, firstName, fmtDay, parseDate, shortDay, todayIso, useAction, useAuth, useData, useToast } from '../lib'
+import { addDays, ago, can, dueLabel, firstName, fmtDay, parseDate, shortDay, todayIso, useAction, useAuth, useData, useToast, greeting } from '../lib'
 import { useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { MyWork as MyWorkData, Task, Timer } from '../types'
@@ -33,8 +33,7 @@ export default function MyWork() {
     return [['Today', by(x => x <= today)], ['This week', by(x => x > today && x <= sunday)], ['Later', by(x => x > sunday && x > today)], ['No date', all.filter(t => !t.dueDate)]].filter(g => g[1].length) as [string, Task[]][]
   }, [open, done, d])
 
-  const actions = <><button className="btn light" onClick={() => create.time()}><Icon name="clock" />Log time</button>
-    {can(me, 'tasks.create') && <button className="btn on-dark-ghost" onClick={() => create.task({ assigneeMemberId: me?.memberId })}><Icon name="plus" />New task</button>}</>
+  const actions = <><button className="btn light" onClick={() => create.time()}><Icon name="clock" />Log time</button></>
   if (!d || !open) return <Page title={error ? 'My work' : undefined} actions={actions}>{error ? <ErrorState error={error} retry={reload} /> : <div className="tm-cols top" role="group" aria-busy="true" aria-label="Loading"><div className="skeleton" style={{ height: 460 }} /><div className="skeleton" style={{ height: 460 }} /></div>}</Page>
 
   const tick = (t: Task) => {
@@ -54,7 +53,7 @@ export default function MyWork() {
   const sheet = d.timesheet.status, left = Math.max(0, d.week.expected - d.week.logged)
   const count = open.filter(t => !done[t.id]).length, lateCount = open.filter(t => t.isLate && !done[t.id]).length
   return (
-    <Page eyebrow={fmtDay(d.today)} title={`${d.greeting}, ${firstName(me?.name)}.`}
+    <Page eyebrow={fmtDay(d.today)} title={`${greeting()}, ${firstName(me?.name)}.`}
       subtitle={count ? `${count} open task${count === 1 ? '' : 's'}${lateCount ? `, ${lateCount} late` : ''}.` : 'Nothing is waiting for you right now.'} actions={actions}>
       <div className="tm-cols top">
         <div className="stack tm-side">

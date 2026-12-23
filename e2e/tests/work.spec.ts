@@ -18,7 +18,7 @@ test('create a project and a task from the screens, then work the task', async (
   await expect(page).toHaveURL(/\/tasks\?project=/)
   await expect(page.getByRole('heading', { name: 'Website redesign' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'New task' }).click()
+  await page.getByRole('button', { name: 'Create', exact: true }).click(); await page.getByRole('menuitem', { name: 'Task', exact: true }).click()
   await page.getByLabel('What needs doing?').fill('Pricing page copy')
   await page.getByLabel('Estimate (hours)').fill('4')
   await page.getByRole('dialog').getByRole('radio', { name: 'High' }).click()

@@ -206,7 +206,6 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
   const { me } = useAuth()
   const { on: ai } = useAi()
   const { params } = useTaskFilters(view)
-  const create = useCreate()
   const id = params.get('project')
   const project = id ? projects?.find(p => p.id === id) : undefined
   const missing = !!id && !!projects && !project
@@ -216,8 +215,7 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
     subtitle: id ? <span className="goal">{missing ? '\u00a0' : project ? project.goal || 'No goal written yet' : '\u00a0'}</span>
       : tasks ? `${tasks.open.toLocaleString('en-IN')} open · ${tasks.late.toLocaleString('en-IN')} late` : '\u00a0',
     actions: missing ? undefined : <>
-      {canIn(me, project, 'tasks.create') && <button type="button" className="btn light" onClick={() => create.task({ projectId: id ?? undefined })}><Icon name="plus" />New task</button>}
-      {project && can(me, 'calls.start') && <Link to={`/messages?p=${project.id}&call=1`} onClick={callFromLink} className="btn on-dark-ghost">Call team</Link>}
+      {project && can(me, 'calls.start') && <Link to={`/messages?p=${project.id}&call=1`} onClick={callFromLink} className="btn light">Call team</Link>}
       {project && ai && <span className="hide-phone"><Menu label="AI for this project" className="btn on-dark-ghost" button={<><Icon name="spark" />AI</>} items={[
         { label: 'Risk scout', hint: 'Late, stuck and ownerless work', icon: 'alert', to: `/assistant?do=risks&project=${project.id}` },
         canIn(me, project, 'tasks.create') && { label: 'Plan tasks', hint: 'From a goal', icon: 'folder', to: `/assistant?do=plan&project=${project.id}` },

@@ -7,10 +7,13 @@ namespace ProjectTracker.Api.Services;
 /// <summary>Dates in the workspace's own time zone (India by default).</summary>
 public static class WorkCalendar
 {
+    /// <summary>Asked for at start-up (Program.cs), so a server without a time zone list refuses to start instead of quietly running 5½ hours behind.</summary>
+    public static readonly TimeZoneInfo India = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
+
     public static TimeZoneInfo Zone(Workspace ws)
     {
-        try { return TimeZoneInfo.FindSystemTimeZoneById(ws.TimeZone); }
-        catch (TimeZoneNotFoundException) { return TimeZoneInfo.Utc; }
+        // One clock per workspace: every "today", week, deadline, report and reminder uses it. India when the name isn't known, never UTC.
+        return TimeZoneInfo.TryFindSystemTimeZoneById(ws.TimeZone, out var zone) ? zone : India;
     }
 
     public static DateTimeOffset LocalNow(Workspace ws, TimeProvider clock) =>

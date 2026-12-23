@@ -144,8 +144,7 @@ export default function Calendar() {
 
   return (
     <Page eyebrow={fmtDay(today)} title="Calendar" subtitle={facts ?? 'Tasks, time off and holidays in one place'} actions={<>
-      {adds && <button className="btn light" onClick={() => create.task(project ? { projectId: project } : {})}><Icon name="plus" />New task</button>}
-      <button className="btn on-dark-ghost" onClick={() => create.leave()}>Time off</button>
+      <button className="btn light" onClick={() => create.leave()}><Icon name="leave" />Time off</button>
       <Menu button={<Icon name="more" />} label="More calendar pages" className="icon-btn" items={[{ label: 'Leave & time off', hint: 'Requests and approvals', icon: 'leave', to: '/leave' }, { label: 'Holidays & festivals', hint: 'The list for the year', icon: 'sun', to: '/holidays' }]} /></>}>
       <div className="cal-bar">
         <div className="cal-nav">

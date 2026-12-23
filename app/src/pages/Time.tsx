@@ -40,7 +40,7 @@ export default function Time() {
     <Page eyebrow={tab === 'approve' ? 'Time' : `Week ${weekNumber(weekStart)} · ${weekLabel(weekStart)}`} title={title || undefined} subtitle={subtitle}
       actions={<>
         {timer && <StopButton timer={timer} className="btn light" onStopped={() => { setTimer(null); reload() }} />}
-        <button className={timer ? 'btn on-dark-ghost' : 'btn light'} onClick={() => create.time()}><Icon name="plus" />Log time</button>
+        <button className={timer ? 'btn on-dark-ghost' : 'btn light'} onClick={() => create.time()}><Icon name="clock" />Log time</button>
       </>}>
       <div className={'tm-tools' + (lead ? '' : ' solo')}>
         {lead && <Segmented<Tab> label="Time view" value={tab} onChange={go} options={[{ value: 'mine', label: 'My week' }, { value: 'team', label: 'Team' }, { value: 'approve', label: <>To approve{waiting > 0 && <span className="count">{waiting}</span>}</> }]} />}

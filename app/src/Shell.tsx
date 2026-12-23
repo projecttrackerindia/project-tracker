@@ -5,7 +5,7 @@ import { get } from './api'
 import { useAi } from './ai'
 import { Menu, Popover } from './controls'
 import { DailyArt, useLookName } from './daily'
-import { can, firstName, isGuest, runsTeam, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
+import { can, changed, firstName, greeting, isGuest, runsTeam, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
 import { Bell } from './notify'
 import { useCreate } from './popups'
 import { Face, MyStatus, PresenceDot } from './presence'
@@ -191,7 +191,7 @@ function useNewItems() {
   const loc = useLocation()
   const project = new URLSearchParams(loc.search).get('project') ?? undefined
   return [
-    can(me, 'tasks.create') && { label: 'Task', icon: 'check', onClick: () => create.task({ projectId: project }) },
+    can(me, 'tasks.create') && { label: 'Task', icon: 'check', onClick: () => create.task({ projectId: project, ...(loc.pathname === '/my-work' ? { assigneeMemberId: me?.memberId } : {}) }) },
     can(me, 'projects.create') && { label: 'Project', icon: 'folder', onClick: create.project },
     { label: 'Log time', icon: 'clock', onClick: () => create.time() },
     { label: 'Time off', icon: 'leave', onClick: () => create.leave() },
@@ -245,6 +245,14 @@ function useSteadyScroll() {
     }
     addEventListener('scroll', on, { passive: true })
     return () => { removeEventListener('scroll', on); document.body.style.minHeight = '' }
+  }, [])
+  // A page left open overnight moves to the new day (and from morning to afternoon) by itself.
+  const [, tick] = useState('')
+  useEffect(() => {
+    let was = todayIso() + greeting()
+    const look = () => { const now = todayIso() + greeting(); if (now !== was) { was = now; tick(now); changed() } }
+    const t = setInterval(look, 30000); document.addEventListener('visibilitychange', look)
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', look) }
   }, [])
   useLayoutEffect(() => {
     const from = at.current
