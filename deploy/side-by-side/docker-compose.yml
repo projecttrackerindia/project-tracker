@@ -23,6 +23,12 @@ services:
     image: ${IMAGES}/pt2-app:${TAG}
     tmpfs: ["/tmp"]
     mem_limit: 96m
+  pt2-site: # the public website, started only when it is published (SITE=on)
+    <<: *safe
+    image: ${IMAGES}/pt2-site:${TAG}
+    tmpfs: ["/tmp"]
+    mem_limit: 64m
+    profiles: [site]
   pt2-migrate:
     <<: *safe
     image: ${IMAGES}/pt2-migrate:${TAG}

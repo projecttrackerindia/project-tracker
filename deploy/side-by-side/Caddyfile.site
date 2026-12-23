@@ -1,0 +1,11 @@
+# BEGIN pt2
+__SITE_HOST__ {
+	encode zstd gzip
+	# Links to the earlier site's sign-in pages go to the new app.
+	@signin path /login /login/* /signin /sign-in
+	redir @signin https://__HOST__/sign-in
+	@signup path /register /register/* /signup /sign-up
+	redir @signup https://__HOST__/sign-up
+	reverse_proxy pt2-site:8080
+}
+# END pt2

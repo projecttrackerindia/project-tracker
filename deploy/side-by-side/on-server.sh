@@ -78,18 +78,28 @@ start() {
   local free; free=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo)
   echo "Free memory: ${free} MB"
   [ "$free" -ge 450 ] || [ "${FORCE:-}" = 1 ] || { echo "Too little memory to add the new app safely. Use a larger server (e2-standard-2), or run again with FORCE=1." >&2; exit 1; }
-  docker compose --profile migrate pull -q
+  docker compose --profile migrate --profile site pull -q
   docker compose run --rm pt2-migrate
   docker compose up -d pt2-api pt2-app
+  if [ "${SITE:-}" = on ]; then touch "$NEW/site-on"; elif [ "${SITE:-}" = off ]; then rm -f "$NEW/site-on"; docker compose --profile site stop pt2-site; fi
+  [ ! -e "$NEW/site-on" ] || docker compose --profile site up -d pt2-site
   for _ in $(seq 30); do old exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && { echo "The new app is healthy."; trim pt2- 2; return; }; sleep 3; done
-  docker compose stop; docker compose ps -a
+  docker compose --profile site stop; docker compose ps -a
   echo "The new app did not start, so it was stopped. The current site was not touched. Its log: Logs Explorer, container pt2-pt2-api-1" >&2; exit 1
 }
 
 publish() { # adds (or with "off" removes) our block; the file is rewritten in place because Caddy has this exact file mounted
   cp "$CADDY" "$CADDY.before-pt2"
-  local next; next=$(mktemp); sed '/^# BEGIN pt2$/,/^# END pt2$/d' "$CADDY" > "$next"
+  local next; next=$(mktemp)
+  # Start from the current site's own file: without our blocks, and with its own address back.
+  sed -e '/^# BEGIN pt2$/,/^# END pt2$/d' -e 's/^old\.{\$DOMAIN} { # pt2$/{$DOMAIN} {/' "$CADDY" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$next" # the second sed drops blank lines at the end
   [ "${1:-}" = off ] || { echo; sed "s/__HOST__/$HOST/" "$NEW/Caddyfile.app"; } >> "$next"
+  if [ "${1:-}" != off ] && [ -e "$NEW/site-on" ]; then
+    # The new website takes the main address; the earlier site moves to old.<address>, reachable only if you add that DNS record.
+    grep -q '^{$DOMAIN} {$' "$next" || { echo "Could not find the current site's block in its Caddyfile, so nothing was changed." >&2; exit 1; }
+    sed -i 's/^{\$DOMAIN} {$/old.{$DOMAIN} { # pt2/' "$next"
+    { echo; sed -e "s/__SITE_HOST__/$SITE_HOST/" -e "s/__HOST__/$HOST/g" "$NEW/Caddyfile.site"; } >> "$next"
+  fi
   cat "$next" > "$CADDY"; rm -f "$next"
   # If an earlier release replaced the file, the running Caddy still sees the old copy: hand it the new text directly.
   if old exec -T caddy sh -c 'cat > /tmp/next && caddy validate --adapter caddyfile --config /tmp/next >/tmp/check 2>&1 || { tail -3 /tmp/check; exit 1; }; caddy reload --adapter caddyfile --config /tmp/next' < "$CADDY"; then
@@ -101,5 +111,5 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
 
 case "$1" in
   settings) settings;; extras) extras;; clean) clean;; start) start;; publish) publish;;
-  off) publish off; cd "$NEW" && docker compose stop; echo "The new app is off. Its data is kept.";;
+  off) publish off; cd "$NEW" && docker compose --profile site stop; echo "The new app is off. Its data is kept.";;
 esac

@@ -23,6 +23,10 @@ The current site is not changed. In Google Cloud Shell, as the project owner:
 The server's disk must have 4 GB free; the script stops before touching anything if it doesn't. `./deploy/side-by-side/go-live.sh clean`
 removes old release images that nothing uses (the 3 newest of each stay, and all stay in Google's registry).
 
+**The public website.** `SITE=on ./deploy/side-by-side/go-live.sh` puts the new website on projecttracker.in; sign-in links of the earlier
+site lead to the new app. The earlier site keeps running and its data is untouched, but it is only reachable at old.projecttracker.in, once
+you add that DNS record. `SITE=off` in front of the same command gives the address back.
+
 **Payments.** The script takes the Razorpay key from Secret Manager (`razorpay-key-id`, `razorpay-key-secret`) without printing it. With a
 live key, customers are really charged. `PAYMENTS=off` in front of the command goes live without online payment. Set `GSTIN=…` to add 18%
 GST; without it no GST is charged, because an unregistered business must not collect it. Optional, for instant updates: in the Razorpay

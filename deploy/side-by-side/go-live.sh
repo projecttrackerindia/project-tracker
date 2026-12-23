@@ -9,6 +9,8 @@
 #                                                                          nobody uses, keeping the 3 newest of each
 #   Options, set in front of the command:
 #     ADMINS=a@x.in,b@x.in   who may open the owner admin panel (default support@projecttracker.in)
+#     SITE=on | SITE=off     put the new public website on projecttracker.in, or give that address back to the earlier site
+#                            (remembered; without it nothing changes there)
 #     PAYMENTS=off           go live without online payment (default: the Razorpay key in Secret Manager)
 #     AI=off                 go live without the assistant (default: the Claude key in Secret Manager)
 #     GSTIN=...              your GST number. Only then is 18% GST added to prices.
@@ -17,17 +19,17 @@ cd "$(dirname "$0")"
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
 [ -n "$PROJECT_ID" ] && [ "$PROJECT_ID" != "(unset)" ] || { echo "Set PROJECT_ID first, e.g. PROJECT_ID=my-project $0" >&2; exit 1; }
 REGION=asia-south1; ZONE=asia-south1-a; VM=pt-app; SQL=pt-db
-HOST="${HOST:-app.projecttracker.in}"
+HOST="${HOST:-app.projecttracker.in}"; SITE_HOST=projecttracker.in
 IMAGES="$REGION-docker.pkg.dev/$PROJECT_ID/pt"; BUCKET="$PROJECT_ID-pt2-files"
 SA="pt-app@$PROJECT_ID.iam.gserviceaccount.com"
 KMS_KEY="projects/$PROJECT_ID/locations/$REGION/keyRings/projecttracker/cryptoKeys/pt2-workspaces"
 TAG=$(git rev-parse --short HEAD)
 G=(gcloud --project "$PROJECT_ID" --quiet)
-server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' bash /opt/pt2/on-server.sh $1"; }
+server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' SITE='${SITE:-}' SITE_HOST='$SITE_HOST' bash /opt/pt2/on-server.sh $1"; }
 
 upload() {
-  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml Caddyfile.app on-server.sh "$VM":/tmp/
-  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml Caddyfile.app on-server.sh /opt/pt2/'
+  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml Caddyfile.app Caddyfile.site on-server.sh "$VM":/tmp/
+  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml Caddyfile.app Caddyfile.site on-server.sh /opt/pt2/'
 }
 if [ "${1:-}" = off ]; then server off; exit 0; fi
 if [ "${1:-}" = clean ]; then upload; server clean; exit 0; fi
@@ -55,11 +57,11 @@ fi
 "${G[@]}" storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAccount:$SA" --role roles/storage.objectUser >/dev/null
 
 echo "== 3/6 Building version $TAG (about 5 minutes the first time)"
-build() { # <image> <target or -> <folder>. Built inside Google Cloud: Cloud Shell's own connection is often too slow or refuses uploads.
+build() { # <image> <target or -> <folder> [NAME=value for the build ...]. Built inside Google Cloud: Cloud Shell's own connection is often too slow or refuses uploads.
   local image="$IMAGES/$1:$TAG" config try
   if "${G[@]}" artifacts docker images describe "$image" >/dev/null 2>&1; then echo "$1 is already built."; return; fi
   config=$(mktemp --suffix=.json)
-  python3 -c 'import json,sys; i,t=sys.argv[1:]; json.dump({"steps":[{"name":"gcr.io/cloud-builders/docker","env":["DOCKER_BUILDKIT=1"],"args":["build","-t",i]+(["--target",t] if t!="-" else [])+["."]}],"images":[i]},sys.stdout)' "$image" "$2" > "$config"
+  python3 -c 'import json,sys; i,t,*a=sys.argv[1:]; json.dump({"steps":[{"name":"gcr.io/cloud-builders/docker","env":["DOCKER_BUILDKIT=1"],"args":["build","-t",i]+(["--target",t] if t!="-" else [])+[x for v in a for x in ("--build-arg",v)]+["."]}],"images":[i]},sys.stdout)' "$image" "$2" "${@:4}" > "$config"
   for try in 1 2 3; do
     "${G[@]}" builds submit "$3" --config "$config" --region "$REGION" && { rm -f "$config"; return; }
     echo "Building $1 failed (try $try)"; sleep 10
@@ -69,6 +71,7 @@ build() { # <image> <target or -> <folder>. Built inside Google Cloud: Cloud She
 build pt2-api api ../../backend
 build pt2-migrate migrate ../../backend
 build pt2-app - ../../app
+build pt2-site - ../../website "NEXT_PUBLIC_APP_URL=https://$HOST" "NEXT_PUBLIC_SITE_URL=https://$SITE_HOST"
 
 echo "== 4/6 Settings (email is taken from the current site; keys are made on the server and never shown)"
 upload
