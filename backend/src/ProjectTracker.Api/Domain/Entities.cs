@@ -17,8 +17,6 @@ public enum LeaveType { Leave = 0, Sick = 1, HalfDay = 2, WorkFromHome = 3 }
 public enum LeaveStatus { Pending = 0, Approved = 1, Declined = 2, Cancelled = 3 }
 public enum ConversationKind { Project = 0, Direct = 1 }
 public enum ReportAudience { Everyone = 0, LeadsOnly = 1 }
-/// <summary>Whether programs, installers and scripts that run on a double-click can be shared.</summary>
-public enum ProgramFiles { NotAllowed = 0, LockedZipOnly = 1, Warn = 2 }
 /// <summary>Where a file is on its way from the sender to everyone else. Zero is Ready, so files from before the checks stay readable.</summary>
 public enum FileState { Ready = 0, Uploading = 1, Checking = 2, Careful = 3, Blocked = 4 }
 
