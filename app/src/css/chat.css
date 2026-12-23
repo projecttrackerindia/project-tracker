@@ -109,7 +109,7 @@ button.pane-who { flex: 0 1 auto; margin-right: auto; cursor: pointer; } button.
 .msg:hover .msg-tools, .msg.open .msg-tools { opacity: 1; pointer-events: auto; }
 .msg-tools button { width: 34px; height: 32px; border: 0; border-radius: 10px; background: none; color: #444; display: grid; place-items: center; cursor: pointer; }
 .msg-tools button:hover, .msg-tools [aria-expanded='true'] { background: var(--sand); color: var(--ink); }
-@media (hover: none) { .msg-tools { display: none; } .msgs .msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } .msgs .msg:hover { background: none; } .msgs .msg.open { background: #f7f7f4; } .msg:hover .msg-time { opacity: 0; } }
+@media (hover: none) { .msg-tools { display: none; } .msgs .msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } .msgs .msg:hover { background: none; } .msgs .msg.open { background: #f7f7f4; } .msg-time { display: none; } }
 
 .react-pick { padding: 4px; }
 .react-pick .quick { display: flex; justify-content: space-between; padding: 0; box-shadow: none; }

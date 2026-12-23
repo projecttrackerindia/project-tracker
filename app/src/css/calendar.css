@@ -34,7 +34,7 @@
 .cal-cell.cal-drop { background: #ece6ff; }
 .cal-num { display: grid; place-items: center; min-width: 26px; height: 26px; line-height: 26px; border-radius: 999px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .cal-mon { line-height: 26px; font-weight: 600; margin-left: -6px; }
-.cal-cell.out { color: #767670; }
+.cal-cell.out { color: #6b6b66; }
 .cal-cell[aria-current] .cal-num { background: var(--ink); color: #fff; font-weight: 700; }
 .cal-lanes { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: var(--lane); pointer-events: none; }
 .cal-week-row > .cal-lanes { position: absolute; inset: var(--top) 0 0; grid-template-rows: repeat(var(--slots), var(--lane)); z-index: 2; }
@@ -245,3 +245,6 @@
 }
 @media (max-width: 420px) { .cal-title { gap: 4px; } .cal-title h2 { font-size: 20px; } }
 @media (max-width: 380px) { .cal-title h2 { font-size: 18px; } .cal-title svg { display: none; } .cal-tools .segmented button { padding: 0 6px; } }
+
+/* Phones list the months one under another: show them once, complete, instead of growing row by row. */
+@media (max-width: 760px) { .hol-year[aria-busy='true'] { min-height: 760px; } .hol-year[aria-busy='true'] .hol-month { visibility: hidden; } }

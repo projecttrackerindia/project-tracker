@@ -56,8 +56,9 @@ public static partial class PeopleEndpoints
         await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
 
     /// <summary>True when the text has @ and the person's first name. Used by chat and task comments.</summary>
-    internal static bool Mentions(string text, string name) =>
-        name.Split(' ')[0] is { Length: > 0 } first && text.Contains("@" + first, StringComparison.OrdinalIgnoreCase);
+    public static bool Mentions(string text, string name) =>
+        name.Split(' ')[0] is { Length: > 0 } first
+        && System.Text.RegularExpressions.Regex.IsMatch(text, "@" + System.Text.RegularExpressions.Regex.Escape(first) + @"(?!\w)", System.Text.RegularExpressions.RegexOptions.IgnoreCase); // @Priyanka isn't Priya
 
     public static decimal WorkingDays(Workspace ws, LeaveRequest l, IEnumerable<Holiday> holidays, Guid? officeId)
     {

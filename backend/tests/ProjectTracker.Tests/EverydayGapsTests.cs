@@ -204,3 +204,13 @@ public sealed class EverydayGapsTests(ApiFactory factory) : IClassFixture<ApiFac
         Assert.Empty(await Notes(team.OtherId, "timesheet-reminder"));
     }
 }
+
+public class MentionTests
+{
+    [Theory]
+    [InlineData("Hi @Priya, see this", true)]
+    [InlineData("thanks @priya", true)]
+    [InlineData("@Priyanka can you look?", false)]
+    [InlineData("Priya without the sign", false)]
+    public void Only_the_person_named_is_told(string text, bool told) => Assert.Equal(told, ProjectTracker.Api.Features.PeopleEndpoints.Mentions(text, "Priya Nair"));
+}
