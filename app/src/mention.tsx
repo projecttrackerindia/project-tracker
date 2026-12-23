@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject, type TextareaHTMLAttributes } from 'react'
+import { flushSync } from 'react-dom'
 import { useAuth, useDirectory } from './lib'
 import { Face } from './presence'
 import type { Member } from './types'
@@ -55,9 +56,9 @@ export function MentionBox({ value, onChange, people, mentionIds, everyone, boxR
   const pick = (x: { id: string; name: string }) => {
     const b = box.current; if (!b || !open) return
     const end = open.from + x.name.length + 2, after = value.slice(open.from + 1 + open.q.length).replace(/^ /, '')
-    tell(value.slice(0, open.from) + '@' + x.name + ' ' + after, x.id)
-    setOpen(null)
-    requestAnimationFrame(() => { b.focus({ preventScroll: true }); b.setSelectionRange(end, end) })
+    // At once, not a frame later: a letter typed in between would land at the end of the text.
+    flushSync(() => { tell(value.slice(0, open.from) + '@' + x.name + ' ' + after, x.id); setOpen(null) })
+    b.focus({ preventScroll: true }); b.setSelectionRange(end, end)
   }
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (on && !e.nativeEvent.isComposing) {

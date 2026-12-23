@@ -68,6 +68,12 @@ test('mentions from the list, answers with a quote, pins and drafts', async ({ p
   await expect(box).toHaveValue('Look @Meera Iyer and @Arjun Singh '); await page.keyboard.type('please'); await page.keyboard.press('Enter')
   await expect(other.locator('.msg.tome .at-name.me')).toHaveText('@Arjun Singh'); await expect(other.locator('.msg .at-name')).toHaveCount(2)
 
+  // A name picked in the middle of a text: the caret is behind it at once, so a letter typed quickly lands there.
+  await box.fill('Ask  today'); await box.evaluate((b: HTMLTextAreaElement) => b.setSelectionRange(4, 4)); await page.keyboard.type('@arj')
+  const option = page.getByRole('option', { name: /Arjun Singh/ }); await expect(option).toBeVisible()
+  expect(await option.evaluate(o => { (o as HTMLElement).click(); return document.querySelector<HTMLTextAreaElement>('.composer-wrap textarea')!.selectionStart })).toBe('Ask @Arjun Singh '.length)
+  await expect(box).toHaveValue('Ask @Arjun Singh today'); await box.fill('')
+
   // Answering: the quote stands over the box, goes along, and leads back.
   const row = other.locator('.msg', { hasText: 'please' })
   await row.hover(); await row.getByRole('button', { name: 'Reply', exact: true }).click()

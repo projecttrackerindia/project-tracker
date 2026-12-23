@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 import { inspectFile } from '../files/inspect'
 import { PickFiles, programsOf, UpRows, useDrop, useSpace } from '../files/parts'
 import { useHome, useReturned } from '../files/store'
@@ -75,8 +76,8 @@ export function Composer({ onSend, onTyping, placeholder, place, dropRef, keep, 
   }
   const insert = (e: string) => {
     const at = box.current?.selectionStart ?? text.length
-    setText(t => (t.slice(0, at) + e + t.slice(at)).slice(0, MAX_TEXT))
-    requestAnimationFrame(() => box.current?.setSelectionRange(at + e.length, at + e.length))
+    flushSync(() => setText(t => (t.slice(0, at) + e + t.slice(at)).slice(0, MAX_TEXT))) // so that the caret is right before the next letter
+    box.current?.setSelectionRange(at + e.length, at + e.length)
   }
   const secret = findSecret(text), found = detect(text)
   const hint = dismissed === text ? null : secret ? 'secret' : found ? 'code' : null
