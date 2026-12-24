@@ -273,6 +273,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("PUT /api/presence/{id:guid}/watch #someone a guest doesn't work with", Staff, async _ => ($"/api/presence/{await NewPerson()}/watch", new { on = false })),
             R("PUT /api/work-hours", Admins, body: new { start = "09:30", end = "18:30" }),
             R("GET /api/alerts", Everyone), R("PUT /api/alerts", Everyone, body: new { quiet = "Never", quietFrom = "19:00", quietTo = "09:00", callsThrough = false, mentionsThrough = false, appOff = Array.Empty<string>(), desktopOff = Array.Empty<string>() }),
+            R("GET /api/push/phone", Everyone), R("POST /api/push/phone", Everyone, body: new { token = "", key = "", device = "x" }),
             R("GET /api/push/key", Everyone), R("POST /api/push", Everyone, body: new { endpoint = "https://example.test", p256dh = "", auth = "", device = "x" }),
             R("DELETE /api/push/{device}", Everyone, "/api/push/none"), R("POST /api/push/test", Everyone, body: new { device = "none" }),
             // Yourself

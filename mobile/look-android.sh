@@ -14,7 +14,7 @@ adb shell cmd connectivity airplane-mode disable; sleep 30; shot 3-back-online
 adb shell pidof $APP
 adb logcat -d -t 2000 | grep -iE "capacitor|AndroidRuntime" | tail -40 > shots/log.txt || true
 # Notifications, made by the app's own code (native/device), without Google.
-(cd android && ./gradlew --no-daemon -q assembleDebug assembleDebugAndroidTest)
+(cd android && ./gradlew --no-daemon -q :app:assembleDebug :app:assembleDebugAndroidTest)
 adb uninstall $APP >/dev/null; adb install android/app/build/outputs/apk/debug/app-debug.apk; adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS
 adb shell am instrument -w $APP.test/androidx.test.runner.AndroidJUnitRunner | tee shots/device-test.txt; grep -q '^OK' shots/device-test.txt
