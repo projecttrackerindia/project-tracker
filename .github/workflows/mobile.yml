@@ -36,6 +36,7 @@ jobs:
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -1):$PATH"
           ls -l /dev/kvm && sudo chmod 666 /dev/kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           IMAGE="system-images;android-36;google_apis;x86_64"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install platform-tools emulator "$IMAGE" >/dev/null

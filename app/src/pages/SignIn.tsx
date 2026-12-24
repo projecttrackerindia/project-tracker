@@ -1,3 +1,4 @@
+import { inApp } from '../phone'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { DailyArt } from '../daily'
@@ -122,8 +123,8 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
               <div><h2>{mode === 'signin' ? (invited ? 'Join your team' : 'Welcome back') : 'Start free'}</h2>
                 <p className="muted">We'll email you a 6-digit code to {mode === 'signin' ? (invited ? 'join' : 'sign in') : 'create your account'}.</p></div>
               {error && <p className="auth-error" role="alert"><Icon name="alert" size={17} />{error}</p>}
-              {mode === 'signup' && <Field label="Your name">{id => <input id={id} className="input" value={name} onChange={e => setName(e.target.value)} autoComplete="name" required autoFocus />}</Field>}
-              <Field label="Work email">{id => <input id={id} className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required autoFocus={mode === 'signin'} placeholder="you@company.in" />}</Field>
+              {mode === 'signup' && <Field label="Your name">{id => <input id={id} className="input" value={name} onChange={e => setName(e.target.value)} autoComplete="name" required autoFocus={!inApp()} />}</Field>}
+              <Field label="Work email">{id => <input id={id} className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" required autoFocus={mode === 'signin' && !inApp()} placeholder="you@company.in" />}</Field>
               {mode === 'signup' && <Field label="Team or company name" hint="You can change this later.">{id => <input id={id} className="input" value={team} onChange={e => setTeam(e.target.value)} autoComplete="organization" required />}</Field>}
               {mode === 'signup' && <label className="check auth-terms"><input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} />
                 <span>I agree to the <Link to="/legal/terms" target="_blank">Terms</Link> and <Link to="/legal/privacy" target="_blank">Privacy policy</Link>. My team's data is stored in India and is never sold.</span></label>}
