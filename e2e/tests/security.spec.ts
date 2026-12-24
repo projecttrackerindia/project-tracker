@@ -11,11 +11,17 @@ function appCode(key: string, ahead = 0) {
   const mac = createHmac('sha1', secret).update(step).digest()
   return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, '0')
 }
+/** On a computer and on a phone: readable for everybody, and nothing sticks out at the side. */
 const looksRight = async (page: Page, name: string) => {
-  await page.screenshot({ path: test.info().outputPath(name + '.png') })
-  const bad = (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()).violations
-  expect(bad.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(', ')}`)).toEqual([])
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expect(page.locator('.skeleton')).toHaveCount(0)
+  for (const [size, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.screenshot({ path: test.info().outputPath(`${name}-${size}.png`) })
+    const bad = (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()).violations
+    expect(bad.map(v => `${v.id}: ${v.nodes.map(n => n.target).join(', ')}`), `${name} ${size}`).toEqual([])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} ${size}`).toBe(true)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
 }
 async function setUp(page: Page, email: string) {
   await page.getByRole('button', { name: 'Set it up' }).click()
@@ -91,7 +97,7 @@ test('an owner sets the rules, and people without a second step are asked for it
   await page.getByRole('option', { name: 'Everyone' }).click()
   await expect(page.getByText('1 person has to set it up. They get 7 days.')).toBeVisible()
   await looksRight(page, 'rules')
-  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page.getByText('Saved.')).toBeVisible()
   await page.goto('/')
   await expect(page.getByText('Rules asks for a second step when you sign in.', { exact: false })).toBeVisible()
