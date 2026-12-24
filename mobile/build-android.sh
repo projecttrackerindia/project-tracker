@@ -14,7 +14,7 @@ for s in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do d="$RES/mipmap-${s%
 done
 find $RES -name splash.png | while read -r f; do convert icons/splash.png -resize "$(identify -format '%wx%h^' "$f")" -gravity center -extent "$(identify -format '%wx%h' "$f")" "$f"; done
 sed -i "s/versionCode [0-9]*/versionCode ${APP_VERSION_CODE:-1}/; s/versionName \"[^\"]*\"/versionName \"${APP_VERSION:-1.0.0}\"/" android/app/build.gradle
-(cd android && ./gradlew --no-daemon -q assembleRelease bundleRelease)
+(cd android && ./gradlew --no-daemon -q testReleaseUnitTest assembleRelease bundleRelease)
 BT="$(ls -d "${ANDROID_HOME:?}"/build-tools/* | sort -V | tail -1)"; OUT=android/app/build/outputs
 if [ -n "${ANDROID_KEYSTORE:-}" ]; then KS="$ANDROID_KEYSTORE"; ALIAS="${ANDROID_KEY_ALIAS:?}"; KIND=store
 else

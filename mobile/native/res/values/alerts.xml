@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alerts_messages">Messages</string>
+    <string name="alerts_mentions">Mentions and comments</string>
+    <string name="alerts_calls">Calls</string>
+    <string name="alerts_tasks">Tasks</string>
+    <string name="alerts_time">Hours and timesheets</string>
+    <string name="alerts_leave">Leave</string>
+    <string name="alerts_other">Everything else</string>
+    <string name="alerts_new">Something new in Project Tracker</string>
+</resources>

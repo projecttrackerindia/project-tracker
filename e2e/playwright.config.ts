@@ -44,6 +44,7 @@ export default defineConfig({
         Auth__RateLimitPerMinute: '10000', Auth__SessionRateLimitPerMinute: '10000', Auth__CodesPerWindow: '10000', Platform__Admins: 'boss@e2e.test',
         // The assistant talks to tests/fake-claude.mjs, never to the real API.
         Google__ClientId: 'test', Google__ClientSecret: 'test', Google__AuthBase: 'http://localhost:5083', Google__TokenBase: 'http://localhost:5083', Google__MeetBase: 'http://localhost:5083', // tests/fake-google.mjs
+        Push__Project: 'test', Push__AppId: '1:2:android:3', Push__ApiKey: 'k', Push__Sender: '2', Push__Url: 'http://localhost:5083', Files__MetadataUrl: 'http://localhost:5083', // notifications for the Android app
         Ai__AnthropicApiKey: 'test-key', Ai__BaseUrl: 'http://localhost:5082', RateLimits__RequestsPerMinute: '20000', RateLimits__AiPerMinute: '1000', RateLimits__HeavyPerMinute: '1000', RateLimits__ChatPerMinute: '2000',
       },
     },

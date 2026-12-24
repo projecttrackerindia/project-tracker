@@ -5,7 +5,7 @@ import { del, get, post } from './api'
 import { Popover } from './controls'
 import { ago, beforeSignOut, useData, useToast } from './lib'
 import { deviceId } from './presence'
-import { inApp } from './phone'
+import { inApp, phoneAlerts } from './phone'
 import type { Notification as Note } from './types'
 import { Icon } from './ui'
 
@@ -66,8 +66,16 @@ function chime(a: Alert) {
 
 /* ---------------- Desktop ---------------- */
 export type Permission = 'unsupported' | 'install' | 'default' | 'granted' | 'denied'
+/** In the phone app: asked from the phone itself, and only when the server can send to it. */
+let phoneMay: Permission = 'unsupported'
+async function askPhone() {
+  const phone = phoneAlerts(); if (!phone) return
+  const [{ permission }, { on }] = await Promise.all([phone.state(), get<{ on: boolean }>('/push/phone')])
+  phoneMay = on ? permission : 'unsupported'
+  dispatchEvent(new Event('pt:permission'))
+}
 export function permission(): Permission {
-  if (inApp()) return 'unsupported' // the phone app has its own way, see mobile/README.md
+  if (inApp()) return phoneMay
   if ('Notification' in window && 'serviceWorker' in navigator) return Notification.permission
   // iPhones and iPads allow notifications only for an app on the Home Screen.
   return /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches ? 'install' : 'unsupported'
@@ -82,6 +90,8 @@ const raw = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/
 
 /** Lets the server reach this browser while the app is closed. Without it, notifications still work while a tab is open. */
 async function subscribe() {
+  const phone = phoneAlerts()
+  if (phone) { await post('/push/phone', { ...await phone.register(await get<object>('/push/phone')), device: deviceId() }); return }
   const reg = await worker()
   if (!reg.pushManager) return
   const { key } = await get<{ key: string }>('/push/key'), want = raw(key)
@@ -95,12 +105,20 @@ async function subscribe() {
 async function forget() {
   if (permission() !== 'granted') return
   await del(`/push/${deviceId()}`)
+  if (inApp()) { await phoneAlerts()?.forget(); return }
   await (await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription())?.unsubscribe()
 }
 beforeSignOut.push(forget)
 
 /** Asks the browser. Call it only from a press. */
 export async function turnOn(): Promise<Permission> {
+  const phone = phoneAlerts()
+  if (phone) {
+    phoneMay = (await phone.ask()).permission
+    dispatchEvent(new Event('pt:permission'))
+    if (phoneMay === 'granted') { setHere({ desktop: true }); await subscribe() }
+    return phoneMay
+  }
   if (!('Notification' in window)) return permission()
   const p = await Notification.requestPermission()
   dispatchEvent(new Event('pt:permission'))
@@ -110,14 +128,23 @@ export async function turnOn(): Promise<Permission> {
 export async function turnOff() { setHere({ desktop: false }); await forget().catch(() => {}) }
 
 async function show(n: Alert['note'], silent: boolean) {
-  if (permission() !== 'granted' || !here.desktop) return
+  if (inApp() || permission() !== 'granted' || !here.desktop) return // the phone app shows its own
   const reg = await worker()
   await reg.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, silent, requireInteraction: n.group === 'calls', icon: '/icon-192.png', data: { link: n.link } } as NotificationOptions)
 }
+let heard: () => void = () => {}
 /** shown: it is on the screen. hidden: it came through, but this computer doesn't show it. late: it hasn't come. here: no push in this browser, so only this page showed it. */
 export type Tested = 'shown' | 'hidden' | 'late' | 'here'
 /** Sends one the whole way, server and push service included, and then looks whether it really arrived and is on the screen. */
 export async function test(): Promise<Tested> {
+  const phone = phoneAlerts()
+  if (phone) {
+    const came = new Promise<boolean>(ok => { heard = () => ok(true); setTimeout(() => ok(false), 15000) })
+    const { sent } = await post<{ sent: boolean }>('/push/test', { device: deviceId() }).catch(() => ({ sent: false }))
+    if (!sent) return 'here'
+    if (!await came) return 'late'
+    return (await phone.state()).permission === 'granted' ? 'shown' : 'hidden'
+  }
   const reg = await worker()
   for (const n of await reg.getNotifications({ tag: 'test' })) n.close()
   let came: () => void = () => {}
@@ -154,6 +181,15 @@ const askedAt = () => { try { return Number(localStorage.getItem('pt:asked') ?? 
 /** Suggests desktop notifications at a moment they make sense. Never on opening the app, and rarely twice. */
 export const suggest = () => { if (permission() === 'default' && Date.now() - askedAt() > 45 * 86_400_000) dispatchEvent(new Event('pt:suggest')) }
 
+let hearing: ((link: string) => void) | null = null
+/** A press on a notification, also the one that started the app. The phone is listened to once. */
+function hearPhone(open: (link: string) => void) {
+  const first = !hearing; hearing = open
+  if (!first) return
+  phoneAlerts()?.addListener('open', e => hearing?.(e.link))
+  phoneAlerts()?.addListener('came', () => heard())
+}
+
 /** Mounted once, in the frame around every page. */
 export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes: number; chats: number }) {
   const nav = useNavigate()
@@ -161,6 +197,14 @@ export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes
   const [ask, setAsk] = useState(false)
   const toast = useToast()
   useBadge(notes, chats)
+  const goTo = useRef(nav); goTo.current = nav
+  // In the phone app: what is open in front of the person leaves the phone's list.
+  useEffect(() => {
+    const phone = phoneAlerts(); if (!phone) return
+    const tidy = () => { if (!document.hidden) void phone.clear(loc.pathname === '/notifications' ? {} : { link: loc.pathname + loc.search }).catch(() => {}) }
+    tidy(); document.addEventListener('visibilitychange', tidy)
+    return () => document.removeEventListener('visibilitychange', tidy)
+  }, [loc.pathname, loc.search])
 
   useEffect(() => {
     if (!hub) return
@@ -189,16 +233,17 @@ export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes
     navigator.serviceWorker?.addEventListener('message', open)
     addEventListener('pt:call-answered', hush); addEventListener('pt:suggest', want)
     // Kept fresh on each visit: browsers change these addresses now and then.
-    if (permission() === 'granted' && here.desktop) subscribe().catch(() => {})
+    const fresh = () => { if (permission() === 'granted' && here.desktop) subscribe().catch(() => {}) }
+    if (inApp()) { askPhone().then(fresh).catch(() => {}); hearPhone(link => { if (/^\/(?![/\\])/.test(link)) goTo.current(link) }) } else fresh()
     return () => { hush(); calls?.close(); navigator.serviceWorker?.removeEventListener('message', open); removeEventListener('pt:call-answered', hush); removeEventListener('pt:suggest', want) }
   }, [nav])
 
   // On a phone it would lie over the message box, so it waits until the chat is closed.
   if (!ask || loc.pathname === '/settings/emails' || (matchMedia('(max-width: 760px)').matches && loc.pathname === '/messages')) return null
   const done = () => { setAsk(false); try { localStorage.setItem('pt:asked', String(Date.now())) } catch { /* may ask again next time */ } }
-  return <aside className="ask-card" aria-label="Desktop notifications"><span className="tile-icon lavender"><Icon name="bell" /></span>
-    <span><b>Know when someone needs you</b><small>Get a desktop notification for messages, tasks and calls. Quiet after work hours.</small></span>
-    <span className="ask-do"><button type="button" className="btn small" onClick={async () => { done(); const p = await turnOn(); if (p === 'granted') toast('Desktop notifications are on.'); else if (p === 'denied') toast('Your browser blocked them.', true, { label: 'How to allow', to: '/settings/emails' }) }}>Turn on</button>
+  return <aside className="ask-card" aria-label={inApp() ? 'Notifications' : 'Desktop notifications'}><span className="tile-icon lavender"><Icon name="bell" /></span>
+    <span><b>Know when someone needs you</b><small>Get a {inApp() ? '' : 'desktop '}notification for messages, tasks and calls. Quiet after work hours.</small></span>
+    <span className="ask-do"><button type="button" className="btn small" onClick={async () => { done(); const p = await turnOn(); if (p === 'granted') toast(inApp() ? 'Notifications are on.' : 'Desktop notifications are on.'); else if (p === 'denied') toast(inApp() ? 'Your phone blocked them.' : 'Your browser blocked them.', true, { label: 'How to allow', to: '/settings/emails' }) }}>Turn on</button>
       <button type="button" className="btn small ghost" onClick={done}>Not now</button></span></aside>
 }
 

@@ -135,6 +135,15 @@ secret() { "${G[@]}" secrets versions access latest --secret "$1" 2>/dev/null ||
       if [ "$CODE" = 200 ]; then echo "Assistant: Claude accepts the key. Each workspace still has to turn it on." >&2; else echo "WARNING: Claude refuses the saved key (answer $CODE), so the AI agents can't answer. Save a new one and run claude-key.sh." >&2; fi
     else echo "No ANTHROPIC_API_KEY in Secret Manager: the assistant stays as it was, or hidden if it was never set up." >&2; fi
   fi
+  # Notifications for the Android app, once phone-push.sh has set them up. These four are in every app that uses Firebase and are no secret.
+  FIRE=https://firebase.googleapis.com/v1beta1/projects/$PROJECT_ID/androidApps; AUTH=$(printf 'header = "Authorization: Bearer %s"\n' "$(gcloud auth print-access-token)")
+  APPID=$(printf '%s\n' "$AUTH" | curl -s -K - -H "X-Goog-User-Project: $PROJECT_ID" "$FIRE" | python3 -c "import json,sys; print(next((a['appId'] for a in json.load(sys.stdin).get('apps',[]) if a['packageName']=='in.projecttracker.app'),''))" 2>/dev/null || true)
+  if [ -n "$APPID" ]; then
+    printf '%s\n' "$AUTH" | curl -s -K - -H "X-Goog-User-Project: $PROJECT_ID" "$FIRE/$APPID/config" | python3 -c "
+import base64,json,sys
+c=json.loads(base64.b64decode(json.load(sys.stdin)['configFileContents'])); a=next(x for x in c['client'] if x['client_info']['mobilesdk_app_id']==sys.argv[1])
+print('Push__Project='+c['project_info']['project_id'], 'Push__Sender='+c['project_info']['project_number'], 'Push__AppId='+sys.argv[1], 'Push__ApiKey='+a['api_key'][0]['current_key'], sep='\n')" "$APPID" && echo "Phone notifications: on." >&2
+  else echo "Phone notifications: not set up yet (phone-push.sh)." >&2; fi
 } | server extras
 
 echo "== 5/6 Creating the tables and starting the new app"

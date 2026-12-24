@@ -100,7 +100,7 @@ public sealed class LiveChanges(AlertQueue queue, IPresence presence) : SaveChan
 }
 
 /// <summary>Tells open tabs, and browsers where the app is closed.</summary>
-public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush push, IServiceScopeFactory scopes, IHubContext<ChatHub> hub, TimeProvider clock, ILogger<AlertWorker> log) : BackgroundService
+public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush push, PhonePush phone, IServiceScopeFactory scopes, IHubContext<ChatHub> hub, TimeProvider clock, ILogger<AlertWorker> log) : BackgroundService
 {
     public static string Room(Guid memberId) => "alerts:" + memberId;
 
@@ -133,7 +133,10 @@ public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush pu
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var since = clock.GetUtcNow().AddDays(-30);
         foreach (var d in await db.Set<PushDevice>().AsNoTracking().Where(d => d.MemberId == a.Recipient && d.LastUsedAt > since).ToListAsync(ct))
-            if (!presence.DeviceOpen(a.WorkspaceId, a.Recipient, d.Device) && !await push.SendAsync(d, note, note.tag, group == "calls", ct))
+            // Phones always get it: Android puts an app to sleep without telling us, and the app itself says nothing while it is in front.
+            if (PhonePush.Is(d)
+                ? await phone.SendAsync(d, a.Id, a.Kind, group, title, body, a.Link, note.tag, ct) == PhonePush.Result.Gone
+                : !presence.DeviceOpen(a.WorkspaceId, a.Recipient, d.Device) && !await push.SendAsync(d, note, note.tag, group == "calls", ct))
                 await db.Set<PushDevice>().Where(x => x.Id == d.Id).ExecuteDeleteAsync(ct);
     }
 }
@@ -257,6 +260,7 @@ public static class LiveServices
         s.AddSingleton<Receipts>();
         s.AddHostedService(x => x.GetRequiredService<Receipts>());
         s.AddSingleton<WebPush>();
+        s.AddSingleton<PhonePush>();
         s.AddHostedService<AlertWorker>();
         s.AddHttpClient("push", c => c.Timeout = TimeSpan.FromSeconds(10)).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         s.AddScoped<LiveChanges>();

@@ -1,3 +1,4 @@
+import { createDecipheriv, randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { seedTeam, signInUI } from './helpers'
 
@@ -103,4 +104,48 @@ test('phone app: a download goes to the phone, Back closes and goes back, and no
   await expect(page.getByRole('navigation', { name: 'Main' }).last()).toBeVisible()
   await back()
   await expect.poll(did).toContain('left')
+})
+
+test('phone app: notifications are asked for, arrive sealed, and a press opens the chat', async ({ page }) => {
+  const token = 'e2e' + randomBytes(12).toString('hex'), key = randomBytes(32)
+  await page.addInitScript(([token, key]) => {
+    const w = window as any, hears: Record<string, any> = {}
+    w.may = sessionStorage.may ?? 'default'; w.cleared = []; w.press = (link: string) => hears.open({ link }); w.came = () => hears.came({})
+    const may = async () => ({ permission: w.may })
+    w.Capacitor = { isNativePlatform: () => true, Plugins: { App: { addListener: async () => {} }, Alerts: {
+      state: may, ask: () => { w.may = sessionStorage.may = 'granted'; return may() }, register: async (o: any) => { if (!o.appId || !o.sender) throw new Error('No Firebase'); return { token, key } }, forget: async () => { w.forgot = true },
+      clear: async (o: any) => { w.cleared.push(o.link ?? 'all') }, openSettings: async () => {}, addListener: (e: string, fn: any) => { hears[e] = fn },
+    } } }
+  }, [token, key.toString('base64url')])
+  const t = await seedTeam('phonealerts')
+  const got = async () => (await (await fetch('http://localhost:5083/phones')).json() as any[]).filter(m => m.token === token)
+  const read = (m: any) => { const b = Buffer.from(m.data.e, 'base64url'), d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12)); d.setAAD(Buffer.from('pt-phone-1')); d.setAuthTag(b.subarray(-16)); return JSON.parse(Buffer.concat([d.update(b.subarray(12, -16)), d.final()]).toString()) }
+  await signInUI(page, t.emails.dev)
+  await page.goto('/settings/emails')
+  const row = page.getByRole('switch', { name: /Notifications on this phone/ })
+  await expect(row).not.toBeChecked(); await row.click(); await expect(row).toBeChecked()
+  await expect(page.getByText('Desktop', { exact: true })).toHaveCount(0)
+  await page.getByRole('switch', { name: /Let direct messages and mentions through/ }).click() // tests also run at night and on holidays
+  await page.getByRole('button', { name: 'Send a test' }).click()
+  await expect.poll(async () => (await got()).length).toBe(1); expect(read((await got())[0]).kind).toBe('test')
+  await page.evaluate(() => (window as any).came())
+  await expect(page.getByText('It works. It also reaches you when the app is closed.')).toBeVisible()
+
+  const chat = await t.lead.call('POST', '/conversations/direct', { memberId: t.dev.me.memberId })
+  await t.lead.call('POST', `/conversations/${chat.id}/messages`, { body: 'The secret launch date is Friday' })
+  await expect.poll(async () => (await got()).length).toBe(2)
+  const [, sent] = await got(), note = read(sent)
+  expect(note.group).toBe('messages'); expect(note.link).toBe(`/messages?c=${chat.id}`); expect(JSON.stringify(note)).not.toContain('Friday') // not on a locked screen either
+  expect(Object.keys(sent).sort()).toEqual(['android', 'data', 'token']); expect(Object.keys(sent.data)).toEqual(['e'])
+
+  await page.evaluate(() => (window as any).press('//evil.example/x')); expect(new URL(page.url()).pathname).toBe('/settings/emails')
+  await page.evaluate(l => (window as any).press(l), note.link)
+  await expect(page.getByText('The secret launch date is Friday')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => (window as any).cleared as string[])).toContain(note.link)
+
+  // Switched off: nothing is sent to this phone any more.
+  await page.goto('/settings/emails'); await expect(row).toBeChecked(); await row.click(); await expect(row).not.toBeChecked()
+  await expect.poll(() => page.evaluate(() => (window as any).forgot)).toBe(true)
+  await t.lead.call('POST', `/conversations/${chat.id}/messages`, { body: 'One more' }); await page.waitForTimeout(1500)
+  expect((await got()).length).toBe(2)
 })

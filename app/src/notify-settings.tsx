@@ -1,4 +1,4 @@
-import { inApp } from './phone'
+import { inApp, phoneAlerts } from './phone'
 import { useState } from 'react'
 import { ApiError, put } from './api'
 import { Checkbox, Segmented, TimePicker } from './controls'
@@ -17,6 +17,10 @@ const KINDS: [Kind, string, string][] = [
 ]
 const clock = (t: string) => { const [h, m] = t.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) }
 
+const PHONE: Record<Tested, string> = {
+  shown: 'It works. It also reaches you when the app is closed.', here: 'It could not be sent. Turn this off and on again, then try once more.',
+  hidden: "It arrived, but your phone isn't showing it.", late: "It hasn't arrived yet. Check your connection and that battery saver isn't stopping the app, then try once more.",
+}
 const SAYS: Record<Tested, string> = {
   shown: 'It works. It also reaches you when Project Tracker is closed, as long as the browser is running.', here: 'It works while Project Tracker is open. This browser gets nothing when it is closed.',
   hidden: "It arrived, but your computer isn't showing it.", late: "It hasn't arrived yet. Check your connection, turn this off and on again, and try once more.",
@@ -46,20 +50,21 @@ export function NotificationSettings() {
   const on = may === 'granted' && here.desktop
   return <>
     <Section title={matchMedia('(max-width: 760px)').matches ? 'On this phone' : 'On this computer'} white><div className="set-rows">
-      {may === 'unsupported' ? <div className="set-row act"><span><b>{inApp() ? 'Notifications on this phone' : 'Desktop notifications'}</b><small>{inApp() ? 'Coming to this app soon. Until then, important news also reaches you by email.' : "This browser can't show them."}</small></span></div>
+      {may === 'unsupported' ? <div className="set-row act"><span><b>{inApp() ? 'Notifications on this phone' : 'Desktop notifications'}</b><small>{inApp() ? phoneAlerts() ? "They aren't available yet. Important news also reaches you by email." : 'Install the newest version of this app to get them. Until then, important news also reaches you by email.' : "This browser can't show them."}</small></span></div>
         : may === 'install' ? <div className="set-row act"><span><b>Notifications on this phone</b><small>Tap Share, then Add to Home Screen, and open Project Tracker from there. Then turn them on here.</small></span></div>
-          : <SwitchRow title="Desktop notifications" desc={may === 'denied' ? 'Your browser is blocking them.' : 'Even when Project Tracker is in the background or closed.'} checked={on}
-            onChange={v => { void run(async () => { if (!v) await turnOff(); else if (await turnOn() === 'granted') toast('Desktop notifications are on.') }) }} />}
-      {may === 'denied' && <div className="blocked" role="note"><Icon name="lock" size={17} /><span>To allow them, press the icon to the left of the web address, find Notifications and choose Allow. Then come back here.</span></div>}
-      {on && <div className="set-row act"><span><b>Try it</b><small role="status">{tested ? SAYS[tested] : 'Sends one to this computer now.'}</small></span>
+          : <SwitchRow title={inApp() ? 'Notifications on this phone' : 'Desktop notifications'} desc={may === 'denied' ? `Your ${inApp() ? 'phone' : 'browser'} is blocking them.` : inApp() ? 'Also when the app is closed. Only your phone can read them.' : 'Even when Project Tracker is in the background or closed.'} checked={on}
+            onChange={v => { void run(async () => { if (!v) await turnOff(); else if (await turnOn() === 'granted') toast(inApp() ? 'Notifications are on.' : 'Desktop notifications are on.') }) }} />}
+      {may === 'denied' && inApp() && <div className="set-row act"><span><b>Allow them on your phone</b><small>Open the phone's settings for this app and turn on Notifications.</small></span><button type="button" className="btn small ghost" onClick={() => void phoneAlerts()?.openSettings()}>Open settings</button></div>}
+      {may === 'denied' && !inApp() && <div className="blocked" role="note"><Icon name="lock" size={17} /><span>To allow them, press the icon to the left of the web address, find Notifications and choose Allow. Then come back here.</span></div>}
+      {on && <div className="set-row act"><span><b>Try it</b><small role="status">{tested ? (inApp() ? PHONE : SAYS)[tested] : `Sends one to this ${inApp() ? 'phone' : 'computer'} now.`}</small></span>
         <button type="button" className="btn small ghost" disabled={busy} onClick={() => run(async () => { setTested(null); setTested(await test()) })}>{busy ? 'Checking' : 'Send a test'}</button></div>}
-      {on && tested === 'hidden' && <div className="blocked" role="note"><Icon name="bell" size={17} /><span>{howTo()}</span></div>}
+      {on && tested === 'hidden' && !inApp() && <div className="blocked" role="note"><Icon name="bell" size={17} /><span>{howTo()}</span></div>}
       <SetRow label="Sound" hint="Our own short chimes. One at a time, never for what you do yourself.">{id => <Segmented id={id} label="Sound" value={here.sound} onChange={sound => { setHere({ sound }); void play('message', sound) }} options={[{ value: 'off', label: 'Off' }, { value: 'soft', label: 'Soft' }, { value: 'normal', label: 'Normal' }]} />}</SetRow>
     </div></Section>
 
     <Section title="What you hear about" white>
       <div className="kinds" role="table" aria-label="What you hear about">
-        <div role="row" className="kinds-head"><span role="columnheader"><span className="sr-only">Kind</span></span><span role="columnheader">Bell</span><span role="columnheader">Desktop</span><span role="columnheader">Sound</span></div>
+        <div role="row" className="kinds-head"><span role="columnheader"><span className="sr-only">Kind</span></span><span role="columnheader">Bell</span><span role="columnheader">{inApp() ? 'Phone' : 'Desktop'}</span><span role="columnheader">Sound</span></div>
         {KINDS.map(([k, name, about]) => { const app = !data.appOff.includes(k); return <div role="row" key={k}>
           <span role="rowheader"><b>{name}</b><small>{about}</small></span>
           <span role="cell"><Checkbox label={`${name} on the bell`} checked={app} onChange={v => save({ appOff: flip(data.appOff, k, !v) })} /></span>

@@ -13,6 +13,7 @@ public record PresenceStatusRequest(string? Emoji, string? Text, DateTimeOffset?
 public record PresenceOnRequest(bool On);
 public record WorkHoursRequest(TimeOnly Start, TimeOnly End);
 public record PushRequest(string Endpoint, string P256dh, string Auth, string Device);
+public record PhoneRequest(string Token, string Key, string Device);
 public record DeviceRequest(string Device);
 public record AlertChoiceDto(string Quiet, TimeOnly QuietFrom, TimeOnly QuietTo, bool CallsThrough, bool MentionsThrough, string[] AppOff, string[] DesktopOff);
 
@@ -68,6 +69,16 @@ public static class PresenceEndpoints
 
     private static AlertChoiceDto View(AlertChoice a) => new(a.Quiet.ToString(), a.QuietFrom, a.QuietTo, a.CallsThrough, a.MentionsThrough,
         a.AppOff.Split(',', StringSplitOptions.RemoveEmptyEntries), a.DesktopOff.Split(',', StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>One browser or phone belongs to whoever signed in on it last, in any workspace. Old ones are dropped, so nobody collects them without end.</summary>
+    private static async Task KeepAsync(PushDevice d, AppDbContext db, CancellationToken ct)
+    {
+        await db.Set<PushDevice>().IgnoreQueryFilters().Where(x => x.Endpoint == d.Endpoint || x.Device == d.Device && x.MemberId == d.MemberId).ExecuteDeleteAsync(ct);
+        var extra = await db.Set<PushDevice>().Where(x => x.MemberId == d.MemberId).OrderByDescending(x => x.LastUsedAt).Skip(9).Select(x => x.Id).ToListAsync(ct);
+        await db.Set<PushDevice>().Where(x => extra.Contains(x.Id)).ExecuteDeleteAsync(ct);
+        db.Add(d);
+        try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { /* two tabs at the same moment: the other one saved it */ }
+    }
 
     private static byte[]? Bytes(string? text) { try { return Base64Url.DecodeFromChars(text ?? ""); } catch (FormatException) { return null; } }
 
@@ -170,13 +181,18 @@ public static class PresenceEndpoints
         {
             if (req.Endpoint is not { Length: <= 1000 } || !WebPush.Allowed(req.Endpoint) || req.Device is not { Length: > 0 and <= 40 }
                 || Bytes(req.P256dh) is not { } key || Bytes(req.Auth) is not { } auth || !WebPush.KeysAreValid(key, auth)) return Refs.Invalid("endpoint", "This browser can't get notifications.");
-            // One browser belongs to whoever signed in on it last, in any workspace.
-            await db.Set<PushDevice>().IgnoreQueryFilters().Where(d => d.Endpoint == req.Endpoint || d.Device == req.Device && d.MemberId == me.Id).ExecuteDeleteAsync(ct);
-            // Old ones are dropped, so nobody collects them without end.
-            var extra = await db.Set<PushDevice>().Where(d => d.MemberId == me.Id).OrderByDescending(d => d.LastUsedAt).Skip(9).Select(d => d.Id).ToListAsync(ct);
-            await db.Set<PushDevice>().Where(d => extra.Contains(d.Id)).ExecuteDeleteAsync(ct);
-            db.Add(new PushDevice { MemberId = me.Id, Device = req.Device, Endpoint = req.Endpoint, PublicKey = key, Auth = auth, SessionId = me.SessionId });
-            try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { /* two tabs at the same moment: the other one saved it */ }
+            await KeepAsync(new PushDevice { MemberId = me.Id, Device = req.Device, Endpoint = req.Endpoint, PublicKey = key, Auth = auth, SessionId = me.SessionId }, db, ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("chat");
+
+        // The Android app. on is false until the server is set up for it, and the app then doesn't offer it.
+        g.MapGet("/push/phone", (PhonePush phone) => Results.Ok(phone.ForApp));
+
+        g.MapPost("/push/phone", async (PhoneRequest req, CurrentMember me, AppDbContext db, PhonePush phone, CancellationToken ct) =>
+        {
+            if (!phone.On || PhonePush.Address(req.Token) is not { } address || req.Device is not { Length: > 0 and <= 40 } || Bytes(req.Key) is not { Length: 32 } key)
+                return Refs.Invalid("token", "This phone can't get notifications.");
+            await KeepAsync(new PushDevice { MemberId = me.Id, Device = req.Device, Endpoint = address, PublicKey = [], Auth = key, SessionId = me.SessionId }, db, ct);
             return Results.NoContent();
         }).RequireRateLimiting("chat");
 
@@ -187,10 +203,12 @@ public static class PresenceEndpoints
         });
 
         // Sends a real push, even though the app is open, to show that the whole way works. sent is false when this browser has none.
-        g.MapPost("/push/test", async (DeviceRequest req, CurrentMember me, AppDbContext db, WebPush push, CancellationToken ct) =>
+        g.MapPost("/push/test", async (DeviceRequest req, CurrentMember me, AppDbContext db, WebPush push, PhonePush phone, CancellationToken ct) =>
         {
+            const string title = "Notifications work", body = "You'll hear from Project Tracker like this.", link = "/settings/emails";
             var d = await db.Set<PushDevice>().AsNoTracking().FirstOrDefaultAsync(x => x.MemberId == me.Id && x.Device == req.Device, ct);
-            var sent = d is not null && await push.SendAsync(d, new { id = Guid.NewGuid(), kind = "test", group = "other", title = "Notifications work", body = "You'll hear from Project Tracker like this.", link = "/settings/emails", tag = "test" }, "test", false, ct);
+            var sent = d is not null && (PhonePush.Is(d) ? await phone.SendAsync(d, Guid.NewGuid(), "test", "other", title, body, link, "test", ct) == PhonePush.Result.Sent
+                : await push.SendAsync(d, new { id = Guid.NewGuid(), kind = "test", group = "other", title, body, link, tag = "test" }, "test", false, ct));
             return Results.Ok(new { sent });
         }).RequireRateLimiting("heavy");
     }

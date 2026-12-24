@@ -21,11 +21,18 @@ All of it is in `app/src/phone.ts`; look for `inApp()` elsewhere.
 - Android's Back closes what is open, then goes back, and leaves the app from Home.
 - No prices and no buying, and no hint where to buy: both stores require this when their own billing isn't used.
 - Other websites (a Meet call, a link in a message) open outside the app, so they never reach the native functions.
-- The app isn't part of Google's backup. The only permission is internet access; camera and photos are asked for when used.
+- The app isn't part of Google's backup. It asks for notifications only when someone turns them on, and for camera and photos when used.
+
+## Notifications (Android)
+
+Google's Firebase brings them, sealed: the phone makes up a key, only it and our server have it, and `PushService` opens the text on the
+phone (`Sealed.java`, `PhonePush.cs`; both sides test the same example). Nothing of Firebase runs before someone turns notifications on.
+The server hands the app its Firebase settings (`/api/push/phone`), so they aren't in this repository or in the app file.
+Set up once with `deploy/side-by-side/phone-push.sh`, then `go-live.sh`. A phone that signs out or switches off throws its key away.
 
 ## Still to do before the stores
 
-1. Notifications while the app is closed: Firebase for Android, an Apple push key for iPhone, and sending from the API.
+1. Notifications on iPhone: an Apple push key and sending to Apple from the API (needs the Apple developer account).
 2. Report a message and block a person in chat: Apple asks for both where people write to each other.
 3. The privacy policy and terms without placeholders, and a page that says how to delete an account.
 4. A store key for Android. Keep it and its password outside this repository, in two places.

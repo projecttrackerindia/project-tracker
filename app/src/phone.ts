@@ -28,6 +28,21 @@ export async function handOver(file: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
 
+/* ---------------- Notifications (mobile/native/java) ---------------- */
+export type PhoneAlerts = {
+  state: () => Promise<{ permission: 'default' | 'granted' | 'denied' }>
+  ask: () => Promise<{ permission: 'default' | 'granted' | 'denied' }>
+  /** The phone's address at Google, and a new key that only this phone and our server know. */
+  register: (firebase: object) => Promise<{ token: string; key: string }>
+  forget: () => Promise<void>
+  /** Takes away what is on the screen about one page, or everything. */
+  clear: (o: { link?: string }) => Promise<void>
+  openSettings: () => Promise<void>
+  addListener: (event: 'open' | 'came', fn: (e: { link: string }) => void) => unknown
+}
+/** Missing on iPhone for now, and in the first test version of the Android app. */
+export const phoneAlerts = () => (inApp() ? (bridge()!.Plugins.Alerts as unknown as PhoneAlerts | undefined) : undefined)
+
 /** Android's Back closes what is open, then goes back a page, and leaves the app from Home. */
 export function startPhone() {
   if (!inApp()) return
