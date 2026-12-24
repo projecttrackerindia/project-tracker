@@ -567,10 +567,8 @@ export function MeetConnected() {
     try { back = sessionStorage.getItem('pt:after-meet') ?? back; sessionStorage.removeItem('pt:after-meet') } catch { /* fall back to Messages */ }
     if (!back.startsWith('/messages')) back = '/messages'
     const code = params.get('code'), state = params.get('state')
-    const host = !!state?.startsWith('host-')
-    if (host) back = '/admin/controls'
     if (!code || !state) { nav(back, { replace: true }); return }
-    run(() => post(host ? '/platform/meet/connect' : '/meet/connect', { code, state }), 'Google connected. One press starts a call now.').finally(() => nav(back, { replace: true }))
+    run(() => post('/meet/connect', { code, state }), 'Google connected. One press starts a call now.').finally(() => nav(back, { replace: true }))
   }, [params, nav, run])
   return <Page back={{ to: '/messages', label: 'Messages' }} title="Connecting Google…"><Loading rows={1} /></Page>
 }

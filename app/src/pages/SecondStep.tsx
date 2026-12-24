@@ -22,16 +22,16 @@ function Qr({ text }: { text: string }) {
 }
 
 /** Shown once, right after they are made. */
-function Codes({ codes, saved, setSaved }: { codes: string[]; saved: boolean; setSaved: (v: boolean) => void }) {
+export function Codes({ codes, saved, setSaved, text: why }: { codes: string[]; saved?: boolean; setSaved?: (v: boolean) => void; /** Instead of the usual explanation. */ text?: string }) {
   const toast = useToast()
-  const text = `Project Tracker recovery codes\nEach works once, if you don't have your phone.\n\n${codes.join('\n')}\n`
+  const text = `Project Tracker recovery codes\nEach works once, if you don't have your ${why ? 'passkey' : 'phone'}.\n\n${codes.join('\n')}\n`
   const keep = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'project-tracker-recovery-codes.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
   return <>
-    <p className="s-flat">If you lose your phone, one of these lets you in. Each works once. Keep them away from your phone, for example on paper. We can't show them again.</p>
+    <p className="s-flat">{why ?? <>If you lose your phone, one of these lets you in. Each works once. Keep them away from your phone, for example on paper. We can't show them again.</>}</p>
     <ul className="rec-codes" aria-label="Recovery codes">{codes.map(c => <li key={c}>{c}</li>)}</ul>
     <div className="notice-acts"><button type="button" className="btn small ghost" onClick={keep}><Icon name="download" size={15} />Save as a file</button>
       <button type="button" className="btn small ghost" onClick={() => navigator.clipboard.writeText(text).then(() => toast('Copied.'), () => toast("Your browser didn't allow copying.", true))}>Copy</button></div>
-    <Checkbox checked={saved} onChange={setSaved}>I have kept these codes somewhere safe.</Checkbox>
+    {setSaved && <Checkbox checked={!!saved} onChange={setSaved}>I have kept these codes somewhere safe.</Checkbox>}
   </>
 }
 

@@ -1,5 +1,5 @@
 import { expect, type Browser, type Page } from '@playwright/test'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import pg from 'pg'
 
 const DB = process.env.E2E_DATABASE ?? 'Host=localhost;Port=5432;Database=project_tracker_e2e;Username=postgres;Password=postgres'
@@ -122,4 +122,40 @@ export function today() {
 export function mondayOf(dateIso = today()) {
   const d = new Date(dateIso + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const OWNER = 'boss@e2e.test' // Platform__Admins in playwright.config.ts
+/** A one-time key for the owner's sign-in, as deploy/side-by-side/owner-key.sh makes it. Earlier passkeys are forgotten: each test brings its own. */
+export async function ownerKey(): Promise<string> {
+  const key = 'ABCD' + randomBytes(8).toString('hex').toUpperCase()
+  await sql('delete from "OwnerPasskey"', []); await sql('delete from "OwnerRecoveryCode"', [])
+  await sql(`insert into "PlatformSettings" ("Key", "Value") values ('owner.setup', $1) on conflict ("Key") do update set "Value" = $1`,
+    [`${createHash('sha256').update(key).digest('hex').toUpperCase()}|${Math.floor(Date.now() / 1000) + 900}`])
+  return key.match(/.{4}/g)!.join('-')
+}
+/** A passkey in this browser that says yes by itself, like Windows Hello with a finger on it. */
+export async function softPasskey(page: Page) {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('WebAuthn.enable')
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })
+  return { deny: (no: boolean) => cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: !no }) }
+}
+/** The emailed code only, as the owner. */
+export async function ownerCode(page: Page) {
+  await page.goto('/owner')
+  await page.getByLabel('Work email').fill(OWNER)
+  const t = await lastCodeAt(OWNER)
+  await page.getByRole('button', { name: 'Email me a code' }).click()
+  await page.getByLabel('6-digit code').fill(await codeFor(OWNER, t))
+  await page.getByRole('button', { name: 'Sign in' }).click()
+}
+/** Into the owner's console, all the way. */
+export async function ownerIn(page: Page, path = '/admin') {
+  await softPasskey(page); const key = await ownerKey()
+  await ownerCode(page)
+  await page.getByLabel('The key it prints').fill(key); await page.getByRole('button', { name: 'Go on' }).click()
+  await page.getByRole('button', { name: 'Add a passkey' }).click()
+  await page.getByRole('button', { name: 'I have saved them' }).click()
+  await expect(page.getByRole('navigation', { name: 'Owner console' }).or(page.getByRole('combobox', { name: 'Section' })).first()).toBeVisible()
+  if (path !== '/admin') await page.goto(path)
 }

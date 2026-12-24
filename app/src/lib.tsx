@@ -82,6 +82,7 @@ const cache = new Map<string, unknown>()
 /** Answers asked for ahead of time and still on their way. */
 const ahead = new Map<string, Promise<unknown>>()
 const forget = () => { cache.clear(); ahead.clear() }
+export const forgetPages = forget
 /** Something a page wants to find again when it is opened next, for this session only. */
 export const kept = { get: <T,>(key: string) => cache.get(key) as T | undefined, set: (key: string, v: unknown) => { cache.set(key, v) } }
 /** Fetches what a page will need just before it opens (the pointer is on its link), so it opens filled in. Does nothing for what is already known. */

@@ -29,7 +29,7 @@ const Files = lazy(() => import('./pages/Files'))
 const Leave = lazy(() => import('./pages/Leave'))
 const Unsubscribe = lazy(() => import('./pages/Emails').then(m => ({ default: m.Unsubscribe })))
 const Settings = lazy(() => import('./pages/Settings'))
-const Admin = lazy(() => import('./pages/Admin'))
+const Owner = lazy(() => import('./pages/Owner'))
 const Invitations = lazy(() => import('./pages/Invitations'))
 const SecondStepNeeded = lazy(() => import('./pages/SecondStep').then(m => ({ default: m.SecondStepNeeded })))
 const Paused = lazy(() => import('./pages/Static').then(m => ({ default: m.Paused })))
@@ -48,7 +48,7 @@ function SignedIn({ children }: { children: ReactNode }) {
   useEffect(() => { const on = () => setAsked(true); addEventListener('pt:second-step', on); return () => removeEventListener('pt:second-step', on) }, [])
   if (!ready) return <div className="main"><Loading rows={2} /></div>
   if (!me) return <Navigate to={`/sign-in?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
-  if (paused && !loc.pathname.startsWith('/admin')) return <Paused />
+  if (paused) return <Paused />
   if (me.secondStepBy && (asked || new Date(me.secondStepBy) <= new Date())) return <SecondStepNeeded />
   return <DirectoryProvider><ThemeProvider><AiProvider><CreateProvider>{children}</CreateProvider></AiProvider></ThemeProvider></DirectoryProvider>
 }
@@ -83,6 +83,12 @@ export default function App() {
             <Routes>
               <Route path="/sign-in" element={<SignedOut><SignIn /></SignedOut>} />
               <Route path="/sign-up" element={<SignedOut><SignIn initial="signup" /></SignedOut>} />
+              {/* The people who run the product: nothing here is part of a workspace. */}
+              <Route path="/owner" element={<SignIn />} />
+              <Route path="/admin" element={<Owner />} />
+              <Route path="/admin/:tab" element={<Owner />} />
+              <Route path="/admin/workspaces/:id" element={<Owner />} />
+              {new URLSearchParams(location.search).get('state')?.startsWith('host-') && <Route path="/meet/connected" element={<Owner meet />} />}
               <Route path="/invitations" element={<Invitations />} />
               <Route path="/invitation/:id" element={<Invitations />} />
               <Route path="/unsubscribe" element={<Unsubscribe />} />
@@ -111,9 +117,6 @@ export default function App() {
                 <Route path="leave" element={<Leave />} />
                 <Route path="settings" element={<Settings />} />
                 <Route path="settings/:section" element={<Settings />} />
-                <Route path="admin" element={<Admin />} />
-                <Route path="admin/:tab" element={<Admin />} />
-                <Route path="admin/workspaces/:id" element={<Admin />} />
                 <Route path="org" element={<OrgChart />} />
                 <Route path="holidays" element={<Holidays />} />
                 <Route path="help" element={<Help />} />

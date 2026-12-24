@@ -1,12 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { Api, signInUI, uniqueEmail } from './helpers'
+import { Api, signInUI, sql, uniqueEmail } from './helpers'
 
 /** 12 projects, 12 people and 300 tasks: enough for every list to need its search box and its "Show more". */
 async function seedMany() {
   const owner = await Api.signUp(uniqueEmail('many'), 'Ananya Rao', 'Many Things'), email = (await owner.call('GET', '/me')).email
   // The free plan stops at five people, so the product's owner gives this workspace a bigger one.
-  const boss = await Api.signUp('boss@e2e.test', 'Boss', 'Product owners')
-  await boss.call('PUT', `/platform/workspaces/${owner.me.workspaceId}/grant`, { plan: 'business', seats: null, until: null })
+  await sql(`update "Workspaces" set "GrantedPlan" = 'business' where "Id" = $1`, [owner.me.workspaceId])
   const names = ['Asha', 'Bala', 'Chitra', 'Dev', 'Esha', 'Farhan', 'Gita', 'Hari', 'Isha', 'Jai', 'Kabir']
   const people = await owner.call<{ id: string }[]>('POST', '/members/invite', { emails: names.map(n => uniqueEmail(n.toLowerCase())), role: 'Member', reportsToMemberId: owner.me.memberId })
   const projects: { id: string }[] = []

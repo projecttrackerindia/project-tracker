@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { Api, seedTeam, signInUI, today } from './helpers'
+import { Api, ownerIn, seedTeam, signInUI, today } from './helpers'
 
 /* Nothing may jump. Real clicks, a slow API (400 ms), every frame measured. For each click:
    - parts that should stay (header row, menus, title, tab bars, toolbars) keep their exact place and size;
@@ -166,15 +166,14 @@ test('the back button returns to where you were', async ({ page }) => {
 
 test('the owner admin panel never jumps', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 }); await page.addInitScript(recorder)
-  await Api.signUp('boss@e2e.test', 'Boss', 'Head office').catch(() => {})
-  await signInUI(page, 'boss@e2e.test'); await slow(page)
+  await ownerIn(page); await slow(page)
   const { problems, measure } = tools(page, 'admin')
   const ready = Promise.all(['settings', 'meet', 'audit', 'payments', 'privacy-requests', 'users?q=', 'workspaces?q='].map(x => page.waitForResponse(r => r.url().includes('/platform/' + x))))
-  await page.getByRole('button', { name: 'Your menu' }).click(); await page.getByRole('menuitem', { name: 'Owner admin panel' }).click()
-  await expect(page.getByRole('navigation', { name: 'Admin sections' })).toBeVisible(); await ready; await page.waitForTimeout(300)
+  await page.goto('/admin')
+  await expect(page.getByRole('navigation', { name: 'Owner console' })).toBeVisible(); await ready; await page.waitForTimeout(300)
   for (const warm of [false, true]) for (const l of ['Workspaces', 'People', 'Payments', 'Privacy requests', 'Controls', 'Activity', 'Overview']) {
     await page.evaluate(() => window.scrollTo(0, 120))
-    await measure(`${warm ? 'again' : 'first'} ${l}`, () => page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: l }).click(), { cross: true, warm: true })
+    await measure(`${warm ? 'again' : 'first'} ${l}`, () => page.getByRole('navigation', { name: 'Owner console' }).getByRole('link', { name: l }).click(), { cross: true, warm: true })
   }
   expect(problems.join('\n')).toBe('')
 })

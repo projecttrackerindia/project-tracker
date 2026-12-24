@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { Api, seedTeam, signInUI, uniqueEmail } from './helpers'
+import { Api, ownerIn, seedTeam, signInUI, uniqueEmail } from './helpers'
 
-const BOSS = 'boss@e2e.test' // Platform__Admins in playwright.config.ts
 const shot = (page: Page, name: string) => (process.env.SHOTS ? page.screenshot({ path: `sweep/b-${name}.png`, fullPage: true }) : null)
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1)
 
@@ -56,7 +55,6 @@ test('buying a plan: price, Razorpay page, and the plan turns on by itself', asy
 
 test('owner admin panel: find a workspace, give a plan, pause and reopen it', async ({ page, browser }) => {
   test.setTimeout(150_000) // many pages, two people
-  await Api.login(BOSS, { name: 'Boss', workspaceName: 'Project Tracker HQ', acceptTerms: true })
   const t = await seedTeam('customer')
   const name = `Customer ${Date.now()}`
   const ws = await t.owner.call('GET', '/workspace')
@@ -66,11 +64,9 @@ test('owner admin panel: find a workspace, give a plan, pause and reopen it', as
   const other = await (await browser.newContext()).newPage()
   await signInUI(other, t.emails.owner)
   await other.goto('/admin')
-  await expect(other.getByText("This page doesn't exist")).toBeVisible()
+  await expect(other).toHaveURL(/\/owner$/)
 
-  await signInUI(page, BOSS)
-  await page.getByRole('button', { name: 'Your menu' }).click()
-  await page.getByRole('menuitem', { name: 'Owner admin panel' }).click()
+  await ownerIn(page)
   await expect(page.getByText('Monthly income')).toBeVisible()
   await shot(page, 'admin-overview')
   await page.getByRole('link', { name: 'Workspaces', exact: true }).click()

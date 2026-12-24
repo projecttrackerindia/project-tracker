@@ -75,6 +75,20 @@ async function readError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, message, fields, code)
 }
 
+/** The owner's console has a sign-in of its own (a cookie), and never sees a member's pass. */
+const isOwner = (path: string) => path.startsWith('/platform')
+const passFor = (path: string): Record<string, string> => isOwner(path) ? { 'X-Owner': '1' } : accessToken ? { Authorization: `Bearer ${accessToken}` } : {}
+let confirmOwner: (() => Promise<void>) | null = null
+/** What to do when the server wants to see the owner's passkey again before a change. */
+export function onStepUp(fn: () => Promise<void>) { confirmOwner = fn; return () => { if (confirmOwner === fn) confirmOwner = null } }
+async function ownerCall(path: string, go: () => Promise<Response>): Promise<Response> {
+  let res = await go()
+  if (!isOwner(path) || res.ok) return res
+  if (res.status === 403 && confirmOwner && (await readError(res.clone())).code === 'STEP_UP') { await confirmOwner(); res = await go() }
+  if (res.status === 401 && !path.startsWith('/platform/session')) dispatchEvent(new Event('pt:owner-out'))
+  return res
+}
+
 export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
   const { json, ...rest } = init
   const go = () => fetch('/api' + path, {
@@ -82,13 +96,13 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     credentials: 'same-origin',
     headers: {
       ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...passFor(path),
       ...rest.headers,
     },
     body: json !== undefined ? JSON.stringify(json) : rest.body,
   })
-  let res = await go()
-  if (res.status === 401 && !path.startsWith('/auth/')) {
+  let res = await ownerCall(path, go)
+  if (res.status === 401 && !path.startsWith('/auth/') && !isOwner(path)) {
     if (await refresh()) res = await go()
     else { accessToken = null; listeners.forEach(l => l(ended)) }
   }
@@ -156,7 +170,7 @@ export async function getFile(path: string, opts: { onProgress?: (done: number, 
 
 /** Downloads a file from the API with the current session (used for CSV and data exports). */
 export async function download(path: string, fallbackName: string) {
-  const res = await fetch('/api' + path, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
+  const res = await ownerCall(path, () => fetch('/api' + path, { credentials: 'same-origin', headers: passFor(path) }))
   if (!res.ok) throw await readError(res)
   const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName
   const url = URL.createObjectURL(await res.blob())

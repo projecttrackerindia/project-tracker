@@ -1,41 +1,32 @@
 /* oxlint-disable react/jsx-key -- Table gives every cell its own key */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link, NavLink, useNavigate, useParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { download, post, put } from '../api'
 import { DatePicker, matches, NumberField, Segmented, Select, useConfirm } from '../controls'
 import { useShown } from '../lists'
-import { Page } from '../Shell'
 import { PersonCell, SearchBox, Table, useParam, usePhone } from '../settings-ui'
-import { ago, fileSize, fmtMoment, inr, iso, planName, prefetch, todayIso, useAction, useAuth, useData } from '../lib'
+import { ago, fileSize, fmtMoment, inr, iso, planName, todayIso, useAction, useData } from '../lib'
 import { Bar, Empty, ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 import { hostText, MeetHostSection, type HostState } from './AdminMeet'
 import type { Sub } from './Billing'
-import { NotFound } from './Static'
 
-const TABS = [['', 'Overview', 'chart'], ['workspaces', 'Workspaces', 'org'], ['people', 'People', 'user'], ['payments', 'Payments', 'folder'], ['privacy', 'Privacy requests', 'lock'], ['controls', 'Controls', 'settings'], ['activity', 'Activity', 'clock']] as const
+export const ADMIN_TABS = [['', 'Overview', 'chart'], ['workspaces', 'Workspaces', 'org'], ['people', 'People', 'user'], ['payments', 'Payments', 'folder'], ['privacy', 'Privacy requests', 'lock'], ['controls', 'Controls', 'settings'], ['activity', 'Activity', 'clock']] as const
 const TONE: Record<string, string> = { free: 'sand', team: 'lavender', business: 'mint', enterprise: 'yellow' }
 const usd = (n: number) => '$' + n.toFixed(2)
 const PLANS = ['free', 'team', 'business', 'enterprise']
 
-export default function Admin() {
-  const { me } = useAuth()
-  const { tab = '', id } = useParams()
-  const small = usePhone(), nav = useNavigate()
-  const mine = !!me?.isPlatformAdmin
-  useEffect(() => { if (mine) prefetch(['/platform/overview', '/platform/workspaces?q=&plan=&page=0', '/platform/users?q=', '/platform/payments', '/platform/privacy-requests', '/platform/settings', '/platform/meet', '/platform/audit']) }, [mine])
-  if (!me?.isPlatformAdmin) return <NotFound />
-  const at = id ? 'workspaces' : tab
-  const body: Record<string, ReactNode> = { '': <Overview />, workspaces: id ? <Workspace key={id} id={id} /> : <Workspaces />, people: <People />, payments: <Payments />, privacy: <Privacy />, controls: <Controls />, activity: <Activity /> }
-  return (
-    <Page back={id ? { to: '/admin/workspaces', label: 'All workspaces' } : { to: '/', label: 'Home' }} title="Owner admin panel" subtitle="Accounts, plans and health. Customers' tasks, messages and files are never shown here.">
-      <div className="set-page">
-        {small ? <Select label="Section" value={at} onChange={k => nav(`/admin${k ? '/' + k : ''}`)} options={TABS.map(([value, label, icon]) => ({ value, label, icon: <Icon name={icon} size={18} /> }))} />
-          : <nav aria-label="Admin sections" className="set-menu"><div className="set-group">
-            {TABS.map(([k, l, icon]) => <NavLink key={k} to={`/admin${k ? '/' + k : ''}`} end={k === ''} className={({ isActive }) => (isActive ? 'on' : '')}><Icon name={icon} size={18} /><span className="set-name">{l}</span></NavLink>)}</div></nav>}
-        <div className="set-body">{body[at] ?? <Empty title="There's no such section" action={<Link to="/admin" className="btn">Overview</Link>}>The link may be old.</Empty>}</div>
-      </div>
-    </Page>
-  )
+/** One section of the owner's console (Owner.tsx draws the frame). Undefined when there is no such section. */
+export function adminPage(at: string, id?: string): ReactNode {
+  if (id) return <Workspace key={id} id={id} />
+  switch (at) {
+    case '': return <Overview />
+    case 'workspaces': return <Workspaces />
+    case 'people': return <People />
+    case 'payments': return <Payments />
+    case 'privacy': return <Privacy />
+    case 'controls': return <Controls />
+    case 'activity': return <Activity />
+  }
 }
 
 function Stat({ label, value, note, tone }: { label: string; value: ReactNode; note?: ReactNode; tone: string }) {
@@ -135,7 +126,6 @@ interface Detail {
   projects: number; tasks: number; fileBytes: number; assistantOn: boolean; assistantRequests: number; assistantCostUsd: number; subscriptions: (Sub & { providerId: string })[]; payments: { id: string; amountPaise: number; paidAt: string }[]
 }
 function Workspace({ id }: { id: string }) {
-  const { me } = useAuth()
   const { data: w, error, reload } = useData<Detail>(`/platform/workspaces/${id}`)
   const [dialog, setDialog] = useState<'' | 'plan' | 'pause'>('')
   const [who, setWho] = useState('')
@@ -154,7 +144,7 @@ function Workspace({ id }: { id: string }) {
       <p className="small muted s-flat">Created {fmtMoment(w.createdAt)}. {w.current.source === 'granted' ? `Plan given by you${w.current.until ? ` until ${fmtMoment(w.current.until)}` : ', no end date'}.` : w.current.source === 'paid' ? `Paid until ${fmtMoment(w.current.until)}.` : ''} {w.billingName && `Invoices to ${w.billingName}${w.billingGstin && `, GSTIN ${w.billingGstin}`}.`}</p>
       <div className="chips">
         <button className="btn small" onClick={() => setDialog('plan')}>Give a plan</button>
-        {w.suspendedAt ? <button className="btn small ghost" disabled={busy} onClick={() => act('reactivate', 'Reopened.')}>Reopen</button> : id !== me?.workspaceId && <button className="btn small ghost" onClick={() => setDialog('pause')}>Pause workspace</button>}
+        {w.suspendedAt ? <button className="btn small ghost" disabled={busy} onClick={() => act('reactivate', 'Reopened.')}>Reopen</button> : <button className="btn small ghost" onClick={() => setDialog('pause')}>Pause workspace</button>}
         {renews && <button className="btn small ghost" onClick={cancel}>Cancel renewal</button>}
         {w.subscriptions.length > 0 && <button className="btn small ghost" disabled={busy} onClick={() => act('billing/refresh', 'Checked with Razorpay.')}>Check with Razorpay</button>}
       </div>
@@ -199,7 +189,7 @@ function People() {
   const { data, error, reload } = useData<Person[]>(`/platform/users?q=${encodeURIComponent(q)}`)
   const { run, busy } = useAction()
   const confirm = useConfirm()
-  const signOut = async (u: Person) => { if (await confirm({ title: `Sign ${u.name} out everywhere?`, body: 'They are signed out on every device within 15 minutes and can sign in again with a new code.', confirm: 'Sign out everywhere' })) run(async () => { await post(`/platform/users/${u.id}/sign-out`); reload() }, `${u.name} is signed out everywhere within 15 minutes.`) }
+  const signOut = async (u: Person) => { if (await confirm({ title: `Sign ${u.name} out everywhere?`, body: 'They are signed out on every device at once and can sign in again with a new code.', confirm: 'Sign out everywhere' })) run(async () => { await post(`/platform/users/${u.id}/sign-out`); reload() }, `${u.name} is signed out everywhere within 15 minutes.`) }
   return <Section title="People" white>
     <div className="s-tools"><SearchBox label="Search people" placeholder="Search by name or email" value={text} onChange={setText} /></div>
     {error ? <ErrorState error={error} retry={reload} /> : !data ? <Loading rows={2} /> : data.length === 0 ? <Empty title="Nobody matches" /> :
@@ -259,7 +249,7 @@ function Controls() {
   </>
 }
 
-const DID: Record<string, string> = { meet_connected: 'Connected Google Meet', meet_disconnected: 'Disconnected Google Meet', plan_given: 'Changed a given plan', erasure_approved: 'Approved a deletion', workspace_deleted: 'Deleted a closed workspace', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
+const DID: Record<string, string> = { signed_in: 'Signed in', signed_out: 'Signed out', sign_in_refused: 'A sign-in was refused', passkey_added: 'Added a passkey', passkey_removed: 'Removed a passkey', recovery_codes_renewed: 'Made new recovery codes', other_devices_signed_out: 'Signed out the other devices', setup_key_made: 'Made a setup key', owner_reset: 'Reset the owner sign-in', workspace_opened: 'Looked at a workspace', meet_connected: 'Connected Google Meet', meet_disconnected: 'Disconnected Google Meet', plan_given: 'Changed a given plan', erasure_approved: 'Approved a deletion', workspace_deleted: 'Deleted a closed workspace', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
 function Activity() {
   const { data, error, reload } = useData<{ id: number; action: string; at: string; detail: string; actor: string; workspace: string }[]>('/platform/audit')
   if (error) return <ErrorState error={error} retry={reload} />

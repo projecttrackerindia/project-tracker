@@ -238,7 +238,7 @@ const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m
 
 /* ---------------- Scrolling ---------------- */
 /** Views of the same thing: moving between them keeps your place. */
-const sameThing = (a: string, b: string) => [/^\/settings\/./, /^\/admin(\/|$)/, /^\/(tasks|board)$/].some(x => x.test(a) && x.test(b))
+const sameThing = (a: string, b: string) => [/^\/settings\/./, /^\/(tasks|board)$/].some(x => x.test(a) && x.test(b))
 /** A new page starts at the top, Back returns to where you were, and a tab, filter or section never moves the page. */
 function useSteadyScroll() {
   const loc = useLocation(), how = useNavigationType()

@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test'
 import fs from 'node:fs'
-import { Api, newPerson, seedTeam, signInUI } from './helpers'
+import { Api, newPerson, ownerIn, seedTeam, signInUI } from './helpers'
 
 async function twoPeople(page: any, browser: any, name: string) {
   const t = await seedTeam(name)
@@ -112,8 +112,7 @@ test('chat: without Google set up, a pasted Meet link still reaches everyone', a
 test('chat: the owner connects Google once, then one press on Call rings everyone on any page', async ({ page, browser, context }) => {
   test.setTimeout(150_000) // three people and an extra tab
   const boss = await newPerson(browser), { t, other } = await twoPeople(page, browser, 'ring')
-  await Api.signUp('boss@e2e.test', 'Boss', 'Product owners').catch(() => {})
-  await signInUI(boss, 'boss@e2e.test', undefined, '/admin/controls')
+  await ownerIn(boss, '/admin/controls')
   const card = boss.getByRole('region', { name: 'Google Meet calls' }).or(boss.locator('section', { has: boss.getByRole('heading', { name: 'Google Meet calls' }) })).first()
   await card.getByRole('button', { name: /Connect Google|Reconnect/ }).click()
   await expect(boss.locator('.toast')).toContainText('Google connected'); await expect(boss).toHaveURL(/\/admin\/controls$/)

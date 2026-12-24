@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { Api, seedTeam, signInUI, today } from './helpers'
+import { Api, ownerIn, seedTeam, signInUI, today } from './helpers'
 
 // Claude itself is played by fake-claude.mjs; everything else is the real app and API.
 const plus = (n: number) => { const d = new Date(today() + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -285,12 +285,9 @@ test('everything fits a phone, reached without crowding the tab bar', async ({ b
 })
 
 test('owner admin panel: numbers and one switch for everyone', async ({ page }) => {
-  const boss = 'boss@e2e.test' // Platform__Admins in playwright.config.ts
-  await Api.login(boss, { name: 'Boss', workspaceName: 'Project Tracker HQ', acceptTerms: true })
   const t = await team('aiadmin')
   await t.dev.call('POST', '/ai/ask', { question: 'What is late?' })
-  await signInUI(page, boss)
-  await page.goto('/admin')
+  await ownerIn(page)
   await expect(page.getByRole('heading', { name: 'Assistant this month' })).toBeVisible()
   await expect(page.getByText('of $25.00 a month')).toBeVisible()
   await good(page, 'admin')

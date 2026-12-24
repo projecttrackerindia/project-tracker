@@ -69,6 +69,7 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
     const ask = invite ? `/invitation/${invite}` : s.invitations?.length ? '/invitations' : null
     afterSignIn.then = place
     afterSignIn.path = s.welcome === 'joined' || !ask ? place : ask
+    if (loc.pathname === '/owner') { location.replace('/'); return } // an ordinary account after all
     signedIn(s)
   }
   const go = (r: Session | NextStep) => {
@@ -81,7 +82,8 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
     e.preventDefault(); setError(''); setSentAgain(false); setBusy(true)
     try { go(await post<Session | NextStep>('/auth/verify', { email: email.trim(), code, ...about })) }
     catch (err) {
-      if (err instanceof ApiError && err.code === 'NO_ACCOUNT') {
+      if (err instanceof ApiError && err.code === 'OWNER_ACCOUNT') nav('/admin', { replace: true }) // the passkey comes next
+      else if (err instanceof ApiError && err.code === 'NO_ACCOUNT') {
         const text = "There's no account for this email yet. Add your name and team to create one."
         setStep('details'); setError(text); nav('/sign-up', { state: { email, error: text } satisfies Carried })
       } else if (err instanceof ApiError && (err.fields.name || err.fields.workspaceName)) { setStep('details'); say(err) } // the code is still good
