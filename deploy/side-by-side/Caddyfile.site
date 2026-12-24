@@ -1,6 +1,25 @@
 # BEGIN pt2
 __SITE_HOST__ {
+	# Who asked for what, kept for investigations. Never the part after "?" (it can hold a token), and no header but the usual ones.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ?-
+				request>headers>Referer delete
+				resp_headers delete
+			}
+		}
+	}
 	encode zstd gzip
+	header {
+		defer
+		-Server
+		-Via
+	}
+	request_body {
+		max_size 1MB
+	}
 	# Links to the earlier site's sign-in pages go to the new app.
 	@signin path /login /login/* /signin /sign-in
 	redir @signin https://__HOST__/sign-in

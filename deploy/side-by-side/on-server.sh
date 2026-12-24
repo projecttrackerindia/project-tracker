@@ -121,7 +121,7 @@ start() {
   echo "Free memory: ${free} MB"
   [ "$free" -ge 450 ] || [ "${FORCE:-}" = 1 ] || { echo "Too little memory to add the new app safely. Use a larger server (e2-standard-2), or run again with FORCE=1." >&2; exit 1; }
   docker compose --profile migrate --profile site pull -q
-  if [ -e "$NEW/db-local" ]; then docker compose up -d --wait pt2-db; bash "$NEW/local-db.sh" backup; fi
+  if [ -e "$NEW/db-local" ]; then docker compose up -d --wait pt2-db; bash "$NEW/local-db.sh" backup; bash "$NEW/local-db.sh" timer; fi
   docker compose run --rm pt2-migrate
   docker compose up -d pt2-api pt2-app
   if [ "${SITE:-}" = on ]; then touch "$NEW/site-on"; elif [ "${SITE:-}" = off ]; then rm -f "$NEW/site-on"; docker compose --profile site stop pt2-site; fi
@@ -135,7 +135,7 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
   cp "$CADDY" "$CADDY.before-pt2"
   local next; next=$(mktemp)
   # Start from the current site's own file: without our blocks, and with its own address back.
-  sed -e '/^# BEGIN pt2$/,/^# END pt2$/d' -e 's/^old\.{\$DOMAIN} { # pt2$/{$DOMAIN} {/' "$CADDY" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$next" # the second sed drops blank lines at the end
+  sed -e '/^\t*# BEGIN pt2$/,/^\t*# END pt2$/d' -e 's/^old\.{\$DOMAIN} { # pt2$/{$DOMAIN} {/' "$CADDY" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$next" # the second sed drops blank lines at the end
   [ "${1:-}" = off ] || { echo; sed "s/__HOST__/$HOST/" "$NEW/Caddyfile.app"; } >> "$next"
   if [ "${1:-}" != off ] && [ -e "$NEW/site-on" ]; then
     # The new website takes the main address; the earlier site moves to old.<address>, reachable only if you add that DNS record.
@@ -143,6 +143,9 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
     sed -i 's/^{\$DOMAIN} {$/old.{$DOMAIN} { # pt2/' "$next"
     { echo; sed -e "s/__SITE_HOST__/$SITE_HOST/" -e "s/__HOST__/$HOST/g" "$NEW/Caddyfile.site"; } >> "$next"
   fi
+  # Into the file's first block, which holds the settings for all sites.
+  if [ "${1:-}" != off ] && grep -qx '{' "$next"; then sed -i "0,/^{\$/{/^{\$/r $NEW/Caddyfile.log
+}" "$next"; fi
   cat "$next" > "$CADDY"; rm -f "$next"
   # If an earlier release replaced the file, the running Caddy still sees the old copy: hand it the new text directly.
   if old exec -T caddy sh -c 'cat > /tmp/next && caddy validate --adapter caddyfile --config /tmp/next >/tmp/check 2>&1 || { tail -3 /tmp/check; exit 1; }; caddy reload --adapter caddyfile --config /tmp/next' < "$CADDY"; then
@@ -152,7 +155,25 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
   fi
 }
 
+edge() { # a current Caddy with post-quantum HTTPS and few rights, instead of the 2.8 of the earlier site. Tried first; put back if the app stops answering.
+  local image=mirror.gcr.io/library/caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+  local file="$OLD/docker-compose.override.yml" saved line reset='depends_on: !reset [], '
+  saved=$(mktemp); [ ! -e "$file" ] || cp -p "$file" "$saved"
+  back() { if [ -s "$saved" ]; then cat "$saved" > "$file"; else rm -f "$file"; fi; }
+  up() { for _ in $(seq 20); do curl -fsS -m 5 --resolve "$HOST:443:127.0.0.1" -o /dev/null "https://$HOST/health" 2>/dev/null && return; sleep 3; done; return 1; }
+  up || { echo "The app does not answer now, so this is no moment to change Caddy." >&2; exit 1; }
+  [ -s "$saved" ] || { reset=; echo "services:" > "$file"; }
+  line="  caddy: { ${reset}image: \"$image\", read_only: true, tmpfs: [/tmp], cap_drop: [ALL], cap_add: [NET_BIND_SERVICE], security_opt: [\"no-new-privileges:true\"], mem_limit: 256m, pids_limit: 256 }"
+  sed -i '/^  caddy: {/d' "$file"; sed -i "/^services:/a\\$line" "$file"
+  if ! old pull -q caddy || ! old run --rm --no-deps -T caddy caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile </dev/null >/tmp/check 2>&1; then
+    tail -3 /tmp/check >&2; back; echo "The new Caddy refused the settings. Nothing was changed." >&2; exit 1
+  fi
+  old up -d --no-deps caddy
+  if up; then rm -f "$saved"; echo "Caddy: $(old exec -T caddy caddy version | cut -d' ' -f1). The app answers."
+  else back; old up -d --no-deps caddy; echo "The app did not answer through the new Caddy, so the previous one is back." >&2; exit 1; fi
+}
+
 case "$1" in
-  settings) settings;; extras) extras;; meet) meet;; scanner) scanner;; scanner-test) scanner_test;; clean) clean;; start) start;; publish) publish;;
+  settings) settings;; extras) extras;; meet) meet;; scanner) scanner;; scanner-test) scanner_test;; clean) clean;; start) start;; publish) publish;; edge) edge;;
   off) publish off; cd "$NEW" && docker compose --profile site stop; echo "The new app is off. Its data is kept.";;
 esac
