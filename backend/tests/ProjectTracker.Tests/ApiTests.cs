@@ -47,7 +47,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var mail = await db.OutboxEmails.Where(e => e.To == email && e.Subject.Contains("code"))
             .OrderByDescending(e => e.CreatedAt).FirstAsync();
-        return Regex.Match(mail.HtmlBody, @"letter-spacing:8px"">(\d{6})<").Groups[1].Value;
+        return Regex.Match(mail.HtmlBody, @"letter-spacing:8px"">([A-Z0-9-]{6,11})<").Groups[1].Value;
     }
 }
 
@@ -63,7 +63,7 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>, IA
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
         var code = await factory.LatestCodeAsync(email);
-        var res = await client.PostAsJsonAsync("/api/auth/verify",
+        var res = await client.VerifyAsync(
             new { email, code, name, workspaceName = workspace, acceptTerms = true });
         res.EnsureSuccessStatusCode();
         var token = (await res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString();
@@ -93,10 +93,10 @@ public sealed class ApiTests(ApiFactory factory) : IClassFixture<ApiFactory>, IA
         var wrong = real == "000000" ? "111111" : "000000";
         for (var i = 0; i < 5; i++)
             Assert.Equal(HttpStatusCode.Unauthorized,
-                (await client.PostAsJsonAsync("/api/auth/verify", new { email = "x@acme.in", code = wrong, name = "X", workspaceName = "X", acceptTerms = true })).StatusCode);
+                (await client.VerifyAsync(new { email = "x@acme.in", code = wrong, name = "X", workspaceName = "X", acceptTerms = true })).StatusCode);
         // Even the right code no longer works after five wrong tries.
         Assert.Equal(HttpStatusCode.Unauthorized,
-            (await client.PostAsJsonAsync("/api/auth/verify", new { email = "x@acme.in", code = real, name = "X", workspaceName = "X", acceptTerms = true })).StatusCode);
+            (await client.VerifyAsync(new { email = "x@acme.in", code = real, name = "X", workspaceName = "X", acceptTerms = true })).StatusCode);
     }
 
     [Fact]
@@ -201,7 +201,7 @@ public sealed class ExtrasTests(ApiFactory factory) : IClassFixture<ApiFactory>,
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         await client.PostAsJsonAsync("/api/auth/start", new { email = "owner@acme.in" });
         var code = await factory.LatestCodeAsync("owner@acme.in");
-        var session = await (await client.PostAsJsonAsync("/api/auth/verify", new { email = "owner@acme.in", code, name = "Priya", workspaceName = "Acme", acceptTerms = true }))
+        var session = await (await client.VerifyAsync(new { email = "owner@acme.in", code, name = "Priya", workspaceName = "Acme", acceptTerms = true }))
             .Content.ReadFromJsonAsync<JsonElement>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.GetProperty("accessToken").GetString());
 

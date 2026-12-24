@@ -23,7 +23,7 @@ public sealed class EverydayGapsTests(ApiFactory factory) : IClassFixture<ApiFac
     {
         var c = factory.CreateClient();
         (await c.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var b = await Ok(c.PostAsJsonAsync("/api/auth/verify", new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var b = await Ok(c.VerifyAsync(new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", b.GetProperty("accessToken").GetString());
         return (c, b.GetProperty("me").GetProperty("memberId").GetGuid());
     }

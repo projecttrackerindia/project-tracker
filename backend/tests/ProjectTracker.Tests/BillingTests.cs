@@ -58,7 +58,7 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
     {
         var c = factory.CreateClient();
         (await c.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var res = await c.PostAsJsonAsync("/api/auth/verify", new { email, code = await baseFactory.LatestCodeAsync(email), name = "Person", workspaceName = workspace, acceptTerms = true });
+        var res = await c.VerifyAsync(new { email, code = await baseFactory.LatestCodeAsync(email), name = "Person", workspaceName = workspace, acceptTerms = true });
         var body = await Ok(res);
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.GetProperty("accessToken").GetString());
         return (c, body.GetProperty("me"));
@@ -223,7 +223,7 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         await Ok(await Invite(owner, "new@acme.in"));
         await SignInAsync("new@acme.in");
         await factory.CreateClient().PostAsJsonAsync("/api/auth/start", new { email = "stranger@x.in" });
-        var refused = await factory.CreateClient().PostAsJsonAsync("/api/auth/verify", new { email = "stranger@x.in", code = await baseFactory.LatestCodeAsync("stranger@x.in"), name = "S", workspaceName = "S", acceptTerms = true });
+        var refused = await factory.CreateClient().VerifyAsync(new { email = "stranger@x.in", code = await baseFactory.LatestCodeAsync("stranger@x.in"), name = "S", workspaceName = "S", acceptTerms = true });
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 

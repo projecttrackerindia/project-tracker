@@ -102,7 +102,7 @@ public static class AuthEndpoints
             if (tokens.BrowserOf(http) is not { } browser || await Tickets.TryAsync(db, req.Ticket, browser, TicketStage.Invitation, ct) is not { } ticket) return StartAgain();
             var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ticket.UserId, ct);
             if (user is null || platform.Has(user.Email)) return StartAgain();
-            if (await entrance.AcceptAsync(user, req.Id, req.Name, ct) is not { } member) return Results.Problem("That invitation is no longer open. Ask for a new one.", statusCode: 404);
+            if (await entrance.AcceptAsync(user, req.Id, req.Name, ct) is not { } member) return Entrance.NotOpen();
             await Tickets.UseAsync(db, ticket, ct);
             return await entrance.OpenAsync(http, user, member, browser, ticket.SecondStepAt, "joined", first: true, ct);
         }).RequireRateLimiting("auth");
@@ -110,7 +110,7 @@ public static class AuthEndpoints
         g.MapPost("/decline", async (JoinRequest req, HttpContext http, TokenService tokens, AppDbContext db, Entrance entrance, CancellationToken ct) =>
         {
             if (tokens.BrowserOf(http) is not { } browser || await Tickets.TryAsync(db, req.Ticket, browser, TicketStage.Invitation, ct) is not { } ticket) return StartAgain();
-            return await entrance.DeclineAsync(ticket.UserId, req.Id, ct) ? Results.NoContent() : Results.NotFound();
+            return await entrance.DeclineAsync(ticket.UserId, req.Id, ct) ? Results.NoContent() : Entrance.NotOpen();
         }).RequireRateLimiting("auth");
 
         // The page says who it is showing. Another tab may have moved this browser to another workspace: then nothing is renewed, and the page

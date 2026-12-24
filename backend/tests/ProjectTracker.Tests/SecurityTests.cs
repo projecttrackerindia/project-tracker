@@ -28,10 +28,10 @@ public sealed class SecurityTests(ApiFactory factory) : IClassFixture<ApiFactory
 
     private async Task<Session> SignInAsync(string email, string? name = null, string? workspace = null, WebApplicationFactory<Program>? app = null)
     {
-        var client = (app ?? factory).CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var client = (app ?? factory).CreateBrowser();
         (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
         var code = await factory.LatestCodeAsync(email);
-        var res = await client.PostAsJsonAsync("/api/auth/verify", new { email, code, name, workspaceName = workspace, acceptTerms = true });
+        var res = await client.VerifyAsync(new { email, code, name, workspaceName = workspace, acceptTerms = true });
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadFromJsonAsync<JsonElement>(Json);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.GetProperty("accessToken").GetString());
@@ -107,7 +107,7 @@ public sealed class SecurityTests(ApiFactory factory) : IClassFixture<ApiFactory
         var client = factory.CreateClient();
         const string email = "target@acme.in";
         async Task<HttpStatusCode> Try(string code) =>
-            (await client.PostAsJsonAsync("/api/auth/verify", new { email, code, name = "T", workspaceName = "T", acceptTerms = true })).StatusCode;
+            (await client.VerifyAsync(new { email, code, name = "T", workspaceName = "T", acceptTerms = true })).StatusCode;
 
         for (var round = 0; round < 2; round++)
         {
@@ -116,9 +116,11 @@ public sealed class SecurityTests(ApiFactory factory) : IClassFixture<ApiFactory
             var wrong = real == "000000" ? "111111" : "000000";
             for (var i = 0; i < 5; i++) Assert.Equal(HttpStatusCode.Unauthorized, await Try(wrong));
         }
-        // Ten wrong guesses this hour: even a fresh, correct code is refused for now.
+        // Ten wrong guesses this hour: no more short codes. The next one has letters, far too many to guess, and works: nobody is locked out.
         await client.PostAsJsonAsync("/api/auth/start", new { email });
-        Assert.Equal(HttpStatusCode.Unauthorized, await Try(await factory.LatestCodeAsync(email)));
+        var longer = await factory.LatestCodeAsync(email);
+        Assert.Matches("^[A-Z2-9]{5}-[A-Z2-9]{5}$", longer);
+        Assert.Equal(HttpStatusCode.OK, await Try(longer.ToLowerInvariant().Replace("-", " ")));
     }
 
     [Fact]

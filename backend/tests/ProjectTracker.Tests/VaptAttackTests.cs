@@ -58,7 +58,7 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
     {
         var c = _app.CreateClient();
         (await c.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var b = await Ok(c.PostAsJsonAsync("/api/auth/verify", new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var b = await Ok(c.VerifyAsync(new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         var token = b.GetProperty("accessToken").GetString()!;
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var me = b.GetProperty("me");
@@ -140,8 +140,8 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
         var c = _app.CreateClient();
         (await c.PostAsJsonAsync("/api/auth/start", new { email = "bad@evil.test" })).EnsureSuccessStatusCode();
         var code = await baseFactory.LatestCodeAsync("bad@evil.test");
-        await Refused(c.PostAsJsonAsync("/api/auth/verify", new { email = "bad@evil.test", code, name = trap, workspaceName = "Evil", acceptTerms = true }));
-        await Refused(c.PostAsJsonAsync("/api/auth/verify", new { email = "bad@evil.test", code, name = "Bad", workspaceName = "evil.example/pay", acceptTerms = true }));
+        await Refused(c.VerifyAsync(new { email = "bad@evil.test", code, name = trap, workspaceName = "Evil", acceptTerms = true }));
+        await Refused(c.VerifyAsync(new { email = "bad@evil.test", code, name = "Bad", workspaceName = "evil.example/pay", acceptTerms = true }));
         var bad = await SignIn("bad2@evil.test", "Bad", "Evil");
         await Refused(bad.Http.PutAsJsonAsync("/api/me/profile", new { name = trap }));
         await Refused(bad.Http.PostAsJsonAsync("/api/projects", new { name = "Win at evil.example" }));

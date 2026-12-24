@@ -300,7 +300,8 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         var n = 0;
         n += await db.LoginCodes.IgnoreQueryFilters().Where(c => c.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(ct);
         n += await db.RefreshTokens.IgnoreQueryFilters().Where(t => t.ExpiresAt < now.AddDays(-7) || (t.RevokedAt != null && t.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
-        n += await db.SignInSessions.Where(s => s.EndsAt < now.AddDays(-7) || s.RevokedAt < now.AddDays(-7) || s.LastUsedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
+        var over = DateTimeOffset.UtcNow.AddDays(-7); // sign-ins go by the server's own clock everywhere, like the tokens they give out
+        n += await db.SignInSessions.Where(s => s.EndsAt < over || s.RevokedAt < over).ExecuteDeleteAsync(ct);
         n += await db.SignInTickets.Where(t => t.ExpiresAt < now).ExecuteDeleteAsync(ct);
         n += await db.KnownBrowsers.Where(b => b.LastUsedAt < now.AddDays(-365)).ExecuteDeleteAsync(ct);
         n += await db.SecondSteps.Where(s => s.ConfirmedAt == null && s.CreatedAt < now.AddDays(-1)).ExecuteDeleteAsync(ct); // begun and never finished

@@ -61,7 +61,7 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
     {
         var c = (on ?? factory).CreateClient();
         (await c.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var body = await Ok(await c.PostAsJsonAsync("/api/auth/verify", new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var body = await Ok(await c.VerifyAsync(new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.GetProperty("accessToken").GetString());
         return (c, body.GetProperty("me").GetProperty("memberId").GetGuid());
     }

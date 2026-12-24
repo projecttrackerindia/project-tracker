@@ -20,6 +20,8 @@ public sealed class AuthOptions
     public int CodeMinutes { get; set; } = 10;
     public int CodeMaxAttempts { get; set; } = 5;
     public int CodesPerWindow { get; set; } = 5;
+    /// <summary>The same for one network and one address, whatever browser it says it is.</summary>
+    public int CodesPerNetwork { get; set; } = 5;
     public int CodeWindowMinutes { get; set; } = 15;
     /// <summary>Wrong codes for one address in an hour, and in a day, after which only longer codes with letters are sent and taken. Nobody is locked out.</summary>
     public int CodeMaxFailuresPerHour { get; set; } = 10;

@@ -80,7 +80,7 @@ public sealed class FileTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
     {
         var c = _app.CreateClient();
         (await c.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var b = await Ok(c.PostAsJsonAsync("/api/auth/verify", new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var b = await Ok(c.VerifyAsync(new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", b.GetProperty("accessToken").GetString());
         return new(c, b.GetProperty("me").GetProperty("memberId").GetGuid());
     }

@@ -28,7 +28,7 @@ public sealed class MessagingTests(ApiFactory factory) : IClassFixture<ApiFactor
     {
         var client = (app ?? factory).CreateClient();
         (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var res = await client.PostAsJsonAsync("/api/auth/verify", new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true });
+        var res = await client.VerifyAsync(new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true });
         res.EnsureSuccessStatusCode();
         var b = await res.Content.ReadFromJsonAsync<JsonElement>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", b.GetProperty("accessToken").GetString());

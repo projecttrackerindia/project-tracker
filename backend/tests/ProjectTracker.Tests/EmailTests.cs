@@ -28,7 +28,7 @@ public sealed class EmailTests(ApiFactory factory) : IClassFixture<ApiFactory>, 
     {
         var client = factory.CreateClient();
         (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var b = await Ok(client.PostAsJsonAsync("/api/auth/verify", new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var b = await Ok(client.VerifyAsync(new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", b.GetProperty("accessToken").GetString());
         return (client, b.GetProperty("me").GetProperty("memberId").GetGuid(), b.GetProperty("welcome").GetString());
     }
@@ -92,7 +92,7 @@ public sealed class EmailTests(ApiFactory factory) : IClassFixture<ApiFactory>, 
         Assert.Equal(1, steps.GetProperty("tasks").GetInt32());
 
         Assert.Null((await SignIn("dev@mail.test")).Welcome);
-        Assert.Equal("Your Project Tracker sign-in code", (await Subjects("dev@mail.test"))[^1]);
+        Assert.Equal(["Your Project Tracker sign-in code", "New sign-in: Unknown browser"], (await Subjects("dev@mail.test"))[^2..]); // another browser
     }
 
     [Fact]

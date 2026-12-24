@@ -153,7 +153,7 @@ public sealed class PresenceApiTests(ApiFactory factory) : IClassFixture<ApiFact
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var res = await client.PostAsJsonAsync("/api/auth/verify", new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true });
+        var res = await client.VerifyAsync(new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true });
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadFromJsonAsync<JsonElement>();
         var token = body.GetProperty("accessToken").GetString()!;

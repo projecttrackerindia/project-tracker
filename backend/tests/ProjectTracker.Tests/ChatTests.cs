@@ -55,7 +55,7 @@ public sealed class ChatTests(ApiFactory baseFactory, ITestOutputHelper output) 
     {
         var client = factory.CreateClient();
         (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var body = await Ok(client.PostAsJsonAsync("/api/auth/verify", new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var body = await Ok(client.VerifyAsync(new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         var token = body.GetProperty("accessToken").GetString()!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return new(client, token, body.GetProperty("me").GetProperty("memberId").GetGuid());

@@ -86,9 +86,9 @@ public static class SecurityEndpoints
         g.MapGet("/me/invitations", async (CurrentMember me, Entrance entrance, CancellationToken ct) => Results.Ok(await entrance.WaitingAsync(me.UserId, ct)));
         // The page then moves over with /auth/switch.
         g.MapPost("/me/invitations/{id:guid}/join", async (Guid id, CurrentMember me, AppDbContext db, Entrance entrance, CancellationToken ct) =>
-            await entrance.AcceptAsync(await db.Users.FirstAsync(u => u.Id == me.UserId, ct), id, null, ct) is { } m ? Results.Ok(new { m.WorkspaceId }) : Results.Problem("That invitation is no longer open. Ask for a new one.", statusCode: 404)).RequireRateLimiting("heavy");
+            await entrance.AcceptAsync(await db.Users.FirstAsync(u => u.Id == me.UserId, ct), id, null, ct) is { } m ? Results.Ok(new { m.WorkspaceId }) : Entrance.NotOpen()).RequireRateLimiting("heavy");
         g.MapPost("/me/invitations/{id:guid}/decline", async (Guid id, CurrentMember me, Entrance entrance, CancellationToken ct) =>
-            await entrance.DeclineAsync(me.UserId, id, ct) ? Results.NoContent() : Results.NotFound()).RequireRateLimiting("heavy");
+            await entrance.DeclineAsync(me.UserId, id, ct) ? Results.NoContent() : Entrance.NotOpen()).RequireRateLimiting("heavy");
 
         // ---------- The workspace's rules ----------
         g.MapGet("/workspace/security", async (CurrentMember me, AppDbContext db, CancellationToken ct) => IsOwner(me) ? Results.Ok(await ViewAsync(me.Workspace!, db, ct)) : OwnersOnly());

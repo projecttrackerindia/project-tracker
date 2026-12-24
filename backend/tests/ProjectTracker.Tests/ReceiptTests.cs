@@ -27,7 +27,7 @@ public sealed class ReceiptTests(ApiFactory factory) : IClassFixture<ApiFactory>
     {
         var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
         (await client.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var body = await Ok(client.PostAsJsonAsync("/api/auth/verify", new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var body = await Ok(client.VerifyAsync(new { email, code = await factory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         var token = body.GetProperty("accessToken").GetString()!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return new(client, token, body.GetProperty("me").GetProperty("memberId").GetGuid());

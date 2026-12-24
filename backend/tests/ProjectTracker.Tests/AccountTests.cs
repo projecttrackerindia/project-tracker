@@ -46,10 +46,10 @@ public sealed class AccountTests(ApiFactory baseFactory) : IClassFixture<ApiFact
 
     private async Task<Person> SignIn(string email, string? name = null, string? workspace = null, string agent = Chrome)
     {
-        var c = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        var c = factory.CreateBrowser();
         c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", agent);
         (await c.PostAsJsonAsync("/api/auth/start", new { email })).EnsureSuccessStatusCode();
-        var res = await c.PostAsJsonAsync("/api/auth/verify", new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true });
+        var res = await c.VerifyAsync(new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true });
         var s = await Json(res);
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", s.GetProperty("accessToken").GetString());
         return new(c, s.GetProperty("me").GetProperty("memberId").GetGuid(), s.GetProperty("me").GetProperty("workspaceId").GetGuid(), CookieOf(res), email);
@@ -242,7 +242,7 @@ public sealed class AccountTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         async Task<List<JsonElement>> List(Person p) => [.. (await Json(await p.Http.GetAsync("/api/auth/sessions"))).EnumerateArray()];
         Assert.Equal(3, (await List(laptop)).Count); Assert.Single(await List(stranger));
         var other = (await List(laptop)).Single(s => s.GetProperty("device").GetString() == "Safari on iPhone"); Assert.False(other.GetProperty("current").GetBoolean());
-        await Db(laptop.Workspace, async db => Assert.Equal("New sign-in: Safari on iPhone", (await db.OutboxEmails.SingleAsync(e => e.Subject.StartsWith("New sign-in"))).Subject)); // told once, and not for the first sign-in or a browser we know
+        await Db(laptop.Workspace, async db => Assert.Equal(["New sign-in: Safari on iPhone", "New sign-in: Chrome on Windows"], await db.OutboxEmails.Where(e => e.Subject.StartsWith("New sign-in")).OrderBy(e => e.CreatedAt).Select(e => e.Subject).ToListAsync())); // not for the first one; the third is another computer of the same kind
 
         // Renewed a moment ago: neither the new token nor the one before it opens anything afterwards.
         var renewed = CookieOf(await Post("/api/auth/refresh", phone.Cookie)); Assert.Equal(3, (await List(laptop)).Count);
@@ -356,7 +356,7 @@ public sealed class AccountTests(ApiFactory baseFactory) : IClassFixture<ApiFact
     public async Task A_closed_workspace_can_be_opened_again_until_its_last_day_and_then_nothing_of_it_is_left()
     {
         var owner = await SignIn("o@acme.in", "Omar Owner", "Acme"); var dev = await Join(owner, "d@acme.in", "Dev Worker"); var pia = await Join(owner, "p@acme.in", "Pia Peer");
-        var globex = await SignIn("x@globex.in", "Xavier", "Globex"); await Json(await globex.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "d@acme.in" } })); await SignIn("d@acme.in");
+        var globex = await SignIn("x@globex.in", "Xavier", "Globex"); await Json(await globex.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "d@acme.in" } })); await (await SignIn("d@acme.in")).Http.JoinAllAsync();
         async Task<Guid> Fill(Person p, Guid with)
         {
             var project = (await Json(await p.Http.PostAsJsonAsync("/api/projects", new { name = "Website", createChat = true }))).GetProperty("id").GetGuid();

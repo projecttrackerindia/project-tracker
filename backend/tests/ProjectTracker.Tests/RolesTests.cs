@@ -41,7 +41,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         factory = baseFactory.WithWebHostBuilder(b => { foreach (var k in new[] { "Heavy", "Ai", "Chat", "Files", "Requests", "Search" }) b.UseSetting($"RateLimits:{k}PerMinute", "100000"); });
         var first = factory.CreateClient();
         await first.PostAsJsonAsync("/api/auth/start", new { email = "o@roles.test" });
-        var s = await Json(await first.PostAsJsonAsync("/api/auth/verify", new { email = "o@roles.test", code = await baseFactory.LatestCodeAsync("o@roles.test"), name = "Omar Owner", workspaceName = "Roles", acceptTerms = true }));
+        var s = await Json(await first.VerifyAsync(new { email = "o@roles.test", code = await baseFactory.LatestCodeAsync("o@roles.test"), name = "Omar Owner", workspaceName = "Roles", acceptTerms = true }));
         ws = s.GetProperty("me").GetProperty("workspaceId").GetGuid(); id['O'] = s.GetProperty("me").GetProperty("memberId").GetGuid();
         await Db(async db =>
         {
@@ -63,11 +63,10 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             open = Make("Website", "OPN", ProjectVisibility.Everyone, "JDG", "OJDGP", out openChat);
             closed = Make(Secret + " merger", "ZEB", ProjectVisibility.Team, "JD", "OJDLPG", out closedChat); // L, P and G once were in its chat
             await db.SaveChangesAsync();
-            var tokens = factory.Services.GetRequiredService<TokenService>();
             foreach (var m in await db.Members.Include(m => m.User).ToListAsync())
             {
                 var c = factory.CreateClient();
-                c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(m.User!, m));
+                c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await TestAuth.TokenAsync(factory.Services, m));
                 http[id.First(x => x.Value == m.Id).Key] = c;
             }
         });
@@ -283,6 +282,11 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("PUT /api/me/profile", Everyone, body: new { themeOptOut = false }),
             R("GET /api/me/export", Everyone), R("GET /api/me/delete-request", Everyone), R("POST /api/me/delete-request", Everyone), R("DELETE /api/me/delete-request", Everyone),
             R("POST /api/me/email/start", Everyone, body: new { email = "not an address" }), R("POST /api/me/email/verify", Everyone, body: new { email = "q@roles.test", currentCode = "", newCode = "" }),
+            R("GET /api/me/second-step", Everyone), R("POST /api/me/second-step/email-code", Everyone), R("POST /api/me/second-step/start", Everyone, body: new { code = "" }), R("POST /api/me/second-step/confirm", Everyone, body: new { code = "" }),
+            R("POST /api/me/second-step/codes", Everyone, body: new { code = "" }), R("POST /api/me/second-step/off", Everyone, body: new { code = "" }),
+            R("GET /api/me/invitations", Everyone), R("POST /api/me/invitations/{id:guid}/join", Everyone, $"/api/me/invitations/{Guid.NewGuid()}/join"), R("POST /api/me/invitations/{id:guid}/decline", Everyone, $"/api/me/invitations/{Guid.NewGuid()}/decline"),
+            // The company's security rules
+            R("GET /api/workspace/security", "O"), R("PUT /api/workspace/security", "O", body: new { inviteDomains = Array.Empty<string>(), secondStep = "Nobody", sessionLength = "Standard" }),
             // What can't be undone: owners only, each time with a fresh code
             R("POST /api/me/confirm-code", "O", body: new { @for = "nothing" }), R("GET /api/privacy/requests", "O"),
             R("POST /api/privacy/requests/{id:guid}/approve", "O", async _ => ($"/api/privacy/requests/{await NewErasure()}/approve", new { code = "" })),
@@ -345,8 +349,8 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         var table = Table();
         var routes = factory.Services.GetServices<EndpointDataSource>().SelectMany(s => s.Endpoints).OfType<RouteEndpoint>()
             .SelectMany(e => (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? []).Select(m => $"{m} /{e.RoutePattern.RawText!.Trim('/')}")).Distinct()
-            // Signing in, the product owner's own panel (its own check, in BillingTests), Razorpay's signed notices, the public announcement, the signed links under emails.
-            .Where(r => !new[] { " /api/auth/", " /api/platform", " /api/webhooks/", " /api/announcement", " /health", " /api/email/" }.Any(r.Contains)).ToList();
+            // Signing in, the product owner's own panel (its own check, in BillingTests), Razorpay's signed notices, the public announcement, the signed links under emails, and signing everyone out, which would end the rest of this test (VaptAuthTests has it).
+            .Where(r => !new[] { " /api/auth/", " /api/platform", " /api/webhooks/", " /api/announcement", " /health", " /api/email/", " /api/workspace/security/sign-out-everyone" }.Any(r.Contains)).ToList();
         Assert.Empty(routes.Except(table.Select(t => t.Route.Split(" #")[0])).Select(r => r + " has no row in the permissions table"));
         Assert.Empty(table.Select(t => t.Route.Split(" #")[0]).Except(routes));
 

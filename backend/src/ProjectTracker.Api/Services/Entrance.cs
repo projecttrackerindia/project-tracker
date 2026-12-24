@@ -11,7 +11,7 @@ namespace ProjectTracker.Api.Services;
 public sealed class AskLimit(AuthOptions options) : IDisposable
 {
     private readonly PartitionedRateLimiter<string> _limit = PartitionedRateLimiter.Create<string, string>(key => RateLimitPartition.GetFixedWindowLimiter(key,
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = options.CodesPerWindow, Window = TimeSpan.FromMinutes(options.CodeWindowMinutes) }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = options.CodesPerNetwork, Window = TimeSpan.FromMinutes(options.CodeWindowMinutes) }));
     public bool Take(HttpContext http, string email) { using var l = _limit.AttemptAcquire($"{ClientIp.Key(http)} {email}"); return l.IsAcquired; }
     public void Dispose() => _limit.Dispose();
 }
@@ -78,7 +78,7 @@ public sealed class Entrance(AppDbContext db, TenantContext tenant, TokenService
         // A paused workspace opens nothing, so it is only the last choice.
         var ids = active.Select(m => m.WorkspaceId).ToList();
         var paused = await db.Workspaces.Where(w => ids.Contains(w.Id) && w.SuspendedAt != null).Select(w => w.Id).ToListAsync(ct);
-        var member = active.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId) ?? active.OrderBy(m => paused.Contains(m.WorkspaceId)).ThenBy(m => moved.Contains(m)).ThenBy(m => m.CreatedAt).First();
+        var member = active.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId) ?? active.OrderBy(m => paused.Contains(m.WorkspaceId)).ThenBy(m => !moved.Contains(m)).ThenBy(m => m.CreatedAt).First();
         return await OpenAsync(http, user!, member, browser, secondStep, null, first: moved.Count == active.Count, ct);
     }
 
@@ -120,6 +120,9 @@ public sealed class Entrance(AppDbContext db, TenantContext tenant, TokenService
     }
 
     // ---------- Invitations ----------
+    /// <summary>The same for one that was used, taken back, or is somebody else's.</summary>
+    public static IResult NotOpen() => Results.Problem("That invitation is no longer open. Ask for a new one.", statusCode: 409, title: "NOT_OPEN");
+
     /// <summary>Those the person hasn't answered. Names are shown as in the email: they were typed by someone this person may not know.</summary>
     public async Task<List<InvitationDto>> WaitingAsync(Guid user, CancellationToken ct)
     {
