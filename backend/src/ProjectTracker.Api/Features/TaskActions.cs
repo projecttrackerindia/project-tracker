@@ -117,7 +117,7 @@ public static class TaskActions
             if (ids.Count is 0 or > MaxBulk) return Refs.Invalid("ids", $"Choose between 1 and {MaxBulk} tasks.");
             if (new[] { req.Status is not null, req.Priority is not null, req.AssigneeMemberId is not null, req.ClearAssignee, req.DueDate is not null, req.ClearDueDate, req.ProjectId is not null, req.AddLabelId is not null, req.RemoveLabelId is not null, req.Delete, req.Restore }.Count(x => x) != 1)
                 return Refs.Invalid("ids", "Choose one change at a time.");
-            if (req.Status is not null && !Enum.TryParse<TaskStatus>(req.Status, out _) || req.Priority is not null && !Enum.TryParse<TaskPriority>(req.Priority, out _)) return Refs.Invalid("status", "That choice isn't known.");
+            if (Choices.Wrong(req.Status, req.Priority) is { } odd) return odd.Result;
             var to = req.ProjectId is { } pid ? await db.Projects.FirstOrDefaultAsync(p => p.Id == pid && p.ArchivedAt == null, ct) : null;
             if (req.ProjectId is not null && to is null) return Results.NotFound();
             if ((req.AddLabelId ?? req.RemoveLabelId) is { } lid && !await db.Labels.AnyAsync(l => l.Id == lid, ct)) return Results.NotFound();

@@ -230,7 +230,7 @@ public static class AccountEndpoints
             await db.SaveChangesAsync(ct);
             var name = $"workspace-{WorkCalendar.Today(me.Workspace!, clock):yyyy-MM-dd}.zip";
             return Results.Stream(async stream => await WorkspaceExport.WriteAsync(stream, me, db, cipher, vault, ct), "application/zip", name);
-        }).RequireRateLimiting("heavy");
+        }).RequireRateLimiting("export");
     }
 
     private static async Task<object> MineAsync(AppDbContext db, Guid user, CancellationToken ct)

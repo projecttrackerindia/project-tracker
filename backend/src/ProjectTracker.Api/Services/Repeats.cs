@@ -115,7 +115,7 @@ public static class Repeats
         {
             ProjectId = p.Id, Project = p, Number = p.NextTaskNumber++, Title = r.Title, Description = r.Description, Priority = r.Priority, AssigneeMemberId = who, CreatedByMemberId = r.CreatedByMemberId,
             DueDate = made.Due, StartDate = r.SpanDays is { } n ? made.Due.AddDays(-n) : null, EstimateHours = r.EstimateHours, RepeatId = r.Id,
-            SortOrder = (await db.Tasks.MaxAsync(x => (double?)x.SortOrder, ct) ?? 0) + 1,
+            SortOrder = Numbers.After(await db.Tasks.MaxAsync(x => (double?)x.SortOrder, ct) ?? 0),
             Checklist = [.. r.Steps.Select((s, i) => new ChecklistItem { Text = s, SortOrder = i + 1 })],
         };
         db.Tasks.Add(t);

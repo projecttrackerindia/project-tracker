@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using ProjectTracker.Api.Data;
@@ -91,9 +93,15 @@ if (config.GetValue("Workers:Enabled", true))
 }
 
 // ---------- Web ----------
-builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    o.SerializerOptions.Converters.Add(new Numbers.DoubleGuard()); o.SerializerOptions.Converters.Add(new Numbers.DecimalGuard());
+});
+builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false); // a request that can't be read is a 400 in development too, as in production
 builder.Services.AddProblemDetails();
-var signalR = builder.Services.AddSignalR();
+builder.Services.AddSingleton<HubLimits>();
+var signalR = builder.Services.AddSignalR(o => o.AddFilter(typeof(HubLimits)));
 // With more than one API instance, live chat events must travel between them: set Redis:ConnectionString (Memorystore).
 if (config["Redis:ConnectionString"] is { Length: > 0 } redis) signalR.AddStackExchangeRedis(redis, o => o.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal("pt"));
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
@@ -163,6 +171,14 @@ builder.Services.AddRateLimiter(o =>
     // The assistant costs money per request; its monthly and daily limits are in AiMeter.
     o.AddPolicy("ai", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:AiPerMinute", 8), Window = TimeSpan.FromMinutes(1) }));
+    // Everything in a workspace, files included: one at a time, and a few a day. Counted a person, so somebody who may not download can't use up the owner's.
+    o.AddPolicy("export", http => RateLimitPartition.Get(Caller(http), _ => RateLimiter.CreateChained(
+        new ConcurrencyLimiter(new() { PermitLimit = 1 }), new FixedWindowRateLimiter(new() { PermitLimit = config.GetValue("RateLimits:ExportsPerDay", 5), Window = TimeSpan.FromDays(1) }))));
+    o.OnRejected = async (ctx, ct) =>
+    {
+        if (ctx.HttpContext.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName == "export")
+            await Results.Problem("Everything can be downloaded a few times a day, one download at a time. Please try again later.", statusCode: 429, title: "EXPORT_LIMIT").ExecuteAsync(ctx.HttpContext);
+    };
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
         http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new SlidingWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:RequestsPerMinute", 600), Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
