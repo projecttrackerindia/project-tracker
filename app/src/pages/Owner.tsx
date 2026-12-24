@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, del, get, onStepUp, post } from '../api'
 import { Select, useConfirm } from '../controls'
-import { ago, fmtMoment, forgetPages, useAction, useData } from '../lib'
+import { ago, fmtMoment, forgetPages, prefetch, useAction, useData } from '../lib'
 import { usePhone } from '../settings-ui'
 import { Empty, ErrorState, Field, Icon, Loading, Logo, Pill, Section } from '../ui'
 import { ADMIN_TABS, adminPage } from './Admin'
@@ -102,7 +102,9 @@ function Console({ s }: { s: State }) {
   const { tab = '', id } = useParams(), nav = useNavigate(), small = usePhone()
   const at = id ? 'workspaces' : tab, title = TABS.find(t => t[0] === at)?.[1] ?? 'Not found'
   const out = async () => { try { await post('/platform/session/sign-out') } finally { forgetPages(); location.assign('/owner') } }
-  useEffect(() => { document.title = `${title} · Owner console`; window.scrollTo(0, 0) }, [title, id])
+  useEffect(() => { prefetch(['/platform/overview', '/platform/workspaces?q=&plan=&page=0', '/platform/users?q=', '/platform/payments', '/platform/privacy-requests', '/platform/settings', '/platform/meet', '/platform/audit', '/platform/security']) }, [])
+  useEffect(() => { document.title = `${title} · Owner console` }, [title])
+  useLayoutEffect(() => { window.scrollTo(0, 0) }, [at, id]) // the menu stays where it is, so a section starts at its top
   return <div className="own">
     <a href="#main" className="skip">Skip to content</a>
     <aside className="own-side">

@@ -98,7 +98,7 @@ public sealed class VaptAccessTests(ApiFactory baseFactory, Xunit.Abstractions.I
     {
         var c = factory.CreateClient();
         await c.PostAsJsonAsync("/api/auth/start", new { email });
-        var s = await Json(await c.PostAsJsonAsync("/api/auth/verify", new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
+        var s = await Json(await c.VerifyAsync(new { email, code = await baseFactory.LatestCodeAsync(email), name, workspaceName = workspace, acceptTerms = true }));
         return (s.GetProperty("me").GetProperty("workspaceId").GetGuid(), s.GetProperty("me").GetProperty("memberId").GetGuid());
     }
 
@@ -136,7 +136,7 @@ public sealed class VaptAccessTests(ApiFactory baseFactory, Xunit.Abstractions.I
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var m = await db.Members.IgnoreQueryFilters().Include(x => x.User).FirstAsync(x => x.Id == id[c]);
-        token[c] = factory.Services.GetRequiredService<TokenService>().CreateAccessToken(m.User!, m);
+        token[c] = await TestAuth.TokenAsync(factory.Services, m);
         http[c] = factory.CreateClient();
         http[c].DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token[c]);
     }
@@ -699,6 +699,7 @@ public sealed class VaptAccessTests(ApiFactory baseFactory, Xunit.Abstractions.I
         Assert.Contains("ProjectMembers.MemberId: 1", stopped.MessageText);
         await Db(wsA, db => db.Database.ExecuteSqlAsync($"""delete from "ProjectMembers" where "MemberId" = {id['Y']}"""));
         await Migrate(null);
+        foreach (var c in "PML") await EnterAsync(c); // going back that far forgot the sign-ins
         var p = await Text('P', "/api/notifications");
         Assert.Contains("Kept one", p); Assert.Contains("Kept chat", p); Assert.DoesNotContain(Hidden, p);
         var m = await Text('M', "/api/notifications"); Assert.Contains("Dev Worker asked for time off", m); Assert.DoesNotContain("sick", m);

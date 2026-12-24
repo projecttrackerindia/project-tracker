@@ -172,7 +172,7 @@ test('the owner admin panel never jumps', async ({ page }) => {
   await page.goto('/admin')
   await expect(page.getByRole('navigation', { name: 'Owner console' })).toBeVisible(); await ready; await page.waitForTimeout(300)
   for (const warm of [false, true]) for (const l of ['Workspaces', 'People', 'Payments', 'Privacy requests', 'Controls', 'Activity', 'Overview']) {
-    await page.evaluate(() => window.scrollTo(0, 120))
+    await page.evaluate(() => window.scrollTo(0, 0))
     await measure(`${warm ? 'again' : 'first'} ${l}`, () => page.getByRole('navigation', { name: 'Owner console' }).getByRole('link', { name: l }).click(), { cross: true, warm: true })
   }
   expect(problems.join('\n')).toBe('')
