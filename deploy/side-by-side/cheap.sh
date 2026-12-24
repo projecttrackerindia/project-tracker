@@ -31,7 +31,9 @@ echo "== 1/6 Backup bucket, and a last Cloud SQL backup"
 "${G[@]}" storage buckets describe "gs://$BACKUPS" >/dev/null 2>&1 || "${G[@]}" storage buckets create "gs://$BACKUPS" --location "$REGION" --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=7d
 L=$(mktemp); echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":30,"matchesPrefix":["app/"]}}]}' > "$L"
 "${G[@]}" storage buckets update "gs://$BACKUPS" --lifecycle-file="$L" >/dev/null; rm -f "$L"
-"${G[@]}" storage buckets add-iam-policy-binding "gs://$BACKUPS" --member "serviceAccount:$SA" --role roles/storage.objectUser >/dev/null
+# The server may add and read backups, but not overwrite or delete one: someone who breaks into it can't destroy them.
+for role in objectCreator objectViewer; do "${G[@]}" storage buckets add-iam-policy-binding "gs://$BACKUPS" --member "serviceAccount:$SA" --role "roles/storage.$role" >/dev/null; done
+"${G[@]}" storage buckets remove-iam-policy-binding "gs://$BACKUPS" --member "serviceAccount:$SA" --role roles/storage.objectUser >/dev/null 2>&1 || true
 on 'sudo test -e /opt/pt2/db-local' || "${G[@]}" sql backups create --instance "$SQL" --description "Before moving the database"
 "${G[@]}" compute scp --zone "$ZONE" docker-compose.db.yml local-db.sh on-server.sh "$VM":/tmp/
 on "cd /tmp && sudo mv docker-compose.db.yml local-db.sh on-server.sh /opt/pt2/ && echo $BACKUPS | sudo tee /opt/pt2/backup-bucket >/dev/null"
