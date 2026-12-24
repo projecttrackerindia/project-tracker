@@ -60,22 +60,51 @@ public static class ChatEndpoints
         return (add, null);
     }
 
-    /// <summary>Forwarded files are copies of their own, so deleting the first message leaves them. Locked ones stay locked: only the bytes are copied.</summary>
-    internal static async Task<List<Attachment>> CopyFilesAsync(Message from, Guid to, CurrentMember me, AppDbContext db, FileVault vault, IFieldCipher cipher, CancellationToken ct)
+    /// <summary>
+    /// Forwarded files are copies of their own, so deleting the first message leaves them. Locked ones stay locked: only the bytes are copied.
+    /// Their space is taken first, in the same turn as uploads, so several at once can't go over it. Null when there isn't enough.
+    /// </summary>
+    internal static async Task<List<Attachment>?> CopyFilesAsync(Message from, Guid to, long quota, CurrentMember me, AppDbContext db, FileVault vault, IFieldCipher cipher, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
-        var made = new List<Attachment>();
+        var pairs = new List<(Attachment From, Attachment Copy)>();
         foreach (var a in await db.Attachments.AsNoTracking().Where(a => a.MessageId == from.Id && (a.State == FileState.Ready || a.State == FileState.Careful) && (a.ExpiresAt == null || a.ExpiresAt > now)).OrderBy(a => a.CreatedAt).ToListAsync(ct))
-        {
             // What the check found goes along, so a copy never looks safer than the first one.
-            var copy = new Attachment { WorkspaceId = a.WorkspaceId, ConversationId = to, UploaderMemberId = me.Id, NameCipher = a.NameCipher, ContentType = a.ContentType, Size = a.Size, Protected = a.Protected, ExpiresAt = a.ExpiresAt,
-                State = a.State, PartBytes = a.PartBytes, KeyId = a.PartBytes > 0 ? await cipher.ActiveKeyIdAsync(a.WorkspaceId, ct) : a.KeyId, HasThumb = a.HasThumb,
-                CheckCode = a.CheckCode, CheckMessage = a.CheckMessage, RealType = a.RealType, CheckedBy = a.CheckedBy, CheckedAt = a.CheckedAt };
-            if (await vault.CopyAsync(a, await db.FileParts.AsNoTracking().Where(p => p.AttachmentId == a.Id).ToListAsync(ct), copy, ct) is not { } parts) continue;
-            db.FileParts.AddRange(parts);
-            made.Add(copy);
+            pairs.Add((a, new Attachment { WorkspaceId = a.WorkspaceId, ConversationId = to, UploaderMemberId = me.Id, NameCipher = a.NameCipher, ContentType = a.ContentType, Size = a.Size, Protected = a.Protected, ExpiresAt = a.ExpiresAt,
+                State = FileState.Uploading, PartBytes = a.PartBytes, KeyId = a.PartBytes > 0 ? await cipher.ActiveKeyIdAsync(a.WorkspaceId, ct) : a.KeyId, HasThumb = a.HasThumb,
+                CheckCode = a.CheckCode, CheckMessage = a.CheckMessage, RealType = a.RealType, CheckedBy = a.CheckedBy, CheckedAt = a.CheckedAt }));
+        if (pairs.Count == 0) return [];
+        await using (var turn = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended({me.WorkspaceId.ToString()}, 7))", ct);
+            if (await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct) + pairs.Sum(p => p.Copy.Size) > quota) return null;
+            db.Attachments.AddRange(pairs.Select(p => p.Copy));
+            await db.SaveChangesAsync(ct);
+            await turn.CommitAsync(ct);
         }
-        return made;
+        var made = new List<Attachment>();
+        try
+        {
+            foreach (var (a, copy) in pairs)
+            {
+                if (await vault.CopyAsync(a, await db.FileParts.AsNoTracking().Where(p => p.AttachmentId == a.Id).ToListAsync(ct), copy, ct) is not { } parts) { db.Attachments.Remove(copy); continue; }
+                db.FileParts.AddRange(parts);
+                copy.State = a.State;
+                made.Add(copy);
+            }
+            return made;
+        }
+        catch { await DropCopiesAsync(pairs.Select(p => p.Copy), db, vault); throw; }
+    }
+
+    /// <summary>The message wasn't sent after all.</summary>
+    internal static async Task DropCopiesAsync(IEnumerable<Attachment> copies, AppDbContext db, FileVault vault)
+    {
+        foreach (var c in copies.ToList())
+        {
+            await db.Attachments.Where(a => a.Id == c.Id && a.MessageId == null).ExecuteDeleteAsync(CancellationToken.None);
+            await vault.DeleteAsync(c, CancellationToken.None);
+        }
     }
 
     public static void Map(WebApplication app)

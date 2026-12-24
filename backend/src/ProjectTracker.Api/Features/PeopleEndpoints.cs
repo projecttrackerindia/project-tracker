@@ -231,11 +231,9 @@ public static partial class PeopleEndpoints
             {
                 if (await db.Attachments.AnyAsync(a => a.MessageId == source.Id && a.State == FileState.Checking, ct)) return Refs.Invalid("forwardOf", "A file in that message is still being checked. Try again in a moment.");
                 var quota = config.GetValue("Files:WorkspaceQuotaMb", 5120L) * 1024 * 1024;
-                var more = await db.Attachments.Where(a => a.MessageId == source.Id).SumAsync(a => a.Size, ct);
-                if (more > 0 && await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct) + more > quota) return Refs.Invalid("forwardOf", "Your workspace is out of file space, so the files can't be copied.");
-                files = await ChatEndpoints.CopyFilesAsync(source, id, me, db, vault, cipher, ct);
-                if (body.Length == 0 && source.Sticker is null && files.Count == 0) return Refs.Invalid("forwardOf", "There is nothing left in that message to forward.");
-                db.Attachments.AddRange(files);
+                if (await ChatEndpoints.CopyFilesAsync(source, id, quota, me, db, vault, cipher, ct) is not { } copies) return Refs.Invalid("forwardOf", "Your workspace is out of file space, so the files can't be copied.");
+                files = copies;
+                if (body.Length == 0 && source.Sticker is null && files.Count == 0) { await db.SaveChangesAsync(ct); return Refs.Invalid("forwardOf", "There is nothing left in that message to forward."); }
             }
             var msg = new Message { ConversationId = id, AuthorMemberId = me.Id, ParentMessageId = req.ParentMessageId, QuotedMessageId = req.QuoteOf, Forwarded = source is not null, MentionsAll = req.MentionAll,
                 ClientId = req.ClientId, SharedTaskId = req.SharedTaskId, Sticker = req.Sticker, BodyCipher = await cipher.EncryptAsync(me.WorkspaceId, body, ct) };
@@ -266,6 +264,7 @@ public static partial class PeopleEndpoints
             {
                 // The same message twice at the same moment: the other one was first.
                 db.ChangeTracker.Clear();
+                if (source is not null) await ChatEndpoints.DropCopiesAsync(files, db, vault);
                 if (await db.Messages.AsNoTracking().FirstOrDefaultAsync(m => m.AuthorMemberId == me.Id && m.ClientId == req.ClientId && m.ConversationId == id, ct) is not { } first) throw;
                 return Results.Ok((await ToDtos([first], db, cipher, ct))[0]);
             }
