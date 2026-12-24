@@ -4,11 +4,14 @@
 let accessToken: string | null = null
 let refreshing: Promise<boolean> | null = null
 let lastSession: unknown = null
-const listeners = new Set<() => void>()
+/** The server said that the session is over. A broken connection says nothing about it. */
+let ended = false
+const listeners = new Set<(ended: boolean) => void>()
 
 export function setToken(token: string | null) { accessToken = token }
 export function getToken() { return accessToken }
-export function onSignedOut(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn) } }
+/** Ended is false when the server couldn't be asked: then the person may well still be signed in after a reload. */
+export function onSignedOut(fn: (ended: boolean) => void) { listeners.add(fn); return () => { listeners.delete(fn) } }
 
 export class ApiError extends Error {
   status: number
@@ -23,12 +26,13 @@ async function refresh(): Promise<boolean> {
   refreshing ??= (async () => {
     try {
       const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
+      ended = res.status === 401
       if (!res.ok) return false
       const body = await res.json()
       accessToken = body.accessToken
       lastSession = body
       return true
-    } catch { return false } finally { setTimeout(() => { refreshing = null }, 0) }
+    } catch { ended = false; return false } finally { setTimeout(() => { refreshing = null }, 0) }
   })()
   return refreshing
 }
@@ -40,7 +44,11 @@ export async function freshToken(): Promise<string> {
 }
 
 /** Restores a session from the refresh cookie after a page reload. Returns the session or null. */
-export async function tryRestoreSession<T>(): Promise<T | null> { return (await refresh()) ? (lastSession as T) : null }
+export async function tryRestoreSession<T>(): Promise<T | null> {
+  if (await refresh()) return lastSession as T
+  if (ended) listeners.forEach(l => l(true)) // it ended while this browser was closed
+  return null
+}
 
 async function readError(res: Response): Promise<ApiError> {
   let message = res.status === 429 ? 'Too many tries. Please wait a minute.' : 'Something went wrong. Please try again.'
@@ -74,7 +82,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   let res = await go()
   if (res.status === 401 && !path.startsWith('/auth/')) {
     if (await refresh()) res = await go()
-    else { accessToken = null; listeners.forEach(l => l()) }
+    else { accessToken = null; listeners.forEach(l => l(ended)) }
   }
   if (!res.ok) {
     const e = await readError(res)

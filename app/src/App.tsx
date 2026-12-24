@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { afterSignIn, AuthProvider, DirectoryProvider, ThemeProvider, ToastProvider, useAuth } from './lib'
 import { AiProvider } from './ai'
+import { Boundary } from './Boundary'
 import { ConfirmProvider } from './controls'
 import { CreateProvider, useCreate } from './popups'
 import { Layout } from './Shell'
@@ -70,7 +71,7 @@ const warm = () => { for (const load of [() => import('./pages/Tasks'), () => im
 export default function App() {
   useEffect(() => { const t = setTimeout(warm, 1500); return () => clearTimeout(t) }, [])
   return (
-    <BrowserRouter>
+    <Boundary><BrowserRouter>
       <ToastProvider><ConfirmProvider>
         <AuthProvider>
           <Suspense fallback={<div className="main"><Loading rows={2} /></div>}>
@@ -115,6 +116,6 @@ export default function App() {
           </Suspense>
         </AuthProvider>
       </ConfirmProvider></ToastProvider>
-    </BrowserRouter>
+    </BrowserRouter></Boundary>
   )
 }
