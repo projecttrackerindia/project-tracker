@@ -32,3 +32,6 @@ updates:
     schedule: { interval: weekly }
     groups:
       e2e: { patterns: ["*"] }
+  - package-ecosystem: docker
+    directory: /deploy/scanner
+    schedule: { interval: weekly }
