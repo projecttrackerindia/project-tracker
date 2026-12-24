@@ -17,5 +17,5 @@ adb logcat -d -t 2000 | grep -iE "capacitor|AndroidRuntime" | tail -40 > shots/l
 (cd android && ./gradlew --no-daemon -q :app:assembleDebug :app:assembleDebugAndroidTest)
 adb uninstall $APP >/dev/null; adb install android/app/build/outputs/apk/debug/app-debug.apk; adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell pm grant $APP android.permission.POST_NOTIFICATIONS
-adb shell am instrument -w $APP.test/androidx.test.runner.AndroidJUnitRunner | tee shots/device-test.txt; grep -q '^OK' shots/device-test.txt
+adb shell am instrument -w -e class $APP.AlertsOnPhoneTest $APP.test/androidx.test.runner.AndroidJUnitRunner | tee shots/device-test.txt; grep -q '^OK' shots/device-test.txt
 adb shell cmd statusbar expand-notifications; sleep 4; shot 4-notifications

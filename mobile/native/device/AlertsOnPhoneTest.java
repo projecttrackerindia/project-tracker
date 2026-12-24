@@ -25,6 +25,11 @@ public class AlertsOnPhoneTest {
         PushService.show(c, note("leave", "Arjun asked for time off", "", "/leave", "b"));
         PushService.show(c, note("tasks", "Meera gave you a task", "Write the release notes · due Mon 28 Dec", "/tasks/1", "c"));
         Thread.sleep(1500);
-        assertEquals(3, java.util.Arrays.stream(PushService.manager(c).getActiveNotifications()).filter(s -> s.getId() == 0 && s.getTag() != null && !s.getTag().startsWith("ranker")).count());
+        // Android adds a heading of its own when there are several; only ours are counted. The chat is there once, with the newer text.
+        java.util.List<String> ours = new java.util.ArrayList<>();
+        for (android.service.notification.StatusBarNotification n : PushService.manager(c).getActiveNotifications())
+            if (n.getNotification().extras.getString(PushService.LINK) != null) ours.add(n.getTag() + "=" + n.getNotification().extras.getCharSequence("android.title"));
+        java.util.Collections.sort(ours);
+        assertEquals("[/messages?c=1=Nadia sent 2 messages, b=Arjun asked for time off, c=Meera gave you a task]", ours.toString());
     }
 }
