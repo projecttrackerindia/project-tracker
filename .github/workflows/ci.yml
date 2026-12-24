@@ -34,7 +34,7 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - name: Restore
-        run: dotnet restore backend/ProjectTracker.slnx
+        run: dotnet restore backend/ProjectTracker.slnx --locked-mode # exactly the versions in packages.lock.json
       - name: Build (warnings as errors)
         run: dotnet build backend/ProjectTracker.slnx --no-restore -c Release -warnaserror
       - name: Test
