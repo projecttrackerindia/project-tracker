@@ -71,10 +71,12 @@ public sealed class Erasure(AppDbContext db, TenantContext tenant, Leaving leavi
         var m = await db.Members.FirstOrDefaultAsync(x => x.Id == request.MemberId && x.UserId == request.UserId, ct);
         if (m is not null)
         {
+            await PeopleTurn.LockAsync(db, m.WorkspaceId, ct);
             if (await OnlyOwnerAsync(m, ct)) return false; // became the last owner since: the claim is rolled back and it is tried again tomorrow
             await ForgetAsync(m, ct);
         }
         await tx.CommitAsync(ct);
+        if (m is not null) LiveConnections.End(m.Id);
         return true;
     }
 

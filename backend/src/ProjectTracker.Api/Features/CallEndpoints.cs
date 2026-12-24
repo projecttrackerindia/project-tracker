@@ -273,7 +273,7 @@ public static class CallEndpoints
             var sees = conv.ProjectId is { } cp ? await ProjectAccess.WhoSeesAsync(db, cp, ct) : null;
             var off = conv.Members.Where(m => ChatRules.Level(m, conv, DateTimeOffset.UtcNow) == ChatAlerts.Off).Select(m => m.MemberId).ToHashSet(); // muted: the call is in the chat, and rings nobody
             foreach (var m in conv.Members.Where(m => m.MemberId != me.Id && !off.Contains(m.MemberId) && sees?.Contains(m.MemberId) != false))
-                await notify.NotifyAsync(m.MemberId, "message", $"{author} started a call{where}", "", $"/messages?c={id}", ct: ct);
+                await notify.NotifyAsync(m.MemberId, "message", $"{author} started a call{where}", "", $"/messages?c={id}", about: new(Chat: id), ct: ct);
             await db.SaveChangesAsync(ct);
             var dto = (await PeopleEndpoints.ToDtos([msg], db, cipher, ct))[0];
             await hub.Clients.Group(id.ToString()).SendAsync("message", dto, ct);

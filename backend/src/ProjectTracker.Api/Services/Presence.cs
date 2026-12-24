@@ -327,7 +327,7 @@ public sealed class Presence(IServiceScopeFactory scopes, IHubContext<ChatHub> h
         {
             var name = await db.Members.Where(m => m.Id == x.TargetMemberId).Select(m => m.User!.Name).FirstAsync(ct);
             var chat = await db.Conversations.Where(c => c.Kind == ConversationKind.Direct && c.Members.Any(m => m.MemberId == x.WatcherMemberId) && c.Members.Any(m => m.MemberId == x.TargetMemberId)).Select(c => c.Id).FirstOrDefaultAsync(ct);
-            db.Notifications.Add(new Notification { RecipientMemberId = x.WatcherMemberId, Kind = "back", Title = $"{name} is back", Link = chat == Guid.Empty ? "/messages" : $"/messages?c={chat}" });
+            db.Notifications.Add(new Notification { RecipientMemberId = x.WatcherMemberId, Kind = "back", Title = $"{name} is back", Link = chat == Guid.Empty ? "/messages" : $"/messages?c={chat}", ConversationId = chat == Guid.Empty ? null : chat });
             db.Remove(x);
         }
         await db.SaveChangesAsync(ct);

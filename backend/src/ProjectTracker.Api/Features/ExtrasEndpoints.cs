@@ -29,20 +29,20 @@ public static class ExtrasEndpoints
             var people = db.Members.AsNoTracking().Where(m => m.Status != MemberStatus.Removed);
             // Guests find only people they work with, by name.
             var known = (await Viewer.KnownPeopleAsync(db, me, ct))?.ToList();
-            if (known is not null) people = people.Where(m => known.Contains(m.Id));
+            if (known is not null) people = people.Where(m => known.Contains(m.Id) && (!m.NameHidden || m.Status == MemberStatus.Active));
             foreach (var w in TaskLists.Words(q))
             {
                 var like = TaskLists.Like(w);
                 projects = projects.Where(p => EF.Functions.ILike(p.Name, like) || EF.Functions.ILike(p.Key, like));
-                people = known is not null ? people.Where(m => EF.Functions.ILike(m.User!.Name, like)) : people.Where(m => EF.Functions.ILike(m.User!.Name, like) || EF.Functions.ILike(m.User.Email, like) || EF.Functions.ILike(m.Title, like));
+                people = known is not null ? people.Where(m => EF.Functions.ILike((m.NameHidden && m.Status != MemberStatus.Active ? m.User!.Email : m.User!.Name), like)) : people.Where(m => EF.Functions.ILike((m.NameHidden && m.Status != MemberStatus.Active ? m.User!.Email : m.User!.Name), like) || EF.Functions.ILike(m.User.Email, like) || EF.Functions.ILike(m.Title, like));
             }
             var foundTasks = await tasks.OrderByDescending(t => t.Project!.Key + "-" + t.Number.ToString() == q.ToUpper()).ThenBy(t => t.Status == TaskStatus.Done)
                 .ThenByDescending(t => EF.Functions.ILike(t.Title, starts)).ThenByDescending(t => EF.Functions.ILike(t.Title, word)).ThenByDescending(t => t.UpdatedAt).Take(8)
                 .Select(t => new { t.Id, key = t.Project!.Key + "-" + t.Number, t.Title, status = t.Status.ToString(), color = t.Project.Color }).ToListAsync(ct);
             var foundProjects = await projects.OrderByDescending(p => p.Key == q.ToUpper()).ThenByDescending(p => EF.Functions.ILike(p.Name, starts)).ThenBy(p => p.Name).Take(5)
                 .Select(p => new { p.Id, p.Name, p.Key, p.Color }).ToListAsync(ct);
-            var foundPeople = await people.OrderByDescending(m => EF.Functions.ILike(m.User!.Name, starts)).ThenByDescending(m => EF.Functions.ILike(m.User!.Name, word)).ThenBy(m => m.User!.Name).Take(5)
-                .Select(m => new { m.Id, m.User!.Name, m.Title, m.AvatarColor }).ToListAsync(ct);
+            var foundPeople = await people.OrderByDescending(m => EF.Functions.ILike((m.NameHidden && m.Status != MemberStatus.Active ? m.User!.Email : m.User!.Name), starts)).ThenByDescending(m => EF.Functions.ILike((m.NameHidden && m.Status != MemberStatus.Active ? m.User!.Email : m.User!.Name), word)).ThenBy(m => (m.NameHidden && m.Status != MemberStatus.Active ? m.User!.Email : m.User!.Name)).Take(5)
+                .Select(m => new { m.Id, Name = (m.NameHidden && m.Status != MemberStatus.Active ? m.User!.Email : m.User!.Name), m.Title, m.AvatarColor }).ToListAsync(ct);
             return Results.Ok(new
             {
                 tasks = foundTasks, projects = foundProjects, people = foundPeople,
@@ -116,7 +116,7 @@ public static class ExtrasEndpoints
             {
                 var m = visible[r.MemberId];
                 var closed = r.ProjectId is { } rp && db.HiddenProjects.Contains(rp); // the hours count, the work stays private
-                sb.AppendJoin(',', Csv.Cell(r.Date.ToString("yyyy-MM-dd")), Csv.Cell(m.User!.Name), Csv.Cell(m.User.Email), Csv.Cell(closed ? "Private project" : r.Project),
+                sb.AppendJoin(',', Csv.Cell(r.Date.ToString("yyyy-MM-dd")), Csv.Cell(m.ShownName), Csv.Cell(m.User!.Email), Csv.Cell(closed ? "Private project" : r.Project),
                     Csv.Cell(r.Task), (r.Minutes / 60m).ToString("0.##", CultureInfo.InvariantCulture), r.Source.ToString(), Csv.Cell(closed && r.MemberId != me.Id ? "" : r.Note)).Append("\r\n");
             }
             audit.Log(me.UserId, "time.exported", "Workspace", ws.Id, $"{from}..{to}");

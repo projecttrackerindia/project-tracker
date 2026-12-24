@@ -123,7 +123,7 @@ public static class Repeats
         if (who is { } to)
         {
             var notify = sp.GetRequiredService<Notifier>();
-            await notify.NotifyAsync(to, "assigned", $"Time for {t.Title} again", $"{p.Name} · due {made.Due:ddd d MMM}", $"/tasks/{t.Id}", mail: _ => MailGroups.TaskMail([t], [], notify.App), ct: ct);
+            await notify.NotifyAsync(to, "assigned", $"Time for {t.Title} again", $"{p.Name} · due {made.Due:ddd d MMM}", $"/tasks/{t.Id}", mail: _ => MailGroups.TaskMail([t], [], notify.App), about: About.This(t), ct: ct);
         }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

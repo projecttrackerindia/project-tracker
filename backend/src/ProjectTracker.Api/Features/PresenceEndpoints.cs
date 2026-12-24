@@ -44,7 +44,7 @@ public sealed partial class ChatHub
 
     public override Task OnDisconnectedAsync(Exception? exception)
     {
-        LiveChats.Closed(Context.ConnectionId);
+        LiveChats.Closed(Context.ConnectionId); LiveConnections.Gone(Context.ConnectionId);
         if (Context.Items.TryGetValue("here", out var h) && h is ValueTuple<Guid, Guid> x)
             Context.GetHttpContext()?.RequestServices.GetRequiredService<IPresence>().Gone(x.Item1, x.Item2, Context.ConnectionId);
         return base.OnDisconnectedAsync(exception);

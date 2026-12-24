@@ -126,6 +126,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<Workspace>().Property(x => x.ProgramFiles).HasDefaultValue(ProgramFiles.NotAllowed);
         b.Entity<MeetConnection>().HasKey(x => x.MemberId);
         b.Entity<Notification>().HasIndex(x => new { x.RecipientMemberId, x.CreatedAt });
+        b.Entity<Notification>().HasIndex(x => x.TaskId).HasFilter("\"TaskId\" is not null"); // they follow a task that moves
+        // Database defaults, so the version still running while a new one is rolled out can keep adding rows.
+        b.Entity<Member>().Property(x => x.NameHidden).HasDefaultValue(false);
 
         b.Entity<LoginCode>().HasIndex(x => new { x.Email, x.CreatedAt });
         b.Entity<RefreshToken>().HasIndex(x => x.TokenHash).IsUnique();
@@ -205,7 +208,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     private void ApplyTenantFilter<T>(ModelBuilder b) where T : class, ITenantOwned =>
         b.Entity<T>().HasQueryFilter("workspace", e => e.WorkspaceId == CurrentWorkspaceId);
 
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    // Every way of saving ends in one of these two.
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) { BeforeSaving(); return base.SaveChanges(acceptAllChangesOnSuccess); }
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { BeforeSaving(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+
+    private void BeforeSaving()
     {
         foreach (var entry in ChangeTracker.Entries<ITenantOwned>())
         {
@@ -214,7 +221,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
 
             // A request can never write rows of another workspace.
             if (entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted
-                && entry.Entity.WorkspaceId != tenant.WorkspaceId)
+                && (entry.Entity.WorkspaceId != tenant.WorkspaceId || entry.State != EntityState.Added && (Guid)entry.Property(nameof(ITenantOwned.WorkspaceId)).OriginalValue! != tenant.WorkspaceId))
                 throw new InvalidOperationException("Cross-workspace write blocked.");
         }
         foreach (var entry in ChangeTracker.Entries<TaskItem>().Where(e => e.State == EntityState.Modified).ToList())
@@ -225,6 +232,5 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
             if (entry.Entity.Status != TaskStatus.Done) entry.Entity.CompletedAt = null;
             TaskEvents.AddRange(Services.TaskHistory.Of(entry, tenant.Actor));
         }
-        return base.SaveChangesAsync(cancellationToken);
     }
 }

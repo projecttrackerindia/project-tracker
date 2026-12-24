@@ -127,10 +127,9 @@ public static class LeaveEndpoints
             };
             var name = await db.Users.Where(u => u.Id == who.UserId).Select(u => u.Name).FirstAsync(ct);
             if (approver.Id == me.Id) { l.Status = LeaveStatus.Approved; l.DecidedAt = DateTimeOffset.UtcNow; }
-            else await notify.NotifyAsync(approver.Id, "approve-leave", $"{name} asked {type switch { LeaveType.Sick => "for sick leave", LeaveType.HalfDay => "for a half day", LeaveType.WorkFromHome => "to work from home", _ => "for leave" }}",
+            else await notify.NotifyAsync(approver.Id, "approve-leave", $"{name} asked for time off", // never which kind: that can be about someone's health
                 $"{req.StartDate:ddd d MMM}{(req.EndDate != req.StartDate ? $" – {req.EndDate:ddd d MMM}" : "")}", "/leave",
-                // The email doesn't say which kind of leave: that can be about someone's health.
-                mail: n => new Mail(EmailTopic.Time, $"{name} asked for time off", EmailTemplates.Notification("approve-leave", $"{name} asked for time off", n.Body, notify.App + "/leave")), ct: ct);
+                email: true, about: new(Person: who.Id), ct: ct);
             if (who.Id != me.Id)
                 await notify.NotifyAsync(who.Id, "leave", l.Status == LeaveStatus.Approved ? "Time off was added for you" : "Time off was requested for you",
                     $"{req.StartDate:ddd d MMM}{(req.EndDate != req.StartDate ? $" – {req.EndDate:ddd d MMM}" : "")}", "/leave", email: true, ct: ct);
@@ -179,7 +178,7 @@ public static class LeaveEndpoints
             {
                 var name = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
                 var title = was == LeaveStatus.Approved ? $"{name} won't be away after all" : $"{name} took back a leave request";
-                await notify.NotifyAsync(approver, "leave-cancelled", title, dates, "/leave", email: was == LeaveStatus.Approved, ct: ct);
+                await notify.NotifyAsync(approver, "leave-cancelled", title, dates, "/leave", email: was == LeaveStatus.Approved, about: new(Person: me.Id), ct: ct);
             }
             audit.Log(me.UserId, "leave.cancelled", "LeaveRequest", l.Id);
             await db.SaveChangesAsync(ct);
@@ -187,7 +186,7 @@ public static class LeaveEndpoints
         });
 
         // ---------- Allowances ----------
-        g.MapGet("/leave/rules", async (AppDbContext db, CancellationToken ct) => Results.Ok(await RulesAsync(db, ct)));
+        g.MapGet("/leave/rules", async (CurrentMember me, AppDbContext db, CancellationToken ct) => me.IsGuest ? Results.Problem("Leave rules are for the people of the company.", statusCode: 403, title: "NOT_ALLOWED") : Results.Ok(await RulesAsync(db, ct)));
 
         g.MapPut("/leave/rules", async (LeaveRulesBody req, CurrentMember me, AppDbContext db, LeaveBook book, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
@@ -240,7 +239,7 @@ public static class LeaveEndpoints
             if (await book.PolicyAsync(ct) is not { } policy || m.Role == MemberRole.Guest) return Results.Ok(new { on = false, year = (DateOnly?)null, balances = Array.Empty<LeaveBalance>(), lines = Array.Empty<object>() });
             await book.CreditAsync(ws, ct);
             var year = LeaveBook.YearOf(policy, on is { Year: >= 2000 and <= 2100 } d ? d : WorkCalendar.Today(ws, clock));
-            var names = await db.Members.AsNoTracking().Select(x => new { x.Id, x.User!.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+            var names = await Viewer.NamesAsync(db, me, ct);
             var lines = new List<object>();
             foreach (var l in await db.Set<LeaveLine>().AsNoTracking().Where(l => l.MemberId == m.Id && l.Year == year && l.Reason != LeaveLineKind.Allowance).OrderByDescending(l => l.CreatedAt).Take(100).ToListAsync(ct))
                 lines.Add(new { l.Id, kind = l.Kind.ToString(), l.Days, reason = l.Reason.ToString(), note = l.NoteCipher is { } n ? await cipher.DecryptAsync(l.WorkspaceId, n, ct) : "", by = l.ByMemberId is { } b ? names.GetValueOrDefault(b) : null, on = WorkCalendar.LocalDate(ws, l.CreatedAt) });
@@ -253,7 +252,7 @@ public static class LeaveEndpoints
             var ws = await WsAsync(db, me, ct);
             var all = await db.Members.AsNoTracking().Include(m => m.User).Where(m => m.Status != MemberStatus.Removed).ToListAsync(ct);
             var may = me.IsGuest ? [] : me.Can(Perm.ManagePeople) ? all.Select(m => m.Id).ToHashSet() : ApprovalRouter.CanApprove(ws, me.Member!, all, Perm.ApproveLeave);
-            var people = all.Where(m => may.Contains(m.Id) && m.Role != MemberRole.Guest).OrderBy(m => m.User!.Name).ToList();
+            var people = all.Where(m => may.Contains(m.Id) && m.Role != MemberRole.Guest).OrderBy(m => m.ShownName).ToList();
             if (people.Count == 0 || await book.PolicyAsync(ct) is not { } policy) return Results.Ok(new { year = (DateOnly?)null, people = Array.Empty<object>() });
             await book.CreditAsync(ws, ct);
             var year = LeaveBook.YearOf(policy, WorkCalendar.Today(ws, clock));
@@ -295,10 +294,10 @@ public static class LeaveEndpoints
             var holidays = await db.Holidays.AsNoTracking().Where(h => h.Date >= from && h.Date <= to).ToListAsync(ct);
             var rows = await db.LeaveRequests.AsNoTracking().Where(l => l.Status == LeaveStatus.Approved && l.StartDate <= to && l.EndDate >= from).ToListAsync(ct);
             var sb = new System.Text.StringBuilder("Person,Email,Kind,From,To,Half day,Working days in this period\n");
-            foreach (var l in rows.OrderBy(l => people[l.MemberId].User!.Name).ThenBy(l => l.StartDate))
+            foreach (var l in rows.OrderBy(l => people[l.MemberId].ShownName).ThenBy(l => l.StartDate))
             {
                 var m = people[l.MemberId];
-                sb.AppendLine(string.Join(',', new[] { m.User!.Name, m.User.Email, LeaveBook.KindOf(l) is { } k ? LeaveBook.Label(k) : "Work from home", $"{l.StartDate:yyyy-MM-dd}", $"{l.EndDate:yyyy-MM-dd}",
+                sb.AppendLine(string.Join(',', new[] { m.ShownName, m.User!.Email, LeaveBook.KindOf(l) is { } k ? LeaveBook.Label(k) : "Work from home", $"{l.StartDate:yyyy-MM-dd}", $"{l.EndDate:yyyy-MM-dd}",
                     l.Type == LeaveType.HalfDay ? "Yes" : "", LeaveBook.DaysWithin(ws, l, from, to, holidays, m.OfficeId).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) }.Select(Csv.Cell)));
             }
             audit.Log(me.UserId, "leave.exported", "Workspace", ws.Id, $"{from:yyyy-MM-dd} to {to:yyyy-MM-dd}");

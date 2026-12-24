@@ -22,7 +22,7 @@ public sealed class Leaving(AppDbContext db, ApprovalRouter router, TimeProvider
         var tasks = await Open(m.Id).CountAsync(ct);
         var leads = await db.Projects.Where(p => p.LeadMemberId == m.Id && p.ArchivedAt == null).OrderBy(p => p.Name).Select(p => p.Name).ToArrayAsync(ct);
         return new(tasks, leads, await db.Members.CountAsync(x => x.ReportsToMemberId == m.Id && x.Status != MemberStatus.Removed, ct),
-            await db.Members.Where(x => x.Id == m.ReportsToMemberId && x.Status != MemberStatus.Removed).Select(x => x.User!.Name).FirstOrDefaultAsync(ct),
+            await db.Members.Where(x => x.Id == m.ReportsToMemberId && x.Status != MemberStatus.Removed).Select(x => x.NameHidden && x.Status != MemberStatus.Active ? x.User!.Email : x.User!.Name).FirstOrDefaultAsync(ct),
             await db.LeaveRequests.CountAsync(l => l.Status == LeaveStatus.Pending && l.ApproverMemberId == m.Id, ct) + await db.Timesheets.CountAsync(s => s.Status == TimesheetStatus.Submitted && s.ReviewerMemberId == m.Id, ct),
             await db.Members.CountAsync(x => x.BackupApproverMemberId == m.Id && x.Status != MemberStatus.Removed, ct), await db.RunningTimers.AnyAsync(r => r.MemberId == m.Id, ct),
             await Open(m.Id).IgnoreQueryFilters(AppDbContext.AlsoHidden).CountAsync(ct) > tasks || await db.Projects.IgnoreQueryFilters(AppDbContext.AlsoHidden).CountAsync(p => p.LeadMemberId == m.Id && p.ArchivedAt == null, ct) > leads.Length);
@@ -52,7 +52,9 @@ public sealed class Leaving(AppDbContext db, ApprovalRouter router, TimeProvider
             t.AssigneeMemberId = ok ? tasksTo : null;
             if (ok) moved++; else open++;
         }
-        m.Status = MemberStatus.Removed; m.WhatsAppOptIn = false;
+        if (m.Status == MemberStatus.Active) m.NameHidden = false; // they were here, so their name is known here
+        m.Status = MemberStatus.Removed; m.WhatsAppOptIn = false; m.BackupApproverMemberId = null;
+        await DropPlacesAsync(m.Id, ct);
         var today = WorkCalendar.Today(ws, clock);
         // Time off that hasn't begun is off the table; days already taken stay in the books.
         foreach (var l in await db.LeaveRequests.Where(l => l.MemberId == m.Id && (l.Status == LeaveStatus.Pending || l.Status == LeaveStatus.Approved && l.StartDate > today)).ToListAsync(ct)) l.Status = LeaveStatus.Cancelled;
@@ -73,6 +75,17 @@ public sealed class Leaving(AppDbContext db, ApprovalRouter router, TimeProvider
         return new(moved, led, open);
 
         async Task<Guid?> NextAsync(Guid who) => await db.Members.AsNoTracking().FirstOrDefaultAsync(x => x.Id == who, ct) is { } person ? (await router.ApproverForAsync(person, ws, ct)).Id : null;
+    }
+
+    /// <summary>Out of every project and chat. Coming back, someone starts with only what they are given then. What they wrote and worked stays. The caller saves.</summary>
+    public async Task DropPlacesAsync(Guid member, CancellationToken ct)
+    {
+        db.ProjectMembers.RemoveRange(await db.ProjectMembers.IgnoreQueryFilters(AppDbContext.AlsoHidden).Where(x => x.MemberId == member).ToListAsync(ct));
+        var chats = await db.ConversationMembers.IgnoreQueryFilters(AppDbContext.AlsoHidden).Where(x => x.MemberId == member).ToListAsync(ct);
+        var ids = chats.Select(c => c.ConversationId).ToList();
+        // The other person keeps a direct chat, and still sees whose it was.
+        foreach (var c in await db.Conversations.IgnoreQueryFilters(AppDbContext.AlsoHidden).Where(c => c.Kind == ConversationKind.Direct && ids.Contains(c.Id)).ToListAsync(ct)) c.LeftMemberId = member;
+        db.ConversationMembers.RemoveRange(chats);
     }
 
     private async Task JoinChatAsync(Guid project, Guid who, CancellationToken ct)

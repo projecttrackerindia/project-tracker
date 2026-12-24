@@ -69,8 +69,8 @@ public static class TaskExtras
         });
 
         // ---------- Labels: one list for the workspace ----------
-        g.MapGet("/labels", async (AppDbContext db, CancellationToken ct) =>
-            Results.Ok(await db.Labels.AsNoTracking().OrderBy(l => l.Name.ToLower()).Select(l => new { l.Id, l.Name, l.Color }).ToListAsync(ct)));
+        g.MapGet("/labels", async (CurrentMember me, AppDbContext db, CancellationToken ct) => // guests: only those on tasks they see
+            Results.Ok(await db.Labels.AsNoTracking().Where(l => !me.IsGuest || db.TaskLabels.Any(x => x.LabelId == l.Id && db.Tasks.Any(t => t.Id == x.TaskId))).OrderBy(l => l.Name.ToLower()).Select(l => new { l.Id, l.Name, l.Color }).ToListAsync(ct)));
 
         g.MapPost("/labels", async (LabelRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
@@ -126,7 +126,7 @@ public static class TaskExtras
             {
                 var today = await WorkEndpoints.TodayAsync(db, me, clock, ct);
                 var tasks = await WorkEndpoints.ToDtosAsync(db, me, TaskLists.InOrder(TaskLists.Filter(db, me, f, today)).Take(MaxRows), today, ct);
-                var people = await db.Members.AsNoTracking().Select(m => new { m.Id, m.User!.Name }).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
+                var people = await Viewer.NamesAsync(db, me, ct);
                 var labels = await db.Labels.AsNoTracking().ToDictionaryAsync(l => l.Id, l => l.Name, ct);
                 var hours = me.Can(Perm.Export);
                 string[] head = ["Key", "Title", "Project", "Status", "Priority", "Person", "Start", "Due", "Estimate (hours)", .. hours ? ["Logged (hours)"] : Array.Empty<string>(), "Labels", "Part of", "Steps", "Finished", "Details"];

@@ -32,7 +32,8 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
     private Workspace? _ws;
     private List<Member>? _people;
     public async Task<Workspace> WorkspaceAsync(CancellationToken ct) => _ws ??= await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
-    public async Task<List<Member>> PeopleAsync(CancellationToken ct) => _people ??= await db.Members.AsNoTracking().Include(m => m.User).OrderBy(m => m.User!.Name).ToListAsync(ct);
+    public async Task<List<Member>> PeopleAsync(CancellationToken ct) => _people ??= [.. (await db.Members.AsNoTracking().Include(m => m.User).ToListAsync(ct))
+        .Select(m => { if (m.ShownName != m.User!.Name) m.User = new User { Id = m.UserId, Email = m.User.Email, Name = m.ShownName }; return m; }).OrderBy(m => m.User!.Name)];
     public async Task<DateOnly> TodayAsync(CancellationToken ct) => WorkCalendar.Today(await WorkspaceAsync(ct), clock);
 
     public async Task<string> CalendarAsync(CancellationToken ct)
@@ -64,7 +65,7 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
     {
         var names = (await PeopleAsync(ct)).ToDictionary(m => m.Id, m => m.User!.Name);
         var today = await TodayAsync(ct);
-        return [.. (await WorkEndpoints.ProjectDtosAsync(db, db.Projects.Where(p => p.ArchivedAt == null).OrderBy(p => p.Name).Take(60), today, ct))
+        return [.. (await WorkEndpoints.ProjectDtosAsync(db, me, db.Projects.Where(p => p.ArchivedAt == null).OrderBy(p => p.Name).Take(60), today, ct))
             .Where(p => !lateOnly || p.Health == "Late").OrderBy(p => p.Health != "Late").ThenBy(p => p.EndDate ?? DateOnly.MaxValue)
             .Select(p => new
             {

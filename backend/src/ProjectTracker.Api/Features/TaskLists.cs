@@ -84,13 +84,15 @@ public static class TaskLists
         return Enum.TryParse<TaskStatus>(key, out var st) ? q.Where(t => t.Status == st) : q.Where(t => false);
     }
 
-    private static async Task<List<(string Key, string? Name, string? Color, int Count)>> CountAsync(AppDbContext db, IQueryable<TaskItem> q, string by, DateOnly today, CancellationToken ct)
+    private static async Task<List<(string Key, string? Name, string? Color, int Count)>> CountAsync(AppDbContext db, CurrentMember me, IQueryable<TaskItem> q, string by, DateOnly today, CancellationToken ct)
     {
         if (by == "person")
         {
             var counts = await q.GroupBy(t => t.AssigneeMemberId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
             var ids = counts.Where(c => c.Key != null).Select(c => c.Key!.Value).ToList();
-            var names = await db.Members.AsNoTracking().Where(m => ids.Contains(m.Id) && m.Status != MemberStatus.Removed).Select(m => new { m.Id, m.User!.Name }).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
+            var guest = me.IsGuest;
+            var names = await db.Members.AsNoTracking().Where(m => ids.Contains(m.Id) && m.Status != MemberStatus.Removed)
+                .Select(m => new { m.Id, Name = !m.NameHidden || m.Status == MemberStatus.Active ? m.User!.Name : guest ? Member.NotJoined : m.User!.Email }).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
             return [.. counts.Select(c => c.Key is { } id ? (Key: id.ToString(), Name: names.GetValueOrDefault(id, "Someone who left"), Color: (string?)null, c.Count) : (Key: "none", Name: (string?)"No one yet", Color: null, c.Count))
                 .OrderBy(g => g.Key == "none").ThenBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ThenBy(g => g.Key)];
         }
@@ -124,7 +126,7 @@ public static class TaskLists
             var today = await WorkEndpoints.TodayAsync(db, me, clock, ct);
             var q = Filter(db, me, f, today).AsNoTracking();
             var how = by is "person" or "project" or "due" && board != true ? by : "status";
-            var groups = await CountAsync(db, q, how, today, ct);
+            var groups = await CountAsync(db, me, q, how, today, ct);
             var size = Math.Clamp(each ?? (how is "status" or "due" ? 50 : 25), 1, 100);
             var asked = Sizes(sizes);
             var ids = new Dictionary<string, List<Guid>>();

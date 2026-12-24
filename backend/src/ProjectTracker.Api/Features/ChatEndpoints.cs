@@ -55,7 +55,7 @@ public static class ChatEndpoints
                 .Select(p => new { p.LeadMemberId, Team = p.Members.Select(m => m.MemberId).ToList() }).ToListAsync(ct);
             var works = theirs.SelectMany(p => p.Team).Concat(theirs.Select(p => p.LeadMemberId).OfType<Guid>()).Append(g.ReportsToMemberId ?? g.Id).ToHashSet();
             if (people.FirstOrDefault(p => p.Id != g.Id && !works.Contains(p.Id)) is { } stranger)
-                return ([], Results.Problem($"{g.User!.Name} is a guest and isn't on a project with {stranger.User!.Name}. Guests only join groups with people they work with.", statusCode: 409, title: "GUEST"));
+                return ([], Results.Problem($"{g.ShownName} is a guest and isn't on a project with {stranger.ShownName}. Guests only join groups with people they work with.", statusCode: 409, title: "GUEST"));
         }
         return (add, null);
     }
@@ -274,6 +274,6 @@ public static class ChatEndpoints
     private static async Task TellAddedAsync(AppDbContext db, Notifier notify, CurrentMember me, Conversation c, IEnumerable<Guid> people, CancellationToken ct)
     {
         var name = await db.Members.Where(m => m.Id == me.Id).Select(m => m.User!.Name).FirstAsync(ct);
-        foreach (var p in people) await notify.NotifyAsync(p, "message", $"{name} added you to {c.Title}", "", $"/messages?c={c.Id}", ct: ct);
+        foreach (var p in people) await notify.NotifyAsync(p, "message", $"{name} added you to {c.Title}", "", $"/messages?c={c.Id}", about: new(Chat: c.Id), ct: ct);
     }
 }

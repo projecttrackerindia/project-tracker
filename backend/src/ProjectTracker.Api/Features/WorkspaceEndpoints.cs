@@ -29,7 +29,7 @@ public static class WorkspaceEndpoints
 {
     private static readonly string[] AvatarColors = ["#CDBEFF", "#FFD54A", "#8DE5BE", "#F7A8D0", "#FF8A65"];
 
-    public static MemberDto ToDto(Member m, bool showPhone) => new(m.Id, m.UserId, m.User?.Name ?? "", m.User?.Email ?? "",
+    public static MemberDto ToDto(Member m, bool showPhone) => new(m.Id, m.NameHidden && m.Status != MemberStatus.Active ? Guid.Empty : m.UserId, m.ShownName, m.User?.Email ?? "",
         m.Role.ToString(), m.Status.ToString(), m.Title, m.ReportsToMemberId, m.BackupApproverMemberId, m.TeamId,
         m.OfficeId, m.WeeklyHours, m.AvatarColor, showPhone ? m.Phone : null, m.WhatsAppOptIn);
 
@@ -38,6 +38,10 @@ public static class WorkspaceEndpoints
         w.WeeklyReportEnabled, w.WeeklyReportDay.ToString(), w.WeeklyReportTime.ToString("HH:mm"),
         w.WeeklyReportAudience.ToString(), w.FestivalThemesEnabled, w.AllowThemeOptOut,
         w.DisabledFestivals.Split(',', StringSplitOptions.RemoveEmptyEntries), w.DefaultProjectVisibility.ToString(), w.ProgramFiles.ToString()); // set under Roles and permissions
+
+    /// <summary>Would this manager give the person asking more to see: themselves, or someone in their own line?</summary>
+    private static bool Raises(CurrentMember me, IReadOnlyCollection<Member> all, Guid manager) => manager == me.Id || OrgChart.Below(all, me.Id).Contains(manager);
+    private static IResult OwnManager() => Results.Problem("Only an owner or admin can make you, or someone in your team, a person's manager or stand-in.", statusCode: 403, title: "NOT_ALLOWED");
 
     public static void Map(WebApplication app)
     {
@@ -82,21 +86,23 @@ public static class WorkspaceEndpoints
         g.MapGet("/members", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             var list = await db.Members.AsNoTracking().Include(m => m.User)
-                .Where(m => m.Status != MemberStatus.Removed).OrderBy(m => m.User!.Name).ToListAsync(ct);
+                .Where(m => m.Status != MemberStatus.Removed).ToListAsync(ct);
+            list = [.. list.OrderBy(m => m.ShownName, StringComparer.CurrentCultureIgnoreCase)];
             // A guest gets the names of the people they work with, and nothing about how the company is organised.
             if (await Viewer.KnownPeopleAsync(db, me, ct) is { } known)
                 return Results.Ok(list.Where(m => known.Contains(m.Id)).Select(m => m.Id == me.Id ? ToDto(m, true)
-                    : ToDto(m, false) with { Email = "", ReportsToMemberId = null, BackupApproverMemberId = null, TeamId = null, OfficeId = null, WeeklyHours = 0, WhatsAppOptIn = false }));
+                    : ToDto(m, false) with { Name = m.ShownName == m.User!.Name ? m.User.Name : Member.NotJoined, Email = "", ReportsToMemberId = null, BackupApproverMemberId = null, TeamId = null, OfficeId = null, WeeklyHours = 0, WhatsAppOptIn = false }));
             return Results.Ok(list.Select(m => ToDto(m, me.Can(Perm.ManagePeople) || m.Id == me.Id)));
         });
 
         g.MapPost("/members/invite", async (InviteRequest req, CurrentMember me, AppDbContext db, EmailOutbox outbox,
-            Audit audit, IConfiguration config, BillingService billing, CancellationToken ct) =>
+            Audit audit, IConfiguration config, BillingService billing, Leaving leaving, CancellationToken ct) =>
         {
             if (me.Refuse(Perm.Invite) is { } no) return no;
             var role = Enum.TryParse<MemberRole>(req.Role, out var r) && Enum.IsDefined(r) ? r : MemberRole.Member;
             if (role == MemberRole.Owner || role > me.Member!.Role) return Results.Problem("You can't give a role higher than your own.", statusCode: 403);
             if (!await Refs.MemberAsync(db, req.ReportsToMemberId, ct)) return Refs.Invalid("reportsToMemberId", "That manager isn't in this workspace.");
+            if (!me.IsAdmin && req.ReportsToMemberId is { } boss && Raises(me, await db.Members.AsNoTracking().ToListAsync(ct), boss)) return OwnManager();
             if (!await Refs.TeamAsync(db, req.TeamId, ct)) return Refs.Invalid("teamId", "That team doesn't exist.");
             if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
             var emails = (req.Emails ?? []).Select(LoginCodeService.Normalize).Where(Validation.IsEmail).Distinct().Take(50).ToList();
@@ -124,7 +130,8 @@ public static class WorkspaceEndpoints
 
                 var existing = await db.Members.FirstOrDefaultAsync(m => m.UserId == user.Id, ct);
                 var member = existing ?? new Member { UserId = user.Id };
-                member.Role = role; member.Status = MemberStatus.Invited;
+                if (existing is not null) await leaving.DropPlacesAsync(existing.Id, ct); // left before that was done when leaving
+                member.Role = role; member.Status = MemberStatus.Invited; member.NameHidden = true; member.BackupApproverMemberId = null;
                 member.InvitedAt = DateTimeOffset.UtcNow; member.InvitedByMemberId = me.Id; member.InviteRemindedAt = null;
                 member.ReportsToMemberId = req.ReportsToMemberId; member.TeamId = req.TeamId; member.OfficeId = req.OfficeId;
                 member.WeeklyHours = Math.Clamp(req.WeeklyHours ?? 40, 0, 80);
@@ -139,11 +146,14 @@ public static class WorkspaceEndpoints
             }
             await db.SaveChangesAsync(ct);
             await turn.CommitAsync(ct);
-            return Results.Ok(created.Select(m => ToDto(m, true)));
+            // Nothing about the person: whether the address has an account elsewhere, and under which name, is not for us to tell.
+            return Results.Ok(created.Select(m => new { m.Id, m.User!.Email, role = m.Role.ToString() }));
         }).RequireRateLimiting("heavy");
 
         g.MapPut("/members/{id:guid}", async (Guid id, UpdateMemberRequest req, CurrentMember me, AppDbContext db, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
+            await using var turn = await db.Database.BeginTransactionAsync(ct);
+            if (!await PeopleTurn.TakeAsync(db, me, ct)) return Results.Unauthorized();
             var all = await db.Members.Include(m => m.User).Where(m => m.Status != MemberStatus.Removed).ToListAsync(ct);
             var m = all.FirstOrDefault(x => x.Id == id);
             if (m is null) return Results.NotFound();
@@ -160,12 +170,22 @@ public static class WorkspaceEndpoints
             // An admin can't change an owner, and so on down.
             if (m.Role > me.Member!.Role) return Results.Problem("You can't change someone above you.", statusCode: 403, title: "NOT_ALLOWED");
 
+            // Being someone's manager or stand-in opens their hours, time off and projects. Only owners and admins may arrange that for themselves.
+            var wantsBoss = req.ClearManager ? null : req.ReportsToMemberId ?? m.ReportsToMemberId;
+            if (!me.IsAdmin && wantsBoss != m.ReportsToMemberId)
+            {
+                if (id == me.Id || OrgChart.Below(all, id).Contains(me.Id)) return Results.Problem("Only an owner or admin can change who you, or the people above you, report to.", statusCode: 403, title: "NOT_ALLOWED");
+                if (wantsBoss is { } to && Raises(me, all, to)) return OwnManager();
+            }
+            if (!me.IsAdmin && req.BackupApproverMemberId == me.Id && !req.ClearBackupApprover && m.BackupApproverMemberId != me.Id) return OwnManager();
+
+            var roleWas = m.Role;
             if (req.Role is not null && Enum.TryParse<MemberRole>(req.Role, out var role) && Enum.IsDefined(role) && role != m.Role)
             {
                 if (role > me.Member.Role) return Results.Problem("You can't give a role higher than your own.", statusCode: 403, title: "NOT_ALLOWED");
                 if (m.Role == MemberRole.Owner && all.Count(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active) == 1)
                     return Results.Problem("The workspace needs at least one owner.", statusCode: 409);
-                audit.Log(me.UserId, "member.role_changed", "Member", m.Id, $"{m.User!.Name}: {m.Role} to {role}");
+                audit.Log(me.UserId, "member.role_changed", "Member", m.Id, $"{m.ShownName}: {m.Role} to {role}");
                 m.Role = role;
             }
             if (req.ReportsToMemberId is { } rt && all.All(x => x.Id != rt)) return Refs.Invalid("reportsToMemberId", "That manager isn't in this workspace.");
@@ -183,8 +203,10 @@ public static class WorkspaceEndpoints
             if (req.WeeklyHours is { } h) m.WeeklyHours = Math.Clamp(h, 0, 80);
             audit.Log(me.UserId, "member.updated", "Member", m.Id);
             await db.SaveChangesAsync(ct);
+            await turn.CommitAsync(ct);
             await LiveChats.RecheckAsync(db, hub, me.WorkspaceId, ct);
-            return Results.Ok(ToDto(m, true));
+            if (m.Role != roleWas) LiveConnections.End(m.Id);
+            return Results.Ok(ToDto(m, me.Can(Perm.ManagePeople) || m.Id == me.Id));
         });
 
         // What still hangs on someone, shown before they are removed.
@@ -199,6 +221,8 @@ public static class WorkspaceEndpoints
 
         g.MapDelete("/members/{id:guid}", async (Guid id, Guid? tasksTo, Guid? projectsTo, CurrentMember me, AppDbContext db, Leaving leaving, Notifier notify, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (!await PeopleTurn.TakeAsync(db, me, ct)) return Results.Unauthorized();
             if (me.Refuse(Perm.ManagePeople) is { } no) return no;
             if (id == me.Id) return Results.Problem("You can't remove yourself. Ask another owner or admin.", statusCode: 403);
             var m = await db.Members.Include(x => x.User).FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -209,7 +233,7 @@ public static class WorkspaceEndpoints
                 if (to is { } t && (t == id || await db.Members.AsNoTracking().FirstOrDefaultAsync(x => x.Id == t && x.Status == MemberStatus.Active, ct) is not { } who || field == "projectsTo" && who.Role == MemberRole.Guest))
                     return Refs.Invalid(field, field == "tasksTo" ? "Pick someone who has joined." : "Pick someone who has joined and isn't a guest.");
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var name = m.ShownName;
             var done = await leaving.RemoveAsync(ws, m, me, tasksTo, projectsTo, ct);
             string Tasks() => $"{done.Tasks} task{(done.Tasks == 1 ? "" : "s")}"; string Projects() => $"{done.Projects} project{(done.Projects == 1 ? "" : "s")}";
             // One notice for each person, whatever they receive. The names of tasks stay in the app.
@@ -217,22 +241,23 @@ public static class WorkspaceEndpoints
             if (tasksTo is { } a && done.Tasks > 0) parts.Add((a, Tasks(), $"/tasks?assignee={a}"));
             if (projectsTo is { } b && done.Projects > 0) parts.Add((b, Projects(), "/projects"));
             foreach (var p in parts.Where(p => p.To != me.Id).GroupBy(p => p.To))
-                await notify.NotifyAsync(p.Key, "handover", $"You now look after the work of {m.User!.Name}", string.Join(" and ", p.Select(x => x.What)), p.First().Link,
+                await notify.NotifyAsync(p.Key, "handover", $"You now look after the work of {name}", string.Join(" and ", p.Select(x => x.What)), p.First().Link,
                     mail: n => new Mail(EmailTopic.Tasks, n.Title, EmailTemplates.Notification(n.Kind, n.Title, n.Body, notify.App + n.Link)), ct: ct);
-            audit.Log(me.UserId, "member.removed", "Member", m.Id, $"{m.User!.Name}{(done.Tasks + done.Projects > 0 ? $", handed over {string.Join(" and ", new[] { done.Tasks > 0 ? Tasks() : "", done.Projects > 0 ? Projects() : "" }.Where(x => x.Length > 0))}" : "")}");
+            audit.Log(me.UserId, "member.removed", "Member", m.Id, $"{name}{(done.Tasks + done.Projects > 0 ? $", handed over {string.Join(" and ", new[] { done.Tasks > 0 ? Tasks() : "", done.Projects > 0 ? Projects() : "" }.Where(x => x.Length > 0))}" : "")}");
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             await LiveChats.RecheckAsync(db, hub, me.WorkspaceId, ct);
+            LiveConnections.End(id);
             return Results.Ok(done);
         });
 
         // People who left. Those whose details were erased are not among them.
         g.MapGet("/members/former", async (CurrentMember me, AppDbContext db, CancellationToken ct) => me.Refuse(Perm.ManagePeople) is { } no ? no
-            : Results.Ok(await db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Removed && !m.User!.Email.EndsWith(Erasure.Nobody)).OrderBy(m => m.User!.Name)
-                .Select(m => new { m.Id, m.User!.Name, m.User.Email, role = m.Role.ToString(), m.Title, m.AvatarColor }).ToListAsync(ct)));
+            : Results.Ok(await db.Members.AsNoTracking().Where(m => m.Status == MemberStatus.Removed && !m.User!.Email.EndsWith(Erasure.Nobody)).OrderBy(m => m.NameHidden ? m.User!.Email : m.User!.Name)
+                .Select(m => new { m.Id, Name = m.NameHidden ? m.User!.Email : m.User!.Name, m.User!.Email, role = m.Role.ToString(), m.Title, m.AvatarColor }).ToListAsync(ct)));
 
-        // They get an invitation again and are back once they sign in, with the history they had.
-        g.MapPost("/members/{id:guid}/restore", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, IConfiguration config, Audit audit, CancellationToken ct) =>
+        // They get an invitation again and are back once they sign in. Their tasks and hours are still theirs; projects and chats are given anew.
+        g.MapPost("/members/{id:guid}/restore", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, Leaving leaving, IConfiguration config, Audit audit, CancellationToken ct) =>
         {
             if (me.Refuse(Perm.ManagePeople) is { } no) return no;
             await using var turn = await db.Database.BeginTransactionAsync(ct);
@@ -247,10 +272,12 @@ public static class WorkspaceEndpoints
             m.Status = MemberStatus.Invited; m.InvitedAt = DateTimeOffset.UtcNow; m.InvitedByMemberId = me.Id; m.InviteRemindedAt = null;
             if (m.ReportsToMemberId is { } boss && !await db.Members.AnyAsync(x => x.Id == boss && x.Status != MemberStatus.Removed, ct)) m.ReportsToMemberId = null;
             m.BackupApproverMemberId = null;
+            await leaving.DropPlacesAsync(m.Id, ct); // left before that was done when leaving
             var inviter = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
             var (subject, html) = EmailTemplates.Invitation(inviter, me.Workspace!.Name, m.Role.ToString(), m.User.Email, links.App + "/sign-in?email=" + Uri.EscapeDataString(m.User.Email));
             outbox.Queue(m.User.Email, subject, html, "invite");
-            audit.Log(me.UserId, "member.brought_back", "Member", m.Id, m.User.Name);
+            audit.Log(me.UserId, "member.brought_back", "Member", m.Id, m.ShownName);
+            m.NameHidden = true;
             await db.SaveChangesAsync(ct);
             await turn.CommitAsync(ct);
             return Results.Ok(ToDto(m, true));
