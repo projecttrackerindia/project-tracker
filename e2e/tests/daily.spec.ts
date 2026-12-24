@@ -26,6 +26,7 @@ test('text reads well in every look, morning to evening', () => {
 
 test('people can choose a calm header, and it is there from the start next time', async ({ page }) => {
   const email = uniqueEmail('look'); await Api.signUp(email, 'Asha Look', 'Look Co')
+  await page.route('**/api/theme', r => r.fulfill({ json: null })) // a festival, such as Christmas, colours the header itself
   await signInUI(page, email, undefined, '/settings/profile')
   const hdr = page.locator('header.hdr'), bar = page.locator('meta[name="theme-color"]')
   const height = (await hdr.boundingBox())!.height
