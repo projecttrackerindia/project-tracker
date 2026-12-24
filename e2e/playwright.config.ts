@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
+// The tests count days like the app does: in India. GitHub's machines are on UTC, which is still yesterday until 5:30.
+process.env.TZ = 'Asia/Kolkata'
+
 // End-to-end tests: the real API (own database, port 5081) and the real web app (port 5174), driven in Chrome.
 const DB = process.env.E2E_DATABASE ?? 'Host=localhost;Port=5432;Database=project_tracker_e2e;Username=postgres;Password=postgres'
 const chrome = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}
