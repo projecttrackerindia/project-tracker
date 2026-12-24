@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { Api, newPerson, seedTeam, signInUI, uniqueEmail } from './helpers'
+import { Api, newPerson, seedTeam, signInUI, uniqueEmail, today } from './helpers'
 
 test('roles and permissions: switches, sets, team-only projects, and what a member then sees', async ({ page, browser }) => {
   test.setTimeout(180_000)
@@ -93,4 +93,38 @@ test('a guest sees only their project, and a colleague outside the team sees not
   await expect(l.getByRole('dialog')).toHaveCount(0)
   await p.goto('/projects')
   await expect(p.getByRole('heading', { name: 'Mobile app' })).toBeVisible()
+})
+
+test('hours, blockers and invited people: only what each may know', async ({ browser }) => {
+  test.setTimeout(120_000)
+  const t = await seedTeam('quiet')
+  await t.dev.call('POST', '/time', { taskId: t.task.id, date: today(), hours: 3 })
+  // Another team-only project holds what this task waits for.
+  const secret = await t.owner.call('POST', '/projects', { name: 'Quiet deal', visibility: 'Team' })
+  const waits = await t.owner.call('POST', '/tasks', { projectId: secret.id, title: 'Sign the deal' })
+  await t.owner.call('POST', `/tasks/${t.task.id}/dependencies/${waits.id}`)
+  const invited = uniqueEmail('later')
+  await t.owner.call('POST', '/members/invite', { emails: [invited], reportsToMemberId: t.owner.me.memberId })
+
+  // A colleague: no hours of Arjun's anywhere, not even as 0h, and nothing about what it waits for.
+  const p = await newPerson(browser)
+  await signInUI(p, t.emails.qa, undefined, `/tasks/${t.task.id}`)
+  await expect(p.getByRole('heading', { name: 'Offline cart sync' }).first()).toBeVisible()
+  await expect(p.getByText('Blocked', { exact: true })).toBeVisible()
+  await expect(p.getByText(/Sign the deal|Quiet deal|can't see/)).toHaveCount(0)
+  await expect(p.locator('.prop-time')).not.toContainText(/logged|\dh/)
+  await p.goto(`/tasks?project=${t.project.id}`)
+  await expect(p.getByText('Offline cart sync').first()).toBeVisible()
+  await expect(p.getByText(/3h/)).toHaveCount(0)
+  await p.context().close()
+
+  // His manager sees them. The owner sees who was invited by address.
+  const l = await newPerson(browser)
+  await signInUI(l, t.emails.lead, undefined, `/tasks/${t.task.id}`)
+  await expect(l.locator('.prop-time')).toContainText('3h logged')
+  await l.context().close()
+  const o = await newPerson(browser)
+  await signInUI(o, t.emails.owner, undefined, '/settings/team?show=invited')
+  await expect(o.getByRole('link', { name: invited })).toHaveCount(1)
+  await o.context().close()
 })
