@@ -486,7 +486,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
     {
         await Db(db => db.OutboxEmails.ExecuteDeleteAsync());
         var hidden = await NewTask(closed, 'O', 'P', $"{Secret} task"); await NewTask(open, 'O', 'P', "Open one"); await NewTask(closed, 'O', 'D', $"{Secret} for Dev"); await NewTask(closed, 'O', 'L', $"{Secret} for Lata");
-        await Db(db => db.Workspaces.ExecuteUpdateAsync(s => s.SetProperty(w => w.WorkDays, 127)));
+        await Db(db => db.Workspaces.ExecuteUpdateAsync(s => s.SetProperty(w => w.WorkDays, 127))); await Db(db => db.Holidays.ExecuteDeleteAsync()); // no mail goes out on a day off
         var morning = new DateTimeOffset(Today.ToDateTime(new TimeOnly(9, 0)), TimeSpan.FromHours(5.5)).ToUniversalTime();
         await new SchedulerWorker(factory.Services.GetRequiredService<IServiceScopeFactory>(), new Fixed(morning), Microsoft.Extensions.Logging.Abstractions.NullLogger<SchedulerWorker>.Instance, factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()).RunOnceAsync(default);
         await Db(async db =>
