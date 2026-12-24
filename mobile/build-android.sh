@@ -18,7 +18,7 @@ sed -i "s/versionCode [0-9]*/versionCode ${APP_VERSION_CODE:-1}/; s/versionName 
 BT="$(ls -d "${ANDROID_HOME:?}"/build-tools/* | sort -V | tail -1)"; OUT=android/app/build/outputs
 if [ -n "${ANDROID_KEYSTORE:-}" ]; then KS="$ANDROID_KEYSTORE"; ALIAS="${ANDROID_KEY_ALIAS:?}"; KIND=store
 else
-  KS="$HOME/.android/debug.keystore"; ALIAS=androiddebugkey; KIND=test; export ANDROID_KEYSTORE_PASSWORD=android; mkdir -p "$HOME/.android"
+  KS="$HOME/.android/debug.keystore"; ALIAS=androiddebugkey; KIND="test"; export ANDROID_KEYSTORE_PASSWORD=android; mkdir -p "$HOME/.android"
   [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -alias $ALIAS -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" 2>/dev/null
 fi
 "$BT/zipalign" -f -p 4 $OUT/apk/release/app-release-unsigned.apk aligned.apk

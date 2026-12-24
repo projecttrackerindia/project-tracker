@@ -27,7 +27,7 @@ if sys.argv[1] == 'android':
 </manifest>''', 1)
     m.write_text(x)
     g = pathlib.Path('android/app/build.gradle')
-    g.write_text(g.read_text().replace("    implementation project(':capacitor-android')", "    implementation project(':capacitor-android')\n    implementation 'com.google.firebase:firebase-messaging:25.1.3'", 1))
+    g.write_text(g.read_text().replace("    implementation project(':capacitor-android')", "    implementation project(':capacitor-android')\n    implementation 'com.google.firebase:firebase-messaging:25.1.3'\n    androidTestImplementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')", 1))
     v = pathlib.Path('android/variables.gradle')
     v.write_text(v.read_text().replace('minSdkVersion = 24', 'minSdkVersion = 26')) # notification channels need Android 8
     for f in ('ic_launcher', 'ic_launcher_round'):
