@@ -51,7 +51,7 @@ test('phone: dialogs, search and festival header fit the screen', async ({ page 
     await page.screenshot({ path: `sweep/x-phone_${name}.png` })
     expect(await page.evaluate(() => Math.max(document.documentElement.scrollWidth, innerWidth)), name).toBeLessThanOrEqual(width + 1)
   }
-  await expect(page.locator('[data-festival="diwali"] svg')).toBeVisible(); await fits('festival')
+  await expect(page.locator('[data-festival] svg').first()).toBeVisible(); await fits('festival')
   await page.goto('/time'); await page.getByRole('button', { name: 'Log time' }).click(); await fits('logtime')
   await page.goto('/leave'); await page.getByRole('button', { name: 'Request time off' }).first().click(); await fits('leave')
   await page.goto('/messages'); await page.getByRole('button', { name: 'New message' }).click(); await fits('newmessage')
