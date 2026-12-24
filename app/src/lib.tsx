@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { Link } from 'react-router-dom'
 import { ApiError, get, onSignedOut, post, setToken, tryRestoreSession } from './api'
 import { useRememberedFestival } from './daily'
+import { forgetPerson } from './leftovers'
 import type { Me, Member, Session, Theme, WorkspaceChoice } from './types'
 
 /* ---------------- Session ---------------- */
@@ -28,12 +29,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     tryRestoreSession<Session>().then(s => { if (s) signedIn(s); setReady(true) })
-    return onSignedOut(() => { forget(); setMe(null) })
+    return onSignedOut(ended => { if (ended) forgetPerson(); forget(); setMe(null) })
   }, [signedIn])
 
   const value = useMemo<AuthState>(() => ({
     me, workspaces, ready, signedIn, reloadMe,
-    signOut: async () => { await Promise.allSettled(beforeSignOut.map(f => f())); try { await post('/auth/logout') } finally { dispatchEvent(new Event('pt:signed-out')); forget(); setToken(null); setMe(null) } },
+    signOut: async () => { await Promise.allSettled(beforeSignOut.map(f => f())); try { await post('/auth/logout') } finally { forgetPerson(); forget(); setToken(null); setMe(null) } },
     switchTo: async (id: string) => { signedIn(await post<Session>('/auth/switch', { workspaceId: id })); location.assign('/') },
   }), [me, workspaces, ready, signedIn, reloadMe])
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>

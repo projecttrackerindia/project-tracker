@@ -393,7 +393,7 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
 
         // The budget covers every workspace. Free ones pause at half of it.
         var (boss, _) = await SignInAsync("boss@pt.in", "Boss", "HQ", small);
-        var tight = Server(("Ai:MonthlyBudgetUsd", "0.02"));
+        var tight = Server(("Ai:MonthlyBudgetUsd", "0.02"), ("Ai:PaidWorkspaceShare", "1"));
         var (o2, _) = await SignInAsync("o@acme.in", "Ananya", null, tight);
         await Refused(await Ask(o2), HttpStatusCode.Conflict, "AI_PAUSED");
         Assert.True((await Ok(await o2.GetAsync("/api/ai/status"))).GetProperty("paused").GetBoolean());

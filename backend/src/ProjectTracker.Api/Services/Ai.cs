@@ -35,6 +35,9 @@ public sealed class AiOptions
     public decimal MonthlyBudgetUsd { get; set; } = 25;
     /// <summary>Free workspaces pause at this part of the budget, so they can't use up what paying customers need.</summary>
     public decimal FreeShareOfBudget { get; set; } = 0.5m;
+    /// <summary>The most one workspace can use of the budget in a month: 1 dollar of 25 on Free, 7.50 on a paid plan. Stopping everyone is the last resort.</summary>
+    public decimal FreeWorkspaceShare { get; set; } = 0.04m;
+    public decimal PaidWorkspaceShare { get; set; } = 0.3m;
     /// <summary>Requests a month: a fixed number on Free, and a number per person, shared by everyone, on paid plans.</summary>
     public int FreePerMonth { get; set; } = 30;
     public int TeamPerPerson { get; set; } = 25;
@@ -180,7 +183,7 @@ public sealed class AiTicket(Guid usageId, long heldMicroUsd)
     public void Add(AiTokens t, long cost) { Tokens += t; CostMicroUsd += cost; }
 }
 
-public sealed record AiStatus(bool Available, bool Enabled, bool Paused, int Used, int Allowance, bool PerPerson, DateOnly RenewsOn);
+public sealed record AiStatus(bool Available, bool Enabled, bool Paused, int Used, int Allowance, bool PerPerson, DateOnly RenewsOn, bool ShareUsed = false);
 
 /// <summary>Counts requests, tokens and cost, and stops at the limits. Only numbers are stored: never a question or an answer.</summary>
 public sealed class AiMeter(AppDbContext db, AiOptions options, BillingService billing, TimeProvider clock)
@@ -197,6 +200,10 @@ public sealed class AiMeter(AppDbContext db, AiOptions options, BillingService b
 
     private bool OverBudget(long spent, string plan) => spent >= (long)(options.MonthlyBudgetUsd * 1_000_000 * (plan == "free" ? options.FreeShareOfBudget : 1));
 
+    /// <summary>What this workspace has used this month reaches its own part of the budget.</summary>
+    private async Task<bool> ShareUsedAsync(string plan, CancellationToken ct) =>
+        (await db.AiUsage.Where(u => u.Day >= MonthStart).SumAsync(u => (long?)u.CostMicroUsd, ct) ?? 0) >= (long)(options.MonthlyBudgetUsd * 1_000_000 * (plan == "free" ? options.FreeWorkspaceShare : options.PaidWorkspaceShare));
+
     public async Task<AiStatus> StatusAsync(Guid workspaceId, CancellationToken ct)
     {
         var enabled = await db.Workspaces.AnyAsync(w => w.Id == workspaceId && w.AiEnabledAt != null, ct);
@@ -204,7 +211,7 @@ public sealed class AiMeter(AppDbContext db, AiOptions options, BillingService b
         var people = await db.Members.CountAsync(m => m.Status == MemberStatus.Active, ct);
         var used = await db.AiUsage.Where(u => u.Day >= MonthStart).SumAsync(u => (int?)u.Requests, ct) ?? 0;
         return new(options.Configured, enabled, options.Configured && (await SwitchedOffAsync(ct) || OverBudget(await SpentAsync(ct), plan)),
-            used, options.Allowance(plan, people), plan != "free", MonthStart.AddMonths(1));
+            used, options.Allowance(plan, people), plan != "free", MonthStart.AddMonths(1), options.Configured && await ShareUsedAsync(plan, ct));
     }
 
     /// <summary>Checks every limit, then counts the request and holds back its likely cost.</summary>
@@ -216,6 +223,7 @@ public sealed class AiMeter(AppDbContext db, AiOptions options, BillingService b
         var s = await StatusAsync(me.WorkspaceId, ct);
         if (!s.Enabled) throw new AiException("The assistant is off for this workspace. An owner or admin can turn it on in Settings.", 409, "AI_OFF");
         if (s.Paused) throw new AiException("The assistant is resting for now. Everything else works as usual.", 409, "AI_PAUSED");
+        if (s.ShareUsed) throw new AiException($"Your workspace has used its share of the assistant for this month. It starts again on {s.RenewsOn:d MMMM}.", 409, "AI_LIMIT");
         if (s.Used >= s.Allowance) throw new AiException($"Your workspace has used its {s.Allowance} assistant requests for this month. They start again on {s.RenewsOn:d MMMM}.", 409, "AI_LIMIT");
         var row = await db.AiUsage.AsNoTracking().FirstOrDefaultAsync(u => u.MemberId == me.Id && u.Day == Today, ct);
         if (row?.Requests >= options.PerPersonPerDay) throw new AiException("You have used the assistant a lot today. Please carry on tomorrow.", 409, "AI_LIMIT");

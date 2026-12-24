@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link, NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { get } from './api'
 import { useAi } from './ai'
+import { Boundary } from './Boundary'
 import { Menu, Popover } from './controls'
 import { DailyArt, useLookName } from './daily'
 import { can, changed, firstName, greeting, isGuest, runsTeam, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
@@ -320,7 +321,7 @@ export function Layout() {
         </div>
       </header>
       {pathname === '/' && <Announcement />}
-      <Suspense fallback={<main id="main" className="main"><Loading rows={2} /></main>}><Outlet /></Suspense>
+      <Suspense fallback={<main id="main" className="main"><Loading rows={2} /></main>}><Boundary at={pathname}><Outlet /></Boundary></Suspense>
       <TabBar chats={unread.chats} />
       <Suspense fallback={null}><LiveApp notes={unread.notes} chats={unread.chats} /></Suspense>
     </FrameCtx.Provider>

@@ -50,7 +50,8 @@ public static class WorkspaceEndpoints
         {
             if (me.Refuse(Perm.Settings) is { } no) return no;
             var w = await db.Workspaces.FirstAsync(x => x.Id == me.WorkspaceId, ct);
-            w.Name = Validation.Clean(s.Name, 120) is { Length: > 0 } n ? n : w.Name;
+            if (Names.Refuse(s.Name, "name", w.Name) is { } badName) return badName;
+            w.Name = Names.Clean(s.Name, 120) is { Length: > 0 } n ? n : w.Name;
             if (TimeZoneInfo.TryFindSystemTimeZoneById(s.TimeZone, out _)) w.TimeZone = s.TimeZone;
             if (Enum.TryParse<HoursVisibility>(s.HoursVisibility, out var hv) && Enum.IsDefined(hv) && hv != w.HoursVisibility)
             {
@@ -62,12 +63,12 @@ public static class WorkspaceEndpoints
             w.DailyHours = Math.Clamp(s.DailyHours, 1, 24);
             w.OvertimeThresholdHours = Math.Clamp(s.OvertimeThresholdHours, 1, 168);
             w.WorkDays = s.WorkDays & 0b1111111;
-            if (Enum.TryParse<DayOfWeek>(s.TimesheetDueDay, out var dd)) w.TimesheetDueDay = dd;
+            if (Enum.TryParse<DayOfWeek>(s.TimesheetDueDay, out var dd) && Enum.IsDefined(dd)) w.TimesheetDueDay = dd;
             if (TimeOnly.TryParse(s.TimesheetDueTime, out var dt)) w.TimesheetDueTime = dt;
             w.WeeklyReportEnabled = s.WeeklyReportEnabled;
-            if (Enum.TryParse<DayOfWeek>(s.WeeklyReportDay, out var rd)) w.WeeklyReportDay = rd;
+            if (Enum.TryParse<DayOfWeek>(s.WeeklyReportDay, out var rd) && Enum.IsDefined(rd)) w.WeeklyReportDay = rd;
             if (TimeOnly.TryParse(s.WeeklyReportTime, out var rt)) w.WeeklyReportTime = rt;
-            if (Enum.TryParse<ReportAudience>(s.WeeklyReportAudience, out var ra)) w.WeeklyReportAudience = ra;
+            if (Enum.TryParse<ReportAudience>(s.WeeklyReportAudience, out var ra) && Enum.IsDefined(ra)) w.WeeklyReportAudience = ra;
             w.FestivalThemesEnabled = s.FestivalThemesEnabled;
             w.AllowThemeOptOut = s.AllowThemeOptOut;
             w.DisabledFestivals = string.Join(',', (s.DisabledFestivals ?? []).Where(k => FestivalCatalog.Find(k) is not null));
@@ -101,11 +102,15 @@ public static class WorkspaceEndpoints
             var emails = (req.Emails ?? []).Select(LoginCodeService.Normalize).Where(Validation.IsEmail).Distinct().Take(50).ToList();
             if (emails.Count == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["emails"] = ["Add at least one valid email."] });
 
+            await using var turn = await db.Database.BeginTransactionAsync(ct);
+            await InviteLimits.TakeTurnAsync(db, me.WorkspaceId, ct);
             // Only people who aren't here yet need a seat.
             var here = await db.Members.Where(m => m.Status != MemberStatus.Removed).Select(m => m.User!.Email).ToListAsync(ct);
             var plan = await billing.CurrentAsync(me.WorkspaceId, ct);
             if (plan.Seats is { } seats && here.Count + emails.Except(here).Count() > seats)
                 return Results.Problem($"Your {PlanCatalog.Name(plan.Plan)} plan covers {seats} people and you have {here.Count}. Add seats under Settings, Plan & billing.", statusCode: 409, title: "SEATS_FULL");
+
+            if (await InviteLimits.RefuseAsync(db, config, me.WorkspaceId, plan.Plan, [.. emails.Except(here)], ct) is { } limit) return limit;
 
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
             var inviter = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
@@ -129,10 +134,11 @@ public static class WorkspaceEndpoints
                 created.Add(member);
                 var (subject, html) = EmailTemplates.Invitation(inviter.Name, ws.Name, role.ToString(), email,
                     (config["App:PublicUrl"] ?? "http://localhost:5173") + "/sign-in?email=" + Uri.EscapeDataString(email));
-                outbox.Queue(email, subject, html);
+                outbox.Queue(email, subject, html, "invite");
                 audit.Log(me.UserId, "member.invited", "Member", member.Id, role.ToString());
             }
             await db.SaveChangesAsync(ct);
+            await turn.CommitAsync(ct);
             return Results.Ok(created.Select(m => ToDto(m, true)));
         }).RequireRateLimiting("heavy");
 
@@ -226,23 +232,27 @@ public static class WorkspaceEndpoints
                 .Select(m => new { m.Id, m.User!.Name, m.User.Email, role = m.Role.ToString(), m.Title, m.AvatarColor }).ToListAsync(ct)));
 
         // They get an invitation again and are back once they sign in, with the history they had.
-        g.MapPost("/members/{id:guid}/restore", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, Audit audit, CancellationToken ct) =>
+        g.MapPost("/members/{id:guid}/restore", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, IConfiguration config, Audit audit, CancellationToken ct) =>
         {
             if (me.Refuse(Perm.ManagePeople) is { } no) return no;
+            await using var turn = await db.Database.BeginTransactionAsync(ct);
+            await InviteLimits.TakeTurnAsync(db, me.WorkspaceId, ct);
             var m = await db.Members.Include(x => x.User).FirstOrDefaultAsync(x => x.Id == id && x.Status == MemberStatus.Removed, ct);
             if (m is null || m.User!.Email.EndsWith(Erasure.Nobody)) return Results.NotFound();
             if (m.Role > me.Member!.Role) return Results.Problem("You can't bring back someone above you.", statusCode: 403, title: "NOT_ALLOWED");
             var plan = await billing.CurrentAsync(me.WorkspaceId, ct);
             var here = await db.Members.CountAsync(x => x.Status != MemberStatus.Removed, ct);
             if (plan.Seats is { } seats && here + 1 > seats) return Results.Problem($"Your {PlanCatalog.Name(plan.Plan)} plan covers {seats} people and you have {here}. Add seats under Settings, Plan & billing.", statusCode: 409, title: "SEATS_FULL");
+            if (await InviteLimits.RefuseAsync(db, config, me.WorkspaceId, plan.Plan, [m.User.Email], ct) is { } limit) return limit;
             m.Status = MemberStatus.Invited; m.InvitedAt = DateTimeOffset.UtcNow; m.InvitedByMemberId = me.Id; m.InviteRemindedAt = null;
             if (m.ReportsToMemberId is { } boss && !await db.Members.AnyAsync(x => x.Id == boss && x.Status != MemberStatus.Removed, ct)) m.ReportsToMemberId = null;
             m.BackupApproverMemberId = null;
             var inviter = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
             var (subject, html) = EmailTemplates.Invitation(inviter, me.Workspace!.Name, m.Role.ToString(), m.User.Email, links.App + "/sign-in?email=" + Uri.EscapeDataString(m.User.Email));
-            outbox.Queue(m.User.Email, subject, html);
+            outbox.Queue(m.User.Email, subject, html, "invite");
             audit.Log(me.UserId, "member.brought_back", "Member", m.Id, m.User.Name);
             await db.SaveChangesAsync(ct);
+            await turn.CommitAsync(ct);
             return Results.Ok(ToDto(m, true));
         }).RequireRateLimiting("heavy");
 
@@ -250,7 +260,8 @@ public static class WorkspaceEndpoints
         {
             var m = await db.Members.Include(x => x.User).FirstAsync(x => x.Id == me.Id, ct);
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
-            if (!string.IsNullOrWhiteSpace(req.Name)) m.User!.Name = Validation.Clean(req.Name, 120);
+            if (Names.Refuse(req.Name, "name", m.User!.Name) is { } badName) return badName;
+            if (Names.Clean(req.Name, 120) is { Length: > 0 } newName) m.User.Name = newName;
             if (req.Phone is not null)
             {
                 var phone = new string(req.Phone.Where(c => char.IsDigit(c) || c == '+').ToArray());
@@ -269,8 +280,9 @@ public static class WorkspaceEndpoints
         {
             if (me.Refuse(Perm.ManagePlaces) is { } no) return no;
             if (Validation.Required(req.Name, "name", "Give the team a name.") is { } bad) return bad;
+            if (Names.Refuse(req.Name, "name") is { } badName) return badName;
             if (!await Refs.MemberAsync(db, req.HeadMemberId, ct)) return Refs.Invalid("headMemberId", "That person isn't in this workspace.");
-            var t = new Team { Name = Validation.Clean(req.Name, 60), Color = Validation.Color(req.Color, "#CDBEFF"), HeadMemberId = req.HeadMemberId };
+            var t = new Team { Name = Names.Clean(req.Name, 60), Color = Validation.Color(req.Color, "#CDBEFF"), HeadMemberId = req.HeadMemberId };
             db.Teams.Add(t); await db.SaveChangesAsync(ct);
             return Results.Ok(t);
         });
@@ -280,7 +292,8 @@ public static class WorkspaceEndpoints
             var t = await db.Teams.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (t is null) return Results.NotFound();
             if (!await Refs.MemberAsync(db, req.HeadMemberId, ct)) return Refs.Invalid("headMemberId", "That person isn't in this workspace.");
-            if (Validation.Clean(req.Name, 60) is { Length: > 0 } teamName) t.Name = teamName;
+            if (Names.Refuse(req.Name, "name", t.Name) is { } badName) return badName;
+            if (Names.Clean(req.Name, 60) is { Length: > 0 } teamName) t.Name = teamName;
             t.Color = Validation.Color(req.Color, t.Color); t.HeadMemberId = req.HeadMemberId;
             await db.SaveChangesAsync(ct);
             return Results.Ok(t);

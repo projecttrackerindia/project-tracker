@@ -94,7 +94,7 @@ public static class LeaveEndpoints
         g.MapPost("/leave", async (LeaveRequestBody req, CurrentMember me, AppDbContext db, ApprovalRouter router, IFieldCipher cipher,
             Notifier notify, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
-            if (!Enum.TryParse<LeaveType>(req.Type, out var type)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = ["Pick a type of time off."] });
+            if (!Enum.TryParse<LeaveType>(req.Type, out var type) || !Enum.IsDefined(type)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["type"] = ["Pick a type of time off."] });
             if (req.EndDate < req.StartDate) return Results.ValidationProblem(new Dictionary<string, string[]> { ["endDate"] = ["The end is before the start."] });
             if (type == LeaveType.HalfDay && req.EndDate != req.StartDate) return Results.ValidationProblem(new Dictionary<string, string[]> { ["endDate"] = ["A half day is a single day."] });
             if (req.EndDate.DayNumber - req.StartDate.DayNumber > 90) return Results.ValidationProblem(new Dictionary<string, string[]> { ["endDate"] = ["Ask for at most 90 days at a time."] });
@@ -269,7 +269,7 @@ public static class LeaveEndpoints
             if (await db.Members.AsNoTracking().FirstOrDefaultAsync(m => m.Id == req.MemberId && m.Status != MemberStatus.Removed, ct) is not { } m) return Results.NotFound();
             if (m.Role > me.Member!.Role) return Results.Problem("You can't change someone above you.", statusCode: 403, title: "NOT_ALLOWED");
             if (m.Id == me.Id && me.Member.Role != MemberRole.Owner) return Results.Problem("Ask someone else to change your own days.", statusCode: 409);
-            if (!Enum.TryParse<LeaveKind>(req.Kind, out var kind) || kind == LeaveKind.Unpaid || !await db.Set<LeaveRule>().AnyAsync(r => r.Kind == kind && r.Active, ct)) return Refs.Invalid("kind", "That kind of leave isn't counted here.");
+            if (!Enum.TryParse<LeaveKind>(req.Kind, out var kind) || !Enum.IsDefined(kind) || kind == LeaveKind.Unpaid || !await db.Set<LeaveRule>().AnyAsync(r => r.Kind == kind && r.Active, ct)) return Refs.Invalid("kind", "That kind of leave isn't counted here.");
             if (req.Days == 0 || Math.Abs(req.Days) > 366 || req.Days * 2 % 1 != 0) return Refs.Invalid("days", "Enter whole or half days.");
             if (Validation.Required(req.Note, "note", "Say why, so they understand it later.") is { } bad) return bad;
             var ws = await WsAsync(db, me, ct);

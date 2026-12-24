@@ -26,7 +26,7 @@ public static class AiEndpoints
 
         // What would help this person now, by simple rules. It asks nothing of the model and doesn't count as a request.
         g.MapGet("/suggestions", async (CurrentMember me, AiMeter meter, AiAssistant ai, CancellationToken ct) =>
-            me.Can(Perm.UseAi) && await meter.StatusAsync(me.WorkspaceId, ct) is { Available: true, Enabled: true, Paused: false } ? Results.Ok(await ai.HintsAsync(ct)) : Results.Ok(Array.Empty<AiHint>()));
+            me.Can(Perm.UseAi) && await meter.StatusAsync(me.WorkspaceId, ct) is { Available: true, Enabled: true, Paused: false, ShareUsed: false } ? Results.Ok(await ai.HintsAsync(ct)) : Results.Ok(Array.Empty<AiHint>()));
 
         // Off until an owner or admin has read what is sent and agreed to it.
         g.MapPut("/enabled", async (AiSwitch req, CurrentMember me, AppDbContext db, AiMeter meter, AiOptions options, Audit audit, CancellationToken ct) =>

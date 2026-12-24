@@ -86,9 +86,9 @@ export const hintLink = (x: AiHint) => `/assistant?do=${x.agent}${x.projectId ? 
 export function AiForYou() {
   const { me } = useAuth()
   const { status, on } = useAi()
-  const { data } = useData<AiHint[]>(on && !status?.paused ? '/ai/suggestions' : null)
+  const { data } = useData<AiHint[]>(on && !status?.paused && !status?.shareUsed ? '/ai/suggestions' : null)
   const [closed, setClosed] = useState(() => { try { return localStorage.getItem('pt:ai-later') ?? '' } catch { return '' } })
-  const offer = !!status?.available && !on && allowed(me, 'workspace.settings'), hint = on && !status?.paused ? data?.[0] : undefined
+  const offer = !!status?.available && !on && allowed(me, 'workspace.settings'), hint = on && !status?.paused && !status?.shareUsed ? data?.[0] : undefined
   if ((!offer && !hint) || closed === (offer ? '1' : todayIso())) return null
   const close = () => { const v = offer ? '1' : todayIso(); setClosed(v); try { localStorage.setItem('pt:ai-later', v) } catch { /* hidden for this visit only */ } }
   return <section className="ai-line" aria-label="AI agents"><Icon name="spark" size={16} />

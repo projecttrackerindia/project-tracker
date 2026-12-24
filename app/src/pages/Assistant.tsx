@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { AGENTS, agentsFor, AiOff, Gallery, HoursHelper, RiskScout, TaskPick, WeekWriter, type AgentKey } from '../agents'
 import { AiNote, AiTag, CopyButton, DraftPreview, Linked, TaskLinks, Thinking, Trouble, useAi, useSuggestion } from '../ai'
 import { DatePicker, Select } from '../controls'
-import { askWho, can, todayIso, useAuth, useData } from '../lib'
+import { askWho, can, fmtDate, todayIso, useAuth, useData } from '../lib'
 import { projectOptions, useCreate } from '../popups'
 import { Page } from '../Shell'
 import type { AiAnswer, DayPlan, Project, TaskDrafts } from '../types'
@@ -22,7 +22,7 @@ export default function Assistant() {
   const [opened, setOpened] = useState<AgentKey[]>([])
   if (agent && !opened.includes(agent.key)) setOpened([...opened, agent.key])
   const setProject = (id: string) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('project', id); else n.delete('project'); return n }, { replace: true })
-  const ready = on && !status?.paused
+  const ready = on && !status?.paused && !status?.shareUsed
   const body: Record<AgentKey, () => ReactNode> = {
     day: () => <Day />, ask: () => <Ask />, plan: () => <Drafts notes={false} projectId={project} />, notes: () => <Drafts notes projectId={project} />,
     risks: () => <RiskScout projectId={project} setProject={setProject} />, hours: () => <HoursHelper />, task: () => <TaskPick />, week: () => <WeekWriter />,
@@ -31,7 +31,8 @@ export default function Assistant() {
     <Page back={agent ? { to: '/assistant', label: 'AI agents' } : { to: '/', label: 'Home' }} title={agent?.name ?? 'AI agents'} subtitle={agent?.what ?? 'They suggest, you decide. Nothing is saved until you say so.'}>
       {!status ? <Loading rows={2} /> : !status.available ? <Empty title="AI isn't set up yet">The agents will show up here once it is ready.</Empty>
         : !on ? <AiOff />
-        : status.paused ? <Empty title="AI is resting">It is paused for now. Everything else works as usual.</Empty> : null}
+        : status.paused ? <Empty title="AI is resting">It is paused for now. Everything else works as usual.</Empty>
+        : status.shareUsed ? <Empty title="That was this month's share">Your workspace has used its share of the assistant for this month. It starts again on {fmtDate(status.renewsOn)}.</Empty> : null}
       {status?.available && !agent && (ready ? <Gallery href={k => `/assistant?do=${k}`} /> : !on && <section aria-label="What the agents do" className="stack"><h2>What the agents do</h2><Gallery href={() => '/assistant'} /></section>)}
       {ready && opened.map(k => <div key={k} className="ai-tab" hidden={agent?.key !== k}>{body[k]()}</div>)}
       {ready && <AiNote />}

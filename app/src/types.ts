@@ -151,7 +151,7 @@ export interface WeeklyReport {
   dueNextWeek: number; people: PersonWeek[]; nextWeek: { title: string; person: string; due: string }[]; summary: string[]
 }
 
-export interface AiStatus { available: boolean; enabled: boolean; paused: boolean; used: number; allowance: number; perPerson: boolean; renewsOn: string }
+export interface AiStatus { available: boolean; enabled: boolean; paused: boolean; used: number; allowance: number; perPerson: boolean; renewsOn: string; /** This workspace has used its part of what the assistant may cost in a month. */ shareUsed: boolean }
 export interface TaskLink { id: string; key: string; title: string; status: TaskStatus }
 export interface TaskDraft {
   title: string; description: string; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null

@@ -1084,6 +1084,12 @@ namespace ProjectTracker.Api.Data.Migrations
                         .HasColumnType("text")
                         .HasDefaultValue("");
 
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("FromWorkspace")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("GroupKey")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -1095,9 +1101,21 @@ namespace ProjectTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("");
+
                     b.Property<string>("LastError")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<int>("Priority")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
 
                     b.Property<DateTimeOffset?>("SendAfter")
                         .HasColumnType("timestamp with time zone");
@@ -1122,6 +1140,11 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("SentAt");
+
+                    b.HasIndex("FromWorkspace", "CreatedAt")
+                        .HasFilter("\"Kind\" <> ''");
+
+                    b.HasIndex("To", "CreatedAt");
 
                     b.ToTable("OutboxEmails");
                 });
@@ -1655,7 +1678,10 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.HasIndex("WorkspaceId", "Status", "DueDate");
 
-                    b.ToTable("Tasks");
+                    b.ToTable("Tasks", t =>
+                        {
+                            t.HasCheckConstraint("CK_Tasks_SortOrder", "\"SortOrder\" between -1000000000000 and 1000000000000");
+                        });
                 });
 
             modelBuilder.Entity("ProjectTracker.Api.Domain.TaskLabel", b =>

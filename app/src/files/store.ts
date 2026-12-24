@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { ApiError, del, get, post, putBytes } from '../api'
+import { disk } from '../leftovers'
 import { extOf, lock } from '../chat/secure'
 import type { Attachment, Message } from '../types'
 import { makeThumb } from './show'
@@ -61,8 +62,6 @@ export function useReturned(place: string, take: (text: string) => void) {
 }
 
 /* ---------------- On this device ---------------- */
-let opened: Promise<IDBDatabase> | null = null
-const disk = () => (opened ??= new Promise((ok, no) => { const r = indexedDB.open('pt-uploads', 1); r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'key' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }))
 async function onDisk<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
   // Private windows and full disks: uploads still work, they just can't survive a reload.
   try { const db = await disk(); return await new Promise((ok, no) => { const r = f(db.transaction('files', mode).objectStore('files')); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) }) } catch { return undefined }

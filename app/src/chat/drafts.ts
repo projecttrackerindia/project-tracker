@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from 'react'
-import { beforeSignOut } from '../lib'
 import type { Quote } from '../types'
 import { findSecret } from './secure'
 
@@ -18,10 +17,8 @@ function write() {
   try { if (safe.length) localStorage.setItem(PREFIX + owner, JSON.stringify(Object.fromEntries(safe))); else localStorage.removeItem(PREFIX + owner) } catch { /* private window: kept until a reload */ }
 }
 addEventListener('pagehide', () => { if (late) write() })
-beforeSignOut.push(async () => {
-  clearTimeout(late); late = undefined; owner = ''; all = {}
-  try { Object.keys(localStorage).filter(k => k.startsWith(PREFIX)).forEach(k => localStorage.removeItem(k)) } catch { /* nothing stored */ }
-})
+// What is stored is cleared in leftovers.ts.
+addEventListener('pt:signed-out', () => { clearTimeout(late); late = undefined; owner = ''; all = {} })
 
 /** Whose drafts these are: the membership, so each workspace has its own. */
 export function draftsOf(member: string) {

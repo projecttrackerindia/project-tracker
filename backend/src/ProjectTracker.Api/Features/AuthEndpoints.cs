@@ -46,6 +46,7 @@ public static class AuthEndpoints
         g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, AppDbContext db,
             TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, PlatformAdmins platform, EmailOutbox outbox, Notifier notify, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {
+            if ((Names.Refuse(req.Name, "name") ?? Names.Refuse(req.WorkspaceName, "workspaceName")) is { } badName) return badName; // before the code is used up
             var email = LoginCodeService.Normalize(req.Email ?? "");
             if (!Validation.IsEmail(email) || !await codes.VerifyAsync(email, req.Code ?? "", ct))
                 return Results.Problem("That code is wrong or has expired. Ask for a new one.", statusCode: 401);
@@ -66,9 +67,9 @@ public static class AuthEndpoints
 
                 if (!platform.Has(email) && await db.PlatformSettings.AnyAsync(s => s.Key == "signUps" && s.Value == "closed", ct))
                     return Results.Problem("New sign-ups are closed for now. Write to support@projecttracker.in.", statusCode: 403);
-                user ??= new User { Email = email, Name = Validation.Clean(req.Name, 120) };
+                user ??= new User { Email = email, Name = Names.Clean(req.Name, 120) };
                 if (db.Entry(user).State == EntityState.Detached) db.Users.Add(user);
-                var ws = new Workspace { Name = Validation.Clean(req.WorkspaceName, 120) };
+                var ws = new Workspace { Name = Names.Clean(req.WorkspaceName, 120) };
                 db.Workspaces.Add(ws);
                 tenant.Set(ws.Id);
                 member = new Member { WorkspaceId = ws.Id, UserId = user.Id, Role = MemberRole.Owner, Status = MemberStatus.Active, Title = "Founder" };
@@ -88,7 +89,7 @@ public static class AuthEndpoints
                 var waiting = memberships.Where(m => m.Status == MemberStatus.Invited).ToList();
                 if (waiting.Count > 0)
                 {
-                    if (!string.IsNullOrWhiteSpace(req.Name) && (user!.Name.Length == 0 || user.Name == user.Email.Split('@')[0])) user.Name = Validation.Clean(req.Name, 120);
+                    if (!string.IsNullOrWhiteSpace(req.Name) && (user!.Name.Length == 0 || user.Name == user.Email.Split('@')[0])) user.Name = Names.Clean(req.Name, 120);
                     foreach (var w in waiting)
                     {
                         tenant.Set(w.WorkspaceId); // rows are saved one workspace at a time
@@ -239,7 +240,7 @@ public static class Validation
         {
             if (c == '\n' || c == '\t') sb.Append(keepLines ? c : ' ');
             else if (c == '\r') sb.Append(keepLines ? '\n' : ' ');
-            else if (!char.IsControl(c) && c is not ('\u2028' or '\u2029' or '\u202E' or '\u202D' or '\u2066' or '\u2067' or '\u2068' or '\u2069')) sb.Append(c);
+            else if (!char.IsControl(c) && !Names.Hidden(c, keepLines)) sb.Append(c);
         }
         var t = sb.ToString().Trim();
         return t.Length > max ? t[..max].TrimEnd() : t;
