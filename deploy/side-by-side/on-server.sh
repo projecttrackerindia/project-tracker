@@ -9,7 +9,9 @@ if [ -e "$NEW/db-local" ]; then export COMPOSE_FILE=docker-compose.yml:docker-co
 
 settings() { # makes api.env once; later runs keep every key
   mkdir -p "$NEW"; chmod 700 "$NEW"
-  local net; net=$(docker inspect "$(old ps -q caddy)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' | head -1)
+  local net; net=$(docker inspect "$(old ps -q caddy)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' | grep . | grep -v '^pt2-' | head -1)
+  # The release that runs now, to go back to. After this, start() keeps it up to date.
+  [ -e "$NEW/last-good" ] || sed -n 's/^TAG=//p' "$NEW/.env" 2>/dev/null > "$NEW/last-good"
   printf 'IMAGES=%s\nTAG=%s\nSITE_NETWORK=%s\n' "$IMAGES" "$TAG" "$net" > "$NEW/.env"
   if [ -s "$NEW/api.env" ]; then echo "Keeping the existing keys and settings."; return; fi
   local db_password; IFS= read -r db_password; [ -n "$db_password" ] || { echo "No database password was given." >&2; exit 1; }
@@ -121,12 +123,40 @@ start() {
   echo "Free memory: ${free} MB"
   [ "$free" -ge 450 ] || [ "${FORCE:-}" = 1 ] || { echo "Too little memory to add the new app safely. Use a larger server (e2-standard-2), or run again with FORCE=1." >&2; exit 1; }
   docker compose --profile migrate --profile site pull -q
-  if [ -e "$NEW/db-local" ]; then docker compose up -d --wait pt2-db; bash "$NEW/local-db.sh" backup; bash "$NEW/local-db.sh" timer; fi
-  docker compose run --rm pt2-migrate
-  docker compose up -d pt2-api pt2-app
+  front; old_settings
+  if [ -e "$NEW/db-local" ]; then
+    docker compose up -d pt2-db
+    docker network connect pt2-data pt2-pt2-api-1 2>/dev/null || true # the running release finds the database on its new network too
+    docker compose up -d --wait pt2-db
+    bash "$NEW/local-db.sh" backup; bash "$NEW/local-db.sh" timer
+    (umask 077; printf 'ConnectionStrings__Default=Host=pt2-db;Port=5432;Database=project_tracker;Username=pt2;Password=%s;SSL Mode=Disable;Maximum Pool Size=2\n' "$(cat "$NEW/db-password")" > "$NEW/owner.env")
+  fi
+  docker compose run --rm pt2-migrate # as the owner of the database
+  if [ -e "$NEW/db-local" ]; then bash "$NEW/local-db.sh" roles; app_login; fi
   if [ "${SITE:-}" = on ]; then touch "$NEW/site-on"; elif [ "${SITE:-}" = off ]; then rm -f "$NEW/site-on"; docker compose --profile site stop pt2-site; fi
+  docker compose up -d pt2-api pt2-app
   [ ! -e "$NEW/site-on" ] || docker compose --profile site up -d pt2-site
-  for _ in $(seq 30); do old exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && { echo "The new app is healthy."; trim pt2- 2; return; }; sleep 3; done
+  local ok=; if healthy; then ok=1
+  elif [ -e "$NEW/old/api.env.owner" ]; then
+    echo "WARNING: the app does not answer with its own database login. Going back to the previous settings." >&2
+    cp "$NEW/old/api.env.owner" "$NEW/api.env"; docker compose up -d pt2-api
+    if healthy; then echo "WARNING: the new release runs, but still with the owner's database login. Look at the log of pt2-pt2-api-1, then run this again." >&2; ok=owner; fi
+  fi
+  if [ -n "$ok" ]; then
+    echo "The new app is healthy."; sed -n 's/^TAG=//p' "$NEW/.env" > "$NEW/last-good"; trim pt2- 2
+    if [ -e "$NEW/db-local" ]; then
+      [ "$ok" != 1 ] || rm -rf "$NEW/old"
+      firewall
+    fi
+    return
+  fi
+  local good now; good=$(cat "$NEW/last-good" 2>/dev/null || true); now=$(sed -n 's/^TAG=//p' "$NEW/.env")
+  if [ -n "$good" ] && [ "$good" != "$now" ]; then
+    echo "The new release does not start. Going back to $good." >&2
+    sed -i "s/^TAG=.*/TAG=$good/" "$NEW/.env"; export TAG=$good; docker compose up -d pt2-api pt2-app
+    [ ! -e "$NEW/site-on" ] || docker compose --profile site up -d pt2-site
+    if healthy; then echo "The previous release $good is back and healthy. The database keeps any change to its tables. The log of the failed one: Logs Explorer, container pt2-pt2-api-1" >&2; exit 1; fi
+  fi
   docker compose --profile site stop; docker compose ps -a
   echo "The new app did not start, so it was stopped. The current site was not touched. Its log: Logs Explorer, container pt2-pt2-api-1" >&2; exit 1
 }
@@ -155,16 +185,33 @@ publish() { # adds (or with "off" removes) our block; the file is rewritten in p
   fi
 }
 
+caddy_settings() { # [settings]: writes Caddy's line in the earlier site's override file: on our inner network, and with these settings (none given: those it has)
+  local file="$OLD/docker-compose.override.yml" own=${1:-} reset=
+  [ -s "$file" ] || echo "services:" > "$file"
+  ! grep -q '^  caddy: {.*!reset' "$file" || reset='depends_on: !reset [], '
+  [ -n "$own" ] || own=$(sed -n 's/^  caddy: {.*\(image: .*pids_limit: 256\).*/, \1/p' "$file")
+  sed -i -e '/^  caddy: {/d' -e '/^networks: { pt2-front:/d' "$file"
+  sed -i "/^services:/a\\  caddy: { ${reset}networks: [default, pt2-front]$own }" "$file"
+  echo 'networks: { pt2-front: { external: true } }' >> "$file"
+}
+
+front() { # the inner network that Caddy shares with the app. Caddy is added while it runs, without a restart.
+  local file="$OLD/docker-compose.override.yml" saved; saved=$(mktemp); [ ! -e "$file" ] || cp -p "$file" "$saved"
+  docker network inspect pt2-front >/dev/null 2>&1 || docker network create --internal pt2-front >/dev/null
+  docker network connect pt2-front "$(old ps -q caddy)" 2>/dev/null || true # it is there already
+  caddy_settings
+  old config -q || { if [ -s "$saved" ]; then cat "$saved" > "$file"; else rm -f "$file"; fi; echo "Could not add Caddy to the inner network for good." >&2; exit 1; }
+  rm -f "$saved"
+}
+
 edge() { # a current Caddy with post-quantum HTTPS and few rights, instead of the 2.8 of the earlier site. Tried first; put back if the app stops answering.
   local image=mirror.gcr.io/library/caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-  local file="$OLD/docker-compose.override.yml" saved line reset='depends_on: !reset [], '
-  saved=$(mktemp); [ ! -e "$file" ] || cp -p "$file" "$saved"
-  back() { if [ -s "$saved" ]; then cat "$saved" > "$file"; else rm -f "$file"; fi; }
+  local file="$OLD/docker-compose.override.yml" saved
+  back() { cat "$saved" > "$file"; }
   up() { for _ in $(seq 20); do curl -fsS -m 5 --resolve "$HOST:443:127.0.0.1" -o /dev/null "https://$HOST/health" 2>/dev/null && return; sleep 3; done; return 1; }
   up || { echo "The app does not answer now, so this is no moment to change Caddy." >&2; exit 1; }
-  [ -s "$saved" ] || { reset=; echo "services:" > "$file"; }
-  line="  caddy: { ${reset}image: \"$image\", read_only: true, tmpfs: [/tmp], cap_drop: [ALL], cap_add: [NET_BIND_SERVICE], security_opt: [\"no-new-privileges:true\"], mem_limit: 256m, pids_limit: 256 }"
-  sed -i '/^  caddy: {/d' "$file"; sed -i "/^services:/a\\$line" "$file"
+  front; saved=$(mktemp); cp -p "$file" "$saved"
+  caddy_settings ", image: \"$image\", read_only: true, tmpfs: [/tmp], cap_drop: [ALL], cap_add: [NET_BIND_SERVICE], security_opt: [\"no-new-privileges:true\"], mem_limit: 256m, pids_limit: 256"
   if ! old pull -q caddy || ! old run --rm --no-deps -T caddy caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile </dev/null >/tmp/check 2>&1; then
     tail -3 /tmp/check >&2; back; echo "The new Caddy refused the settings. Nothing was changed." >&2; exit 1
   fi
@@ -173,7 +220,52 @@ edge() { # a current Caddy with post-quantum HTTPS and few rights, instead of th
   else back; old up -d --no-deps caddy; echo "The app did not answer through the new Caddy, so the previous one is back." >&2; exit 1; fi
 }
 
+healthy() { for _ in $(seq "${1:-30}"); do old exec -T caddy wget -qO- http://pt2-api:8080/health >/dev/null 2>&1 && return; sleep 3; done; return 1; }
+
+old_settings() { mkdir -p "$NEW/old"; chmod 700 "$NEW/old"; [ ! -e "$NEW/api.env.cloud" ] || mv "$NEW/api.env.cloud" "$NEW/old/"; } # earlier copies of api.env hold keys: one closed folder, and gone once the new settings work
+
+app_login() { # the API signs in to the database as pt2_app, who can read and write rows and nothing else (made by local-db.sh roles)
+  local now; now=$(grep '^ConnectionStrings__Default=' "$NEW/api.env" | tail -1)
+  case "$now" in *";Username=pt2_app;"*) ;; *) (umask 077; cp "$NEW/api.env" "$NEW/old/api.env.owner");; esac
+  now=$(sed -E 's/;Username=[^;]*/;Username=pt2_app/; s/;Password=[^;]*//' <<<"$now")
+  printf '%s;Password=%s\n' "$now" "$(cat "$NEW/db-app-password")" | extras >/dev/null
+}
+
+firewall() { # the rules, now and at every start of the server. Tested from inside containers; taken off again if the API's way to Google is shut.
+  cat > /etc/systemd/system/pt2-firewall.service <<UNIT
+[Unit]
+Description=Project Tracker firewall rules
+After=docker.service
+PartOf=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/env bash $NEW/firewall.sh on
+[Install]
+WantedBy=multi-user.target docker.service
+UNIT
+  systemctl daemon-reload; systemctl enable pt2-firewall.service >/dev/null 2>&1; systemctl restart pt2-firewall.service || { echo "WARNING: the firewall rules could not be set. The app is not affected." >&2; return 0; }
+  local pg; pg=$(sed -n 's/^ *image: \([^ ]*postgres[^ ]*\).*/\1/p' "$NEW/docker-compose.db.yml")
+  asks() { docker run --rm --network "$1" --entrypoint wget "$pg" -q -T 5 -O /dev/null --header 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/id >/dev/null 2>&1; }
+  if ! asks pt2-out; then bash "$NEW/firewall.sh" off; systemctl disable pt2-firewall.service >/dev/null 2>&1; echo "WARNING: with the firewall rules the API could not reach Google, so they are off again." >&2; return 0; fi
+  if asks "$(sed -n 's/^SITE_NETWORK=//p' "$NEW/.env")"; then echo "WARNING: other containers can still reach the metadata server." >&2; else echo "Firewall on. Only the API reaches Google's metadata server."; fi
+}
+
+job() { # job <name> <seconds> <command...>: one command of the live release, with its settings, as the owner of the database, and nothing in the log
+  local name=$1 seconds=$2 image net=pt2-out owner=(); shift 2
+  image=$(docker inspect pt2-pt2-api-1 --format '{{.Config.Image}}')
+  docker network inspect pt2-out >/dev/null 2>&1 || net=$(sed -n 's/^SITE_NETWORK=//p' "$NEW/.env")
+  [ ! -e "$NEW/owner.env" ] || owner=(--env-file "$NEW/owner.env")
+  # shellcheck disable=SC2064
+  trap "docker rm -f '$name' >/dev/null 2>&1 || true" EXIT
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker create --name "$name" --network "$net" --env-file "$NEW/api.env" "${owner[@]}" -e Workers__Enabled=false -e EarlierDatabase=earlier \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 512 --memory 400m --log-driver none "$image" "$@" >/dev/null
+  docker network connect pt2-data "$name" 2>/dev/null || true # before go-live.sh made it, the database is on the first network
+  timeout "$seconds" docker start -a "$name"
+}
+
 case "$1" in
-  settings) settings;; extras) extras;; meet) meet;; scanner) scanner;; scanner-test) scanner_test;; clean) clean;; start) start;; publish) publish;; edge) edge;;
+  settings) settings;; extras) extras;; meet) meet;; scanner) scanner;; scanner-test) scanner_test;; clean) clean;; start) start;; publish) publish;; edge) edge;; front) front;; firewall) firewall;; job) shift; job "$@";;
   off) publish off; cd "$NEW" && docker compose --profile site stop; echo "The new app is off. Its data is kept.";;
 esac
