@@ -364,6 +364,7 @@ if [ "$P" -gt 0 ]; then echo "RESULT: $P kinds of PROBLEM. Do not delete the ear
 echo "RESULT: no problems. Everything that is different is listed above with its reason. Read the list of tables with no place before deleting anything."
 REMOTE
 if [ -n "${LOCAL:-}" ]; then bash -s <<<"$BODY"; else
-  PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
-  gcloud --project "$PROJECT_ID" --quiet compute ssh pt-app --zone asia-south1-a --command 'sudo bash -s' <<<"$BODY"
+  # shellcheck source=cloud.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/cloud.sh"
+  on_vm 'sudo bash -s' <<<"$BODY"
 fi

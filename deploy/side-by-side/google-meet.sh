@@ -7,16 +7,15 @@
 #   Then follow google-meet.md (next to this file) for the clicks in Google's console.
 set -euo pipefail
 cd "$(dirname "$0")"
-PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
-[ -n "$PROJECT_ID" ] && [ "$PROJECT_ID" != "(unset)" ] || { echo "Set PROJECT_ID first, e.g. PROJECT_ID=my-project $0" >&2; exit 1; }
-ZONE=asia-south1-a; VM=pt-app; HOST="${HOST:-app.projecttracker.in}"
-G=(gcloud --project "$PROJECT_ID" --quiet)
+# shellcheck source=cloud.sh
+. ./cloud.sh
+HOST="${HOST:-app.projecttracker.in}"
 secret() { "${G[@]}" secrets versions access latest --secret "$1" 2>/dev/null || true; }
 
 echo "== 1/2 Giving the app its Google client"
-"${G[@]}" compute scp --zone "$ZONE" on-server.sh "$VM":/tmp/
+update_scripts on-server.sh
 OUT=$({ printf 'Google__ClientId=%s\n' "$(secret meet-client-id)"; printf 'Google__ClientSecret=%s\n' "$(secret meet-client-secret)"; } |
-  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo test -s /opt/pt2/api.env || { echo "Run go-live.sh first." >&2; exit 1; }; sudo mv /tmp/on-server.sh /opt/pt2/ && sudo bash /opt/pt2/on-server.sh meet' | tr -d '\r')
+  on_vm 'sudo bash /opt/pt2/on-server.sh meet' | tr -d '\r')
 grep -v '^CLIENT ' <<<"$OUT" || true
 read -r _ NUMBER TAIL < <(grep '^CLIENT ' <<<"$OUT")
 

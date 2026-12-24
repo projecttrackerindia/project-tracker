@@ -4,7 +4,7 @@ import { SITE } from '@/lib/site'
 
 export const metadata: Metadata = {
   title: 'Security and privacy',
-  description: 'Hosted in India, encrypted per company, post-quantum TLS, and DPDP Act rights built in. No screen or keystroke tracking.',
+  description: 'Hosted in India, a separate encryption key for each company, post-quantum TLS, and DPDP Act rights built in. No screen or keystroke tracking.',
   alternates: { canonical: '/security/' },
 }
 
@@ -12,10 +12,10 @@ const LAYERS: [string, string, string, string][] = [
   ['Your browser to our servers', 'TLS 1.3 with hybrid post-quantum key exchange (X25519 + ML-KEM-768), for browsers that support it', 'Quantum-safe', 'mint'],
   ['Password-locked files', 'AES-256-GCM in the sender\'s browser. We never receive the password and cannot open the file', 'Quantum-safe', 'mint'],
   ['Messages, files, comments, leave reasons', 'AES-256-GCM with a separate key for each company, bound to that company', 'Quantum-safe', 'mint'],
-  ['Company encryption keys', 'Locked by a master key in a hardware security module (Google Cloud KMS), rotated every 90 days', 'Quantum-safe', 'mint'],
-  ['Database and backups', 'AES-256 disk encryption. A backup every 6 hours, kept in India for 30 days', 'Quantum-safe', 'mint'],
-  ['Sign-in sessions', 'One-time email codes, 15-minute tokens, refresh tokens that rotate on every use', 'Quantum-safe', 'mint'],
-  ['Website certificate', 'RSA, the only kind browsers and Google support today. It can\'t be broken later from recorded traffic.', 'Upgrading when available', 'yellow'],
+  ['Company encryption keys', 'Locked by a master key (AES-256) that never leaves Google Cloud KMS and gets a new version every 90 days', 'Quantum-safe', 'mint'],
+  ['Database and backups', 'AES-256 encryption of the disks and the backup storage by Google Cloud. A backup every 6 hours, kept in India for 30 days', 'Quantum-safe', 'mint'],
+  ['Sign-in sessions', 'One-time email codes, 15-minute tokens signed with HMAC-SHA-512, refresh tokens that rotate on every use', 'Quantum-safe', 'mint'],
+  ['Website certificate', 'A classical signature, the only kind browsers accept today. Breaking it later would not open recorded traffic.', 'Upgrading when available', 'yellow'],
 ]
 
 export default function Security() {
@@ -27,15 +27,15 @@ export default function Security() {
           <div className="wrap">
             <span className="eyebrow"><i />Security and privacy</span>
             <h1 style={{ marginTop: 22 }}>Your team&apos;s data, protected like it&apos;s ours.</h1>
-            <p>Hosted in India. Encrypted with a key only your company uses. Connections that stay private even against future quantum computers. And no tracking of screens or keystrokes, ever.</p>
+            <p>Hosted in India. Messages, files and comments encrypted with a key only your company uses. Connections built to stay private even against future quantum computers. And no tracking of screens or keystrokes, ever.</p>
           </div>
         </section>
 
         <section className="block" style={{ paddingTop: 72 }}>
           <div className="wrap promise" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
             {[
-              ['pin', 'Stored in India', 'Database, backups, secrets and encryption keys never leave India.', 'lavender'],
-              ['users', 'Walled off per company', 'Every query is limited to your company inside the database itself, and our tests check it on every change.', 'mint'],
+              ['pin', 'Stored in India', 'Your database, files, backups and encryption keys are stored in India. The assistant sends what it needs for an answer outside India, and is off until you turn it on.', 'lavender'],
+              ['users', 'Walled off per company', 'Every query our server makes is limited to your company, whatever the screen asks for, and automated tests check it.', 'mint'],
               ['eye', 'No surveillance', 'No screenshots, keystrokes, app tracking or location. Hours come only from the timer or what people type.', 'yellow'],
               ['key', 'No passwords to steal', 'Sign in with a one-time code by email. Codes lock after 5 wrong tries and expire in 10 minutes.', 'pink'],
             ].map(([i, t, d, c]) => (
@@ -49,7 +49,7 @@ export default function Security() {
             <div className="head">
               <span className="kicker">Quantum-safe, explained honestly</span>
               <h2>What “quantum-safe” means here</h2>
-              <p>Large quantum computers could one day break the maths that protects most internet traffic today. Someone could record encrypted traffic now and decrypt it later. We use <b>post-quantum cryptography</b>, the new algorithms standardised by NIST in 2024, so recorded traffic stays private. (This isn&apos;t &ldquo;quantum key distribution&rdquo;, which needs special fibre hardware and can&apos;t be used by websites.)</p>
+              <p>Large quantum computers could one day break the maths that protects most internet traffic today. Someone could record encrypted traffic now and decrypt it later. We use <b>post-quantum cryptography</b>, the new algorithms standardised by NIST in 2024, so traffic from browsers that support it stays private even if it is recorded today. (This isn&apos;t &ldquo;quantum key distribution&rdquo;, which needs special fibre hardware and can&apos;t be used by websites.)</p>
             </div>
             <div className="layers">
               {LAYERS.map(([what, how, status, tone]) => (
@@ -84,7 +84,7 @@ export default function Security() {
           <div className="wrap">
             <div className="head center"><span className="kicker">More detail</span><h2>Security FAQ</h2></div>
             <Faq items={[
-              ['Can your staff read our messages?', 'Messages, files, comments and leave reasons are encrypted when stored. Decrypting them needs your company\'s key, which only our service can unlock through Google Cloud KMS, and every unlock is logged. Our staff don\'t browse customer data.'],
+              ['Can your staff read our messages?', 'Messages, files, comments and leave reasons are encrypted when stored. Decrypting them needs your company\'s key, which our service unlocks through Google Cloud KMS. No screen of ours shows them to our staff, and our staff don\'t browse customer data.'],
               ['Who can see someone\'s hours?', 'Your admins choose: only admins, managers for their own team (the default), or everyone. Each person always sees their own. The same rule applies to dashboards, reports and exports.'],
               ['What happens when someone leaves the company?', 'Remove them and they lose access on their very next click, on every device. Their past hours and tasks stay with the company.'],
               ['Do you sell data or use it for AI training?', 'No. We use your data only to run the service for your company. No ads, no selling, no training AI models on your content.'],

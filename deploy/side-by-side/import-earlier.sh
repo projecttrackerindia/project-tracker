@@ -5,15 +5,13 @@
 set -euo pipefail
 MODE="${1:-}"
 case "$MODE" in check|run) ;; *) echo "Say check or run" >&2; exit 1;; esac
-PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
-[ -n "$PROJECT_ID" ] || { echo "Set PROJECT_ID first" >&2; exit 1; }
-gcloud --project "$PROJECT_ID" --quiet compute ssh pt-app --zone asia-south1-a --command "sudo bash -s -- $MODE" <<'REMOTE'
+# shellcheck source=cloud.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cloud.sh"
+on_vm "sudo bash -s -- $MODE" <<'REMOTE'
 set -euo pipefail
 # This script arrives on standard input, so nothing below may read from it: hence the </dev/null.
 MODE=$1; NEW=/opt/pt2; D=$NEW/dumps/earlier-site.dump; DB=pt2-pt2-db-1; API=pt2-pt2-api-1; JOB=pt2-import-earlier
 [ -e "$NEW/db-local" ] || { echo "The database is not on this server yet. Run cheap.sh first." >&2; exit 1; }
-IMAGE=$(docker inspect "$API" --format '{{.Config.Image}}' </dev/null)
-NETWORK=$(sed -n 's/^SITE_NETWORK=//p' "$NEW/.env")
 # A release without the importer would ignore the words and start a second web app instead.
 found=$(docker cp "$API:/app/ProjectTracker.Api.dll" - </dev/null | tr -d '\0' | grep -ac 'import-earlier' || true)
 [ "${found:-0}" -gt 0 ] || { echo "The running release can't import yet. Deploy the new one first." >&2; exit 1; }
@@ -35,10 +33,7 @@ if ! loaded earlier; then
 fi
 
 # The release that is live now, once, with its own settings and keys, but none of its background work.
-trap 'docker rm -f "$JOB" >/dev/null 2>&1 || true' EXIT
-docker rm -f "$JOB" >/dev/null 2>&1 </dev/null || true
 status=0
-timeout 900 docker run --rm --name "$JOB" --network "$NETWORK" --env-file "$NEW/api.env" -e Workers__Enabled=false -e EarlierDatabase=earlier \
-  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true --memory 400m --log-driver none "$IMAGE" import-earlier "$MODE" </dev/null || status=$?
+bash "$NEW/on-server.sh" job "$JOB" 900 import-earlier "$MODE" </dev/null || status=$?
 if [ "$status" != 0 ]; then echo "The $MODE had problems (code $status). Workspaces reported as FAILED were not written; the others are complete." >&2; exit "$status"; fi
 REMOTE

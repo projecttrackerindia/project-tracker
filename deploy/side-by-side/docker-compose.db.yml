@@ -1,12 +1,15 @@
 # The database on this server, used instead of Cloud SQL once /opt/pt2/db-local exists (see local-db.sh).
 services:
+  pt2-api: { networks: !override [front, out, data] }
+  pt2-migrate: { networks: !override [data] }
   pt2-db:
-    image: mirror.gcr.io/library/postgres:18-alpine
+    image: mirror.gcr.io/library/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 # local-db.sh uses this line too
     restart: unless-stopped
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     security_opt: ["no-new-privileges:true"]
-    networks: [site] # no published port: only containers on this server can reach it
+    networks: [data] # no published port and no way out: only the API and the database's own tools can reach it
+    pids_limit: 256
     environment:
       POSTGRES_USER: pt2
       POSTGRES_DB: project_tracker
@@ -21,5 +24,7 @@ services:
     healthcheck: { test: ["CMD", "pg_isready", "-U", "pt2", "-d", "project_tracker"], interval: 10s, retries: 6 }
 secrets:
   db: { file: ./db-password }
+networks:
+  data: { name: pt2-data, internal: true }
 volumes:
   pt2-db:

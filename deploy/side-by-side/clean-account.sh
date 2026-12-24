@@ -4,14 +4,13 @@
 # Kept on purpose: both databases and their backups, the earlier site's files, the "documents" bucket with the keys that may be needed
 # to read it (DATA_KEY, SECRET_KEY), the Claude, Razorpay and email keys, the Android signing keys, and the earlier site's last release.
 set -euo pipefail
-PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
-[ -n "$PROJECT_ID" ] || { echo "Set PROJECT_ID first" >&2; exit 1; }
-REGION=asia-south1; ZONE=asia-south1-a; MODE="${1:-show}"
-G=(gcloud --project "$PROJECT_ID" --quiet)
+# shellcheck source=cloud.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cloud.sh"
+MODE="${1:-show}"
 run() { if [ "$MODE" = delete ]; then "$@" >/dev/null 2>&1 && echo "  deleted" || echo "  FAILED: ${*: -2}"; fi; }
 SECRETS=(ADMIN_EMAIL ADMIN_PASSWORD DATABASE_URL DOKKO_AI_MODEL FIREBASE_APP_ID FIREBASE_PROJECT_ID FIREBASE_WEB_API_KEY GEMINI_API_KEY
   GOOGLE_MAPS_SERVER_KEY REVERSE_SMS_SECRET S3_ACCESS_KEY S3_SECRET_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT)
-KEEP=$("${G[@]}" compute ssh pt-app --zone "$ZONE" --command "sudo docker ps -a --format '{{.Image}}'; sudo docker images --format '{{.Repository}}:{{.Tag}}' | grep '/pt/pt2-'" | tr -d '\r')
+KEEP=$(on_vm "sudo docker ps -a --format '{{.Image}}'; sudo docker images --format '{{.Repository}}:{{.Tag}}' | grep '/pt/pt2-'" | tr -d '\r')
 grep -q '/pt/pt2-api:' <<<"$KEEP" && grep -q '/pt/api:' <<<"$KEEP" || { echo "Could not read which releases are in use, so nothing was removed." >&2; exit 1; }
 
 echo "== TheHealthTracker images"

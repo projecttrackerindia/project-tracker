@@ -15,6 +15,13 @@ dist/
 *.pem
 *.key
 appsettings.Production.json
+api.env*
+owner.env
+db-password
+db-app-password
+*.dump
+*.tfstate*
+*.tfvars
 # OS / editors
 .DS_Store
 .idea/

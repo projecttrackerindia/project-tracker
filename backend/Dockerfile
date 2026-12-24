@@ -8,8 +8,9 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS build
 WORKDIR /src
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-COPY src/ProjectTracker.Api/ProjectTracker.Api.csproj src/ProjectTracker.Api/
-RUN dotnet restore src/ProjectTracker.Api/ProjectTracker.Api.csproj
+COPY Directory.Build.props ./
+COPY src/ProjectTracker.Api/ProjectTracker.Api.csproj src/ProjectTracker.Api/packages.lock.json src/ProjectTracker.Api/
+RUN dotnet restore src/ProjectTracker.Api/ProjectTracker.Api.csproj --locked-mode
 COPY src/ src/
 RUN dotnet publish src/ProjectTracker.Api/ProjectTracker.Api.csproj -c Release -o /out --no-restore /p:UseAppHost=false
 # The small final image has no time zone list, and without it every "today" would silently be UTC.
@@ -21,7 +22,7 @@ RUN test -e /usr/share/zoneinfo/Asia/Kolkata
 FROM build AS bundle
 RUN dotnet tool install --global dotnet-ef --version 10.0.16
 ENV PATH="${PATH}:/root/.dotnet/tools"
-RUN dotnet restore src/ProjectTracker.Api/ProjectTracker.Api.csproj -r linux-x64 \
+RUN dotnet restore src/ProjectTracker.Api/ProjectTracker.Api.csproj -r linux-x64 --locked-mode \
  && dotnet ef migrations bundle --project src/ProjectTracker.Api/ProjectTracker.Api.csproj \
       --configuration Release --runtime linux-x64 --self-contained --output /bundle/efbundle
 
