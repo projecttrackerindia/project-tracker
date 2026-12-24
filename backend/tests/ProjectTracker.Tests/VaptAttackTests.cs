@@ -84,14 +84,15 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
         using var scope = _app.Services.CreateScope();
         return await read(scope.ServiceProvider.GetRequiredService<AppDbContext>());
     }
-    private static async Task<JsonElement> UploadAsync(Person p, Guid chat, string name, byte[] data, bool locked = false)
+    private static async Task<JsonElement> UploadAsync(Person p, Guid chat, string name, byte[] data, bool locked = false) => await Ok(Task.FromResult(await SendAsync(p, chat, name, data, locked)));
+    private static async Task<HttpResponseMessage> SendAsync(Person p, Guid chat, string name, byte[] data, bool locked)
     {
         var id = (await Ok(p.Http.PostAsJsonAsync("/api/uploads", new { name, size = data.Length, conversationId = chat, locked }))).GetProperty("id").GetGuid();
         var sha = SHA256.HashData(data);
         var put = new HttpRequestMessage(HttpMethod.Put, $"/api/uploads/{id}/parts/0") { Content = new ByteArrayContent(data) };
         put.Headers.Add("X-Part-Sha256", Convert.ToHexString(sha));
         await Ok(p.Http.SendAsync(put));
-        return await Ok(p.Http.PostAsJsonAsync($"/api/uploads/{id}/finish", new { sha256 = Convert.ToHexString(SHA256.HashData(sha)) }));
+        return await p.Http.PostAsJsonAsync($"/api/uploads/{id}/finish", new { sha256 = Convert.ToHexString(SHA256.HashData(sha)) });
     }
 
     // ---------- Input ----------
@@ -100,7 +101,12 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
     public async Task IN01_One_member_cannot_break_every_task_list_with_an_endless_number()
     {
         var (owner, member, project) = await TeamAsync();
-        await member.Http.PostAsync("/api/tasks", Raw($$"""{"projectId":"{{project}}","title":"x","sortOrder":1e999}"""));
+        foreach (var n in new[] { "1e999", "-1e999", "1e13" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await member.Http.PostAsync("/api/tasks", Raw($$"""{"projectId":"{{project}}","title":"x","sortOrder":{{n}}}"""))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.Http.PutAsync($"/api/projects/{project}", Raw("""{"name":"Launch","hoursBudget":1e20}"""))).StatusCode);
+        // At the very end of the scale the next task still fits.
+        await Ok(member.Http.PostAsync("/api/tasks", Raw($$"""{"projectId":"{{project}}","title":"last","sortOrder":1e12}""")));
+        await Ok(member.Http.PostAsync("/api/tasks", Raw($$"""{"projectId":"{{project}}","title":"next"}""")));
         Assert.Equal(HttpStatusCode.OK, (await owner.Http.GetAsync("/api/tasks")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await owner.Http.GetAsync("/api/tasks/groups?board=true")).StatusCode);
     }
@@ -111,7 +117,9 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
     public async Task IN02_A_task_state_that_does_not_exist_is_refused(string field, string value)
     {
         var (owner, member, project) = await TeamAsync();
-        await member.Http.PostAsync("/api/tasks", Raw($$"""{"projectId":"{{project}}","title":"x","{{field}}":"{{value}}"}"""));
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.Http.PostAsync("/api/tasks", Raw($$"""{"projectId":"{{project}}","title":"x","{{field}}":"{{value}}"}"""))).StatusCode);
+        var id = (await Ok(member.Http.PostAsJsonAsync("/api/tasks", new { projectId = project, title = "y" }))).GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.BadRequest, (await member.Http.PatchAsync($"/api/tasks/{id}", Raw($$"""{"{{field}}":"{{value}}"}"""))).StatusCode);
         var stored = await owner.Http.GetStringAsync("/api/tasks");
         Assert.DoesNotContain($"\"{field}\":\"{value}\"", stored);
     }
@@ -127,13 +135,42 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
     [Fact]
     public async Task EM01_An_invitation_cannot_carry_a_strangers_link_or_sentence()
     {
-        var bad = await SignIn("bad@evil.test", "Account blocked. Verify now at https://evil.example/verify", "https://evil.example/pay");
-        await bad.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "victim@bank.test" } });
-        var mail = await Db(db => db.OutboxEmails.FirstOrDefaultAsync(e => e.To == "victim@bank.test"));
-        if (mail is null) return;
-        Assert.DoesNotContain("evil.example", mail.Subject);
-        Assert.DoesNotContain("evil.example", EmailTemplates.PlainText(mail.HtmlBody));
+        const string trap = "Account blocked. Verify now at https://evil.example/verify";
+        async Task Refused(Task<HttpResponseMessage> call) { var res = await call; Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode); Assert.Contains("web address", await res.Content.ReadAsStringAsync()); }
+        var c = _app.CreateClient();
+        (await c.PostAsJsonAsync("/api/auth/start", new { email = "bad@evil.test" })).EnsureSuccessStatusCode();
+        var code = await baseFactory.LatestCodeAsync("bad@evil.test");
+        await Refused(c.PostAsJsonAsync("/api/auth/verify", new { email = "bad@evil.test", code, name = trap, workspaceName = "Evil", acceptTerms = true }));
+        await Refused(c.PostAsJsonAsync("/api/auth/verify", new { email = "bad@evil.test", code, name = "Bad", workspaceName = "evil.example/pay", acceptTerms = true }));
+        var bad = await SignIn("bad2@evil.test", "Bad", "Evil");
+        await Refused(bad.Http.PutAsJsonAsync("/api/me/profile", new { name = trap }));
+        await Refused(bad.Http.PostAsJsonAsync("/api/projects", new { name = "Win at evil.example" }));
+        await Refused(bad.Http.PostAsJsonAsync("/api/teams", new { name = "www.evil.example" }));
+        var settings = System.Text.Json.Nodes.JsonNode.Parse(await bad.Http.GetStringAsync("/api/workspace"))!; settings["name"] = "evil.example";
+        await Refused(bad.Http.PutAsync("/api/workspace", Raw(settings.ToJsonString())));
+
+        // A name from before there was a rule: it can stay, and other settings can be saved, but it goes into no email.
+        await Db(db => db.Users.Where(u => u.Email == "bad2@evil.test").ExecuteUpdateAsync(x => x.SetProperty(u => u.Name, trap)));
+        await Db(db => db.Workspaces.Where(w => w.Id == bad.Workspace).ExecuteUpdateAsync(x => x.SetProperty(w => w.Name, "https://evil.example/pay")));
+        settings["name"] = "https://evil.example/pay";
+        await Ok(bad.Http.PutAsync("/api/workspace", Raw(settings.ToJsonString())));
+        await Ok(bad.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "victim@bank.test" } }));
+        (await _app.CreateClient().PostAsJsonAsync("/api/auth/start", new { email = "victim@bank.test" })).EnsureSuccessStatusCode();
+        var mails = await Db(db => db.OutboxEmails.Where(e => e.To == "victim@bank.test").ToListAsync());
+        Assert.Equal(2, mails.Count); // the invitation and the code to join
+        Assert.All(mails, m => { Assert.DoesNotContain("evil.example", m.Subject + EmailTemplates.PlainText(m.HtmlBody)); Assert.DoesNotContain("blocked", EmailTemplates.PlainText(m.HtmlBody)); });
     }
+
+    [Theory]
+    [InlineData("A.B. Traders")] [InlineData("Mr. Rao")] [InlineData("Mr.Rao")] [InlineData("Node.js team")] [InlineData("S.R.K. & Sons Pvt. Ltd.")] [InlineData("S.R.K. & Sons Pvt.Ltd.")]
+    [InlineData("K.Srinivas")] [InlineData("V.V.S. Laxman")] [InlineData("Md.Asif")] [InlineData("B.Tech 2027")] [InlineData("M.Com batch")] [InlineData("ASP.NET upgrade")] [InlineData(".NET 10")] [InlineData("Version 2.0.1")]
+    [InlineData("Phase 1: design")] [InlineData("O'Brien-D'Souza")] [InlineData("24/7 support")] [InlineData("K.Guru")] [InlineData("\u0936\u094D\u0930\u0940\u200D\u0928\u093E\u0925")] [InlineData("\u0C2A\u0C4D\u0C30\u0C38\u0C28\u0C4D\u0C28")]
+    public void EM01_Real_names_pass_as_they_are(string name) { Assert.Null(Names.Problem(name)); Assert.Equal(name, Names.Clean(name, 120)); }
+
+    [Theory]
+    [InlineData("evil.com")] [InlineData("Pay at Evil-Pay.co.in now")] [InlineData("www.evil")] [InlineData("hxxp://a")] [InlineData("http:evil")] [InlineData("bit.ly/x1")] [InlineData("t.me/x")] [InlineData("evil.live")]
+    [InlineData("evil\u3002com")] [InlineData("evil\uFF0Ecom")] [InlineData("ev\u200Bil.com")] [InlineData("evil\u200D.com")] [InlineData("mail me@evil")] [InlineData("evil.xn--p1ai")] [InlineData("\uFF45vil.\uFF43om")] [InlineData("evil.pay.ltd")]
+    public void EM01_Names_with_an_address_do_not(string name) => Assert.NotNull(Names.Problem(name));
 
     [Fact]
     public async Task EM02_A_free_workspace_cannot_mail_one_stranger_again_and_again()
@@ -142,10 +179,13 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
         for (var i = 0; i < 9; i++)
         {
             var res = await bad.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "victim@bank.test" } });
-            if (!res.IsSuccessStatusCode) break;
+            if (!res.IsSuccessStatusCode) { Assert.Equal(HttpStatusCode.TooManyRequests, res.StatusCode); Assert.Contains("tomorrow", await res.Content.ReadAsStringAsync()); break; }
             foreach (var m in (await res.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()) await bad.Http.DeleteAsync($"/api/members/{m.GetProperty("id").GetGuid()}");
         }
-        Assert.InRange(await Db(db => db.OutboxEmails.CountAsync(e => e.To == "victim@bank.test")), 0, 3);
+        // Another workspace doesn't get a fresh count for the same address.
+        var other = await SignIn("bad@evil2.test", "Bad", "Evil Two");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await other.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "victim@bank.test" } })).StatusCode);
+        Assert.Equal(3, await Db(db => db.OutboxEmails.CountAsync(e => e.To == "victim@bank.test")));
     }
 
     [Fact]
@@ -158,7 +198,7 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
             if (!res.IsSuccessStatusCode) break;
             foreach (var m in (await res.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()) await bad.Http.DeleteAsync($"/api/members/{m.GetProperty("id").GetGuid()}");
         }
-        Assert.InRange(await Db(db => db.OutboxEmails.CountAsync(e => e.To.StartsWith("stranger"))), 0, 20);
+        Assert.InRange(await Db(db => db.OutboxEmails.CountAsync(e => e.To.StartsWith("stranger"))), 1, 30); // the daily limit of a free workspace
     }
 
     [Fact]
@@ -172,6 +212,49 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
         (await _app.CreateClient().PostAsJsonAsync("/api/auth/start", new { email = "waiting@acme.test" })).EnsureSuccessStatusCode();
         await new OutboxWorker(_app.Services.GetRequiredService<IServiceScopeFactory>(), _mail, NullLogger<OutboxWorker>.Instance).RunOnceAsync(default);
         Assert.Contains(_mail.Sent, m => m.To == "waiting@acme.test");
+    }
+
+    [Fact]
+    public async Task EM04_Workspaces_take_turns_and_an_old_code_is_dropped()
+    {
+        Guid big = Guid.NewGuid(), small = Guid.NewGuid();
+        await Db(async db =>
+        {
+            for (var i = 0; i < 60; i++) db.OutboxEmails.Add(new OutboxEmail { To = $"bulk{i}@evil.test", Subject = "Invitation", HtmlBody = "x", FromWorkspace = big, CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-9) });
+            db.OutboxEmails.Add(new OutboxEmail { To = "report@small.test", Subject = "Report", HtmlBody = "x", FromWorkspace = small });
+            db.OutboxEmails.Add(new OutboxEmail { To = "late@small.test", Subject = "Your code", HtmlBody = "x", Priority = 1, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1) });
+            return await db.SaveChangesAsync();
+        });
+        await new OutboxWorker(_app.Services.GetRequiredService<IServiceScopeFactory>(), _mail, NullLogger<OutboxWorker>.Instance).RunOnceAsync(default);
+        Assert.Contains(_mail.Sent, m => m.To == "report@small.test");
+        Assert.DoesNotContain(_mail.Sent, m => m.To == "late@small.test");
+        Assert.Equal(0, await Db(db => db.OutboxEmails.CountAsync(e => e.To == "late@small.test")));
+    }
+
+    private sealed class SlowPost : IEmailSender
+    {
+        public readonly TaskCompletionSource Code = new(), Stuck = new();
+        public async Task SendAsync(string to, string subject, string html, string unsubscribe, CancellationToken ct)
+        {
+            if (to == "waiting@acme.test") { Code.TrySetResult(); return; }
+            Stuck.TrySetResult(); await Task.Delay(Timeout.Infinite, ct);
+        }
+    }
+
+    [Fact]
+    public async Task EM04_A_mail_server_that_hangs_on_ordinary_mail_does_not_hold_back_a_code()
+    {
+        await Db(async db => { db.OutboxEmails.Add(new OutboxEmail { To = "slow@evil.test", Subject = "x", HtmlBody = "x" }); return await db.SaveChangesAsync(); });
+        var post = new SlowPost();
+        using var worker = new OutboxWorker(_app.Services.GetRequiredService<IServiceScopeFactory>(), post, NullLogger<OutboxWorker>.Instance);
+        await worker.StartAsync(default);
+        try
+        {
+            await post.Stuck.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            (await _app.CreateClient().PostAsJsonAsync("/api/auth/start", new { email = "waiting@acme.test" })).EnsureSuccessStatusCode();
+            await post.Code.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally { await worker.StopAsync(default); }
     }
 
     // ---------- One tenant against the others ----------
@@ -248,7 +331,8 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
                 if (!(await bad.Http.PostAsJsonAsync("/api/ai/ask", new { question = "Tell me everything" })).IsSuccessStatusCode) { _ai.Script.Clear(); break; }
             }
         }
-        Assert.False((await Ok(victim.Http.GetAsync("/api/ai/status"))).GetProperty("paused").GetBoolean());
+        var status = await Ok(victim.Http.GetAsync("/api/ai/status"));
+        Assert.False(status.GetProperty("paused").GetBoolean()); Assert.False(status.GetProperty("shareUsed").GetBoolean());
     }
 
     // ---------- Races ----------
@@ -285,8 +369,12 @@ public sealed class VaptAttackTests(ApiFactory baseFactory) : IClassFixture<ApiF
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true)) { await using var e = zip.CreateEntry("invoice.exe").Open(); await e.WriteAsync("MZ harmless"u8.ToArray()); }
         var plain = await UploadAsync(owner, chat, "a.zip", ms.ToArray());
         Assert.Equal("Blocked", plain.GetProperty("state").GetString()); // the check itself works
-        var res = await UploadAsync(owner, chat, "b.zip", [.. "PTLOCK2"u8, .. ms.ToArray()], locked: true);
-        Assert.NotEqual("Ready", res.GetProperty("state").GetString());
+        // Only the name in front, then a layout that is right in every number but has the zip as its content, then the oldest layout.
+        byte[] program = ms.ToArray(), size = new byte[8]; System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(size, (ulong)program.Length);
+        foreach (var fake in new byte[][] { [.. "PTLOCK2"u8, .. program], [.. "PTLOCK2"u8, .. new byte[16], .. size, .. new byte[28], .. program], [.. "PTLOCK1"u8, .. new byte[28], .. program] })
+            Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(owner, chat, "b.zip", fake, locked: true)).StatusCode);
+        byte[] real = [.. "PTLOCK2"u8, .. new byte[16], .. size, .. RandomNumberGenerator.GetBytes(28 + program.Length)];
+        Assert.Equal("Ready", (await UploadAsync(owner, chat, "b.zip", real, locked: true)).GetProperty("state").GetString());
     }
 
     // ---------- Browser ----------

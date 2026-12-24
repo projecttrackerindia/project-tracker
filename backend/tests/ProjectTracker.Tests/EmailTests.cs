@@ -81,11 +81,11 @@ public sealed class EmailTests(ApiFactory factory) : IClassFixture<ApiFactory>, 
         // Not joined yet: a project and a task bring no email, only the invitation did.
         var project = (await Ok(owner.PostAsJsonAsync("/api/projects", new { name = "Website launch", memberIds = new[] { id } }))).GetProperty("id").GetGuid();
         await Ok(owner.PostAsJsonAsync("/api/tasks", new { projectId = project, title = "First task", assigneeMemberId = id }));
-        Assert.Equal(["Asha Rao invited you to Mailers on Project Tracker"], await Subjects("dev@mail.test"));
+        Assert.Equal(["You are invited to a team on Project Tracker"], await Subjects("dev@mail.test"));
 
         var (dev, _, joined) = await SignIn("dev@mail.test", "Meera Nair");
         Assert.Equal("joined", joined);
-        Assert.Equal(["Asha Rao invited you to Mailers on Project Tracker", "Your code to join Mailers", "Welcome to Mailers, Meera"], await Subjects("dev@mail.test"));
+        Assert.Equal(["You are invited to a team on Project Tracker", "Your code to join your team", "Welcome to Mailers, Meera"], await Subjects("dev@mail.test"));
         Assert.Contains("Meera Nair joined Mailers", await Subjects("own@mail.test"));
         var steps = await Ok(dev.GetAsync("/api/me/first-steps"));
         Assert.Equal("Asha Rao", steps.GetProperty("manager").GetProperty("name").GetString());
@@ -211,7 +211,7 @@ public sealed class EmailTests(ApiFactory factory) : IClassFixture<ApiFactory>, 
         await Db(db => db.Members.IgnoreQueryFilters().Where(m => m.InvitedAt != null).ExecuteUpdateAsync(s => s.SetProperty(m => m.InvitedAt, DateTimeOffset.UtcNow.AddDays(-4))));
         await Scheduler("2027-03-05T10:01:00").RunOnceAsync(default);
         await Scheduler("2027-03-05T10:02:00").RunOnceAsync(default);
-        Assert.Equal(["Asha Rao invited you to Mailers on Project Tracker", "Your invitation to Mailers is still open"], await Subjects("late@mail.test"));
+        Assert.Equal(["You are invited to a team on Project Tracker", "Your invitation to Project Tracker is still open"], await Subjects("late@mail.test"));
     }
 
     [Fact]
