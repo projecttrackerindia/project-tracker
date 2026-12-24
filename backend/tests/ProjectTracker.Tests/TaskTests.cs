@@ -280,5 +280,23 @@ public sealed class TaskTests(ApiFactory baseFactory) : IClassFixture<ApiFactory
         Assert.Equal(0, (await Get($"/tasks/{t}")).GetProperty("task").GetProperty("labels").GetArrayLength());
     }
 
+    [Fact]
+    public async Task People_who_add_tasks_at_the_same_moment_each_get_a_number()
+    {
+        var up = await New("Launch"); var other = await Project("Website"); var there = await Task.WhenAll(Enumerable.Range(0, 4).Select(i => New($"Moves {i}")));
+        var made = await Task.WhenAll(Enumerable.Range(0, 24).Select(i => Task.Run(() => New($"At once {i}", i % 2 == 0 ? up : null, by: i % 3 == 0 ? dev : owner))));
+        Assert.Equal(24, made.Distinct().Count());
+        // Copies, an import and moves into one project, all together.
+        await Task.WhenAll([
+            .. Enumerable.Range(0, 4).Select(_ => Ok(owner.PostAsync($"/api/tasks/{made[1]}/duplicate", null))),
+            .. there.Select(t => Ok(owner.PostAsJsonAsync($"/api/tasks/{t}/move", new { projectId = other }))),
+            Ok(owner.PostAsJsonAsync($"/api/projects/{other}/import", new { csv = "Title\nA\nB\nC" })),
+            Ok(owner.PostAsJsonAsync("/api/tasks", new { projectId = other, title = "D" })),
+        ]);
+        var numbers = await Db(db => db.Tasks.IgnoreQueryFilters().Where(t => t.ProjectId == other).Select(t => t.Number).OrderBy(n => n).ToListAsync());
+        Assert.Equal(Enumerable.Range(1, 8), numbers);
+        Assert.Equal(9, await Db(db => db.Projects.IgnoreQueryFilters().Where(p => p.Id == other).Select(p => p.NextTaskNumber).SingleAsync()));
+    }
+
     private sealed class Clock(DateTimeOffset now) : TimeProvider { public DateTimeOffset Now = now; public override DateTimeOffset GetUtcNow() => Now; }
 }

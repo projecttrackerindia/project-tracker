@@ -218,8 +218,35 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<T>().HasQueryFilter("workspace", e => e.WorkspaceId == CurrentWorkspaceId);
 
     // Every way of saving ends in one of these two.
-    public override int SaveChanges(bool acceptAllChangesOnSuccess) { BeforeSaving(); return base.SaveChanges(acceptAllChangesOnSuccess); }
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default) { BeforeSaving(); return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken); }
+    public override int SaveChanges(bool acceptAllChangesOnSuccess) { BeforeSaving(); NumberTasksAsync(default).GetAwaiter().GetResult(); return base.SaveChanges(acceptAllChangesOnSuccess); }
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        BeforeSaving();
+        await NumberTasksAsync(cancellationToken);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Two people can add a task to one project at the same moment, and both were counting from the same number. The database hands the numbers
+    /// out here, in one step, and new tasks move up when someone else was first. If saving fails after this, those numbers are skipped.
+    /// </summary>
+    private async Task NumberTasksAsync(CancellationToken ct)
+    {
+        foreach (var project in ChangeTracker.Entries<Project>().Where(e => e.State == EntityState.Modified && e.Property(p => p.NextTaskNumber).IsModified).OrderBy(e => e.Entity.Id).ToList())
+        {
+            var next = project.Property(p => p.NextTaskNumber);
+            int from = next.OriginalValue, count = next.CurrentValue - from;
+            if (count <= 0) continue;
+            var after = (await Database.SqlQuery<int>($"""UPDATE "Projects" SET "NextTaskNumber" = "NextTaskNumber" + {count} WHERE "Id" = {project.Entity.Id} AND "WorkspaceId" = {tenant.WorkspaceId} RETURNING "NextTaskNumber" AS "Value" """).ToListAsync(ct)).Single();
+            var ahead = after - count - from;
+            if (ahead != 0)
+                foreach (var t in ChangeTracker.Entries<TaskItem>().Where(t => t.Entity.ProjectId == project.Entity.Id && t.Entity.Number >= from
+                    && (t.State == EntityState.Added || t.State == EntityState.Modified && t.Property(x => x.ProjectId).IsModified)))
+                    t.Property(x => x.Number).CurrentValue += ahead;
+            next.CurrentValue = next.OriginalValue = after;
+            next.IsModified = false;
+        }
+    }
 
     private void BeforeSaving()
     {

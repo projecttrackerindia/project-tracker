@@ -14,7 +14,7 @@ test('sub-tasks, labels, a fixed comment, and what happened', async ({ page }) =
   await page.getByLabel('Add a sub-task').fill('Write the sync rules'); await page.getByLabel('Add a sub-task').press('Enter')
   await expect(page.getByRole('heading', { name: 'Sub-tasks 0/2' })).toBeVisible()
   await choose(page, 'Assignee of Write the sync rules', /Meera/)
-  await page.getByRole('checkbox', { name: 'Mark Test on slow networks done' }).check()
+  await page.getByRole('checkbox', { name: 'Mark Test on slow networks done' }).click()
   await expect(page.getByRole('heading', { name: 'Sub-tasks 1/2' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Labels', exact: true }).click()

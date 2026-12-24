@@ -10,6 +10,6 @@ open 30; shot 1-open
 adb shell pidof $APP
 adb shell am force-stop $APP; adb shell cmd connectivity airplane-mode enable; sleep 3
 open 12; shot 2-offline
-adb shell cmd connectivity airplane-mode disable; sleep 15; shot 3-back-online
+adb shell cmd connectivity airplane-mode disable; sleep 30; shot 3-back-online
 adb shell pidof $APP
 adb logcat -d -t 2000 | grep -iE "capacitor|AndroidRuntime" | tail -40 > shots/log.txt || true
