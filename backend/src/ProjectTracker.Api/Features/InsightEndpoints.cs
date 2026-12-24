@@ -204,6 +204,9 @@ public static class InsightEndpoints
                 mentions = await db.MessageMentions.AsNoTracking().Where(x => x.MemberId == me.Id).Select(x => new { x.MessageId, x.ConversationId }).ToListAsync(ct),
                 leave, leaveAllowance = allowance, messages, comments, files,
                 devices = (await Sessions.ListAsync(db, me.UserId, ct)).Select(x => new { x.Device, x.SignedInAt, x.LastUsedAt }),
+                // Never the secret or the codes: this file may end up anywhere.
+                secondStep = await db.SecondSteps.AsNoTracking().Where(s => s.UserId == me.UserId && s.ConfirmedAt != null).Select(s => new { on = true, since = s.ConfirmedAt, recoveryCodesLeft = db.RecoveryCodes.Count(c => c.UserId == me.UserId && c.UsedAt == null) }).FirstOrDefaultAsync(ct),
+                knownBrowsers = await db.KnownBrowsers.AsNoTracking().Where(b => b.UserId == me.UserId).Select(b => new { b.CreatedAt, b.LastUsedAt }).ToListAsync(ct),
                 notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).StillVisible(db, me.Id).ToListAsync(ct),
                 assistantUse = await db.AiUsage.AsNoTracking().Where(u => u.MemberId == me.Id).OrderBy(u => u.Day).Select(u => new { u.Day, u.Requests }).ToListAsync(ct),
                 consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),

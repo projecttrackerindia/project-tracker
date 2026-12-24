@@ -50,10 +50,12 @@ public static class AccountEndpoints
         var g = app.MapGroup("/api").RequireAuthorization("member");
 
         // ---------- Another email address: a code to each, so neither a borrowed laptop nor a typing mistake can take the account ----------
-        g.MapPost("/me/email/start", async (EmailStartBody req, CurrentMember me, AppDbContext db, LoginCodeService codes, EmailOutbox outbox, CancellationToken ct) =>
+        g.MapPost("/me/email/start", async (EmailStartBody req, CurrentMember me, AppDbContext db, LoginCodeService codes, EmailOutbox outbox, PlatformAdmins platform, CancellationToken ct) =>
         {
             var to = LoginCodeService.Normalize(req.Email ?? "");
             if (!Validation.IsEmail(to)) return Refs.Invalid("email", "Enter a valid email address.");
+            if (platform.Has(to)) return Refs.Invalid("email", SignUpRules.NotHere);
+            if (SignUpRules.Problem(to) is { } bad) return Refs.Invalid("email", bad);
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == me.UserId, ct);
             if (to == user.Email) return Refs.Invalid("email", "That is your address already.");
             // Counted on the account, so nobody can use this to write to many addresses.
@@ -69,9 +71,10 @@ public static class AccountEndpoints
             return Results.Accepted();
         }).RequireRateLimiting("heavy");
 
-        g.MapPost("/me/email/verify", async (EmailVerifyBody req, CurrentMember me, AppDbContext db, LoginCodeService codes, EmailOutbox outbox, EmailLinks links, Audit audit, CancellationToken ct) =>
+        g.MapPost("/me/email/verify", async (EmailVerifyBody req, CurrentMember me, AppDbContext db, LoginCodeService codes, EmailOutbox outbox, EmailLinks links, Audit audit, PlatformAdmins platform, CancellationToken ct) =>
         {
             var to = LoginCodeService.Normalize(req.Email ?? "");
+            if (platform.Has(to)) return Refs.Invalid("email", SignUpRules.NotHere);
             string from = $"email-from:{me.UserId:D}", next = $"email-to:{me.UserId:D}:{to}";
             if (!Validation.IsEmail(to)) return Refs.Invalid("email", "Enter a valid email address.");
             // Looked at first and used up only together, so a slip in one of them doesn't cost the other.
@@ -80,7 +83,7 @@ public static class AccountEndpoints
             if (!await codes.VerifyAsync(from, req.CurrentCode!, ct) || !await codes.VerifyAsync(next, req.NewCode!, ct)) return WrongCode("newCode");
             var user = await db.Users.FirstAsync(u => u.Id == me.UserId, ct);
             var old = user.Email;
-            user.Email = to;
+            user.Email = to; user.Inbox = SignUpRules.Inbox(to);
             var (subject, html) = EmailTemplates.AddressChanged(to, links.App);
             outbox.Queue(old, subject, html);
             audit.Log(me.UserId, "account.email_changed", "User", me.UserId);

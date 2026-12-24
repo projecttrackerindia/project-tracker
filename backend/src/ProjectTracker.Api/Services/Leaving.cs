@@ -65,7 +65,7 @@ public sealed class Leaving(AppDbContext db, ApprovalRouter router, TimeProvider
         foreach (var l in await db.LeaveRequests.Where(l => l.Status == LeaveStatus.Pending && l.ApproverMemberId == m.Id).ToListAsync(ct)) l.ApproverMemberId = await NextAsync(l.MemberId);
         foreach (var s in await db.Timesheets.Where(s => s.Status == TimesheetStatus.Submitted && s.ReviewerMemberId == m.Id).ToListAsync(ct)) s.ReviewerMemberId = await NextAsync(s.MemberId);
         // Their sign-ins, browsers and connected accounts end now, for this workspace.
-        await db.RefreshTokens.Where(r => r.UserId == m.UserId && r.WorkspaceId == m.WorkspaceId && r.RevokedAt == null).ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, clock.GetUtcNow()), ct);
+        await Sessions.EndAsync(db, db.SignInSessions.Where(s => s.UserId == m.UserId && s.WorkspaceId == m.WorkspaceId), ct);
         await db.Set<PushDevice>().Where(d => d.MemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.MeetConnections.Where(c => c.MemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.Set<ReturnWatch>().Where(w => w.WatcherMemberId == m.Id || w.TargetMemberId == m.Id).ExecuteDeleteAsync(ct);

@@ -84,6 +84,9 @@ public sealed class EmailLinks(AuthOptions auth, IConfiguration config)
     private readonly byte[] _key = HMACSHA256.HashData(Encoding.UTF8.GetBytes(auth.CodePepper), "email-choices"u8);
     public string App { get; } = (config["App:PublicUrl"] ?? "http://localhost:5173").TrimEnd('/');
 
+    /// <summary>Straight to one invitation. The number opens nothing by itself: the person signs in with their own address first.</summary>
+    public string Invitation(Guid memberId, string email) => $"{App}/invitation/{memberId}?email={Uri.EscapeDataString(email)}";
+
     public string Token(Guid memberId, EmailTopic topic)
     {
         byte[] body = [.. memberId.ToByteArray(), (byte)topic];

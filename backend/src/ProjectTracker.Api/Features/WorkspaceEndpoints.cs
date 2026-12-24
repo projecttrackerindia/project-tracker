@@ -91,7 +91,7 @@ public static class WorkspaceEndpoints
         });
 
         g.MapPost("/members/invite", async (InviteRequest req, CurrentMember me, AppDbContext db, EmailOutbox outbox,
-            Audit audit, IConfiguration config, BillingService billing, CancellationToken ct) =>
+            Audit audit, IConfiguration config, BillingService billing, PlatformAdmins platform, EmailLinks links, CancellationToken ct) =>
         {
             if (me.Refuse(Perm.Invite) is { } no) return no;
             var role = Enum.TryParse<MemberRole>(req.Role, out var r) && Enum.IsDefined(r) ? r : MemberRole.Member;
@@ -101,6 +101,7 @@ public static class WorkspaceEndpoints
             if (!await Refs.OfficeAsync(db, req.OfficeId, ct)) return Refs.Invalid("officeId", "That office doesn't exist.");
             var emails = (req.Emails ?? []).Select(LoginCodeService.Normalize).Where(Validation.IsEmail).Distinct().Take(50).ToList();
             if (emails.Count == 0) return Results.ValidationProblem(new Dictionary<string, string[]> { ["emails"] = ["Add at least one valid email."] });
+            if (SignUpRules.RefuseInvites(me.Workspace!, emails, platform) is { } notThese) return notThese;
 
             await using var turn = await db.Database.BeginTransactionAsync(ct);
             await InviteLimits.TakeTurnAsync(db, me.WorkspaceId, ct);
@@ -133,7 +134,7 @@ public static class WorkspaceEndpoints
                 member.User = user;
                 created.Add(member);
                 var (subject, html) = EmailTemplates.Invitation(inviter.Name, ws.Name, role.ToString(), email,
-                    (config["App:PublicUrl"] ?? "http://localhost:5173") + "/sign-in?email=" + Uri.EscapeDataString(email));
+                    links.Invitation(member.Id, email));
                 outbox.Queue(email, subject, html, "invite");
                 audit.Log(me.UserId, "member.invited", "Member", member.Id, role.ToString());
             }
@@ -222,6 +223,7 @@ public static class WorkspaceEndpoints
             audit.Log(me.UserId, "member.removed", "Member", m.Id, $"{m.User!.Name}{(done.Tasks + done.Projects > 0 ? $", handed over {string.Join(" and ", new[] { done.Tasks > 0 ? Tasks() : "", done.Projects > 0 ? Projects() : "" }.Where(x => x.Length > 0))}" : "")}");
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
+            LiveSessions.EndMember(m.Id);
             await LiveChats.RecheckAsync(db, hub, me.WorkspaceId, ct);
             return Results.Ok(done);
         });
@@ -232,7 +234,7 @@ public static class WorkspaceEndpoints
                 .Select(m => new { m.Id, m.User!.Name, m.User.Email, role = m.Role.ToString(), m.Title, m.AvatarColor }).ToListAsync(ct)));
 
         // They get an invitation again and are back once they sign in, with the history they had.
-        g.MapPost("/members/{id:guid}/restore", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, IConfiguration config, Audit audit, CancellationToken ct) =>
+        g.MapPost("/members/{id:guid}/restore", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, IConfiguration config, PlatformAdmins platform, Audit audit, CancellationToken ct) =>
         {
             if (me.Refuse(Perm.ManagePeople) is { } no) return no;
             await using var turn = await db.Database.BeginTransactionAsync(ct);
@@ -240,6 +242,7 @@ public static class WorkspaceEndpoints
             var m = await db.Members.Include(x => x.User).FirstOrDefaultAsync(x => x.Id == id && x.Status == MemberStatus.Removed, ct);
             if (m is null || m.User!.Email.EndsWith(Erasure.Nobody)) return Results.NotFound();
             if (m.Role > me.Member!.Role) return Results.Problem("You can't bring back someone above you.", statusCode: 403, title: "NOT_ALLOWED");
+            if (SignUpRules.RefuseInvites(me.Workspace!, [m.User.Email], platform) is { } notThese) return notThese;
             var plan = await billing.CurrentAsync(me.WorkspaceId, ct);
             var here = await db.Members.CountAsync(x => x.Status != MemberStatus.Removed, ct);
             if (plan.Seats is { } seats && here + 1 > seats) return Results.Problem($"Your {PlanCatalog.Name(plan.Plan)} plan covers {seats} people and you have {here}. Add seats under Settings, Plan & billing.", statusCode: 409, title: "SEATS_FULL");
@@ -248,7 +251,7 @@ public static class WorkspaceEndpoints
             if (m.ReportsToMemberId is { } boss && !await db.Members.AnyAsync(x => x.Id == boss && x.Status != MemberStatus.Removed, ct)) m.ReportsToMemberId = null;
             m.BackupApproverMemberId = null;
             var inviter = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
-            var (subject, html) = EmailTemplates.Invitation(inviter, me.Workspace!.Name, m.Role.ToString(), m.User.Email, links.App + "/sign-in?email=" + Uri.EscapeDataString(m.User.Email));
+            var (subject, html) = EmailTemplates.Invitation(inviter, me.Workspace!.Name, m.Role.ToString(), m.User.Email, links.Invitation(m.Id, m.User.Email));
             outbox.Queue(m.User.Email, subject, html, "invite");
             audit.Log(me.UserId, "member.brought_back", "Member", m.Id, m.User.Name);
             await db.SaveChangesAsync(ct);

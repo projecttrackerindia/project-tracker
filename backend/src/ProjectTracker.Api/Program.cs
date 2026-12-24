@@ -53,6 +53,10 @@ builder.Services.AddSingleton<IKeyWrapper>(sp => config["Encryption:Provider"] s
 builder.Services.AddSingleton<IFieldCipher, FieldCipher>();
 builder.Services.AddSingleton<TokenService>();
 builder.Services.AddScoped<LoginCodeService>();
+builder.Services.AddScoped<SecondSteps>();
+builder.Services.AddScoped<Entrance>();
+builder.Services.AddSingleton<AskLimit>();
+builder.Services.AddSingleton<SignUpLimit>();
 builder.Services.AddScoped<CurrentMember>();
 
 // ---------- Files and calls ----------
@@ -90,6 +94,7 @@ if (config.GetValue("Workers:Enabled", true))
     builder.Services.AddHostedService<RetentionWorker>();
     builder.Services.AddHostedService<BillingWorker>();
     builder.Services.AddHostedService<FileSweeper>();
+    builder.Services.AddHostedService<LiveSessionSweeper>();
 }
 
 // ---------- Web ----------
@@ -101,7 +106,8 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services.Configure<RouteHandlerOptions>(o => o.ThrowOnBadRequest = false); // a request that can't be read is a 400 in development too, as in production
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<HubLimits>();
-var signalR = builder.Services.AddSignalR(o => o.AddFilter(typeof(HubLimits)));
+builder.Services.AddSingleton<LiveSessionFilter>();
+var signalR = builder.Services.AddSignalR(o => { o.AddFilter(typeof(HubLimits)); o.AddFilter(typeof(LiveSessionFilter)); });
 // With more than one API instance, live chat events must travel between them: set Redis:ConnectionString (Memorystore).
 if (config["Redis:ConnectionString"] is { Length: > 0 } redis) signalR.AddStackExchangeRedis(redis, o => o.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal("pt"));
 builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>();
@@ -146,12 +152,12 @@ builder.Services.AddAuthorizationBuilder().AddPolicy("member", p => p.RequireAut
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+    o.AddPolicy("auth", http => RateLimitPartition.GetFixedWindowLimiter(ClientIp.Key(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("Auth:RateLimitPerMinute", 10), Window = TimeSpan.FromMinutes(1) }));
     // Session renewal happens on every page load, so it gets a looser limit than sending or checking codes.
-    o.AddPolicy("session", http => RateLimitPartition.GetFixedWindowLimiter(http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+    o.AddPolicy("session", http => RateLimitPartition.GetFixedWindowLimiter(ClientIp.Key(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("Auth:SessionRateLimitPerMinute", 120), Window = TimeSpan.FromMinutes(1) }));
-    string Caller(HttpContext http) => http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    string Caller(HttpContext http) => http.User.FindFirst("sub")?.Value ?? ClientIp.Key(http);
     // Expensive or outward-facing actions: exports, imports, invitations, test emails.
     o.AddPolicy("heavy", http => RateLimitPartition.GetFixedWindowLimiter(Caller(http),
         _ => new FixedWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:HeavyPerMinute", 10), Window = TimeSpan.FromMinutes(1) }));
@@ -180,7 +186,7 @@ builder.Services.AddRateLimiter(o =>
             await Results.Problem("Everything can be downloaded a few times a day, one download at a time. Please try again later.", statusCode: 429, title: "EXPORT_LIMIT").ExecuteAsync(ctx.HttpContext);
     };
     o.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(http => RateLimitPartition.GetSlidingWindowLimiter(
-        http.User.FindFirst("sub")?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        http.User.FindFirst("sub")?.Value ?? ClientIp.Key(http),
         _ => new SlidingWindowRateLimiterOptions { PermitLimit = config.GetValue("RateLimits:RequestsPerMinute", 600), Window = TimeSpan.FromMinutes(1), SegmentsPerWindow = 6 }));
 });
 
@@ -244,6 +250,7 @@ app.MapHealthChecks("/health");
 // A live connection ends with the token it came with; the page connects again by itself if it is still signed in.
 app.MapHub<ChatHub>("/hubs/chat", o => o.CloseOnAuthenticationExpiration = true).RequireAuthorization("member");
 AuthEndpoints.Map(app);
+SecurityEndpoints.Map(app);
 WorkspaceEndpoints.Map(app);
 WorkEndpoints.Map(app);
 TimeEndpoints.Map(app);

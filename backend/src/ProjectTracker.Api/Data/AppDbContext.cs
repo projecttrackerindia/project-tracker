@@ -61,6 +61,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<LoginCode> LoginCodes => Set<LoginCode>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<SignInSession> SignInSessions => Set<SignInSession>();
+    public DbSet<KnownBrowser> KnownBrowsers => Set<KnownBrowser>();
+    public DbSet<SecondStep> SecondSteps => Set<SecondStep>();
+    public DbSet<RecoveryCode> RecoveryCodes => Set<RecoveryCode>();
+    public DbSet<SignInTicket> SignInTickets => Set<SignInTicket>();
     public DbSet<DataKey> DataKeys => Set<DataKey>();
     public DbSet<OutboxEmail> OutboxEmails => Set<OutboxEmail>();
     public DbSet<ConsentRecord> ConsentRecords => Set<ConsentRecord>();
@@ -170,6 +175,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.AddTaskExtras();
         b.AddChat();
         b.AddAccount();
+        b.AddSecurity();
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))

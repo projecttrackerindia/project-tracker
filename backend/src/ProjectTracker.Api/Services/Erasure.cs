@@ -37,7 +37,7 @@ public sealed class Erasure(AppDbContext db, TenantContext tenant, Leaving leavi
         var me = m.Id;
         ErasureCount[] goes =
         [
-            new("sign-ins", await db.RefreshTokens.CountAsync(r => r.UserId == m.UserId && r.WorkspaceId == m.WorkspaceId && r.RevokedAt == null, ct)),
+            new("sign-ins", await db.SignInSessions.CountAsync(s => s.UserId == m.UserId && s.WorkspaceId == m.WorkspaceId && s.RevokedAt == null, ct)),
             new("notifications", await db.Notifications.CountAsync(n => n.RecipientMemberId == me, ct)),
             new("reasons for time off", await db.LeaveRequests.CountAsync(l => l.MemberId == me && l.ReasonCipher != null, ct)),
             new("leave allowance entries", await db.Set<LeaveLine>().CountAsync(l => l.MemberId == me, ct)),
@@ -99,6 +99,7 @@ public sealed class Erasure(AppDbContext db, TenantContext tenant, Leaving leavi
         await db.SaveChangesAsync(ct);
 
         await db.RefreshTokens.Where(r => r.UserId == user.Id && r.WorkspaceId == m.WorkspaceId).ExecuteDeleteAsync(ct);
+        await db.SignInSessions.Where(s => s.UserId == user.Id && s.WorkspaceId == m.WorkspaceId).ExecuteDeleteAsync(ct);
         await db.Notifications.Where(n => n.RecipientMemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.Set<LeaveLine>().Where(l => l.MemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.Set<PresenceChoice>().Where(x => x.MemberId == m.Id).ExecuteDeleteAsync(ct);
@@ -158,6 +159,11 @@ public sealed class Erasure(AppDbContext db, TenantContext tenant, Leaving leavi
             await db.OutboxEmails.Where(e => e.To == u.Email).ExecuteDeleteAsync(ct);
         }
         await db.RefreshTokens.Where(r => ids.Contains(r.UserId)).ExecuteDeleteAsync(ct);
+        await db.SignInSessions.Where(s => ids.Contains(s.UserId)).ExecuteDeleteAsync(ct);
+        await db.SignInTickets.Where(t => ids.Contains(t.UserId)).ExecuteDeleteAsync(ct);
+        await db.KnownBrowsers.Where(k => ids.Contains(k.UserId)).ExecuteDeleteAsync(ct);
+        await db.RecoveryCodes.Where(c => ids.Contains(c.UserId)).ExecuteDeleteAsync(ct);
+        await db.SecondSteps.Where(s => ids.Contains(s.UserId)).ExecuteDeleteAsync(ct);
         await db.ConsentRecords.Where(c => ids.Contains(c.UserId)).ExecuteDeleteAsync(ct);
         await db.AuditLogs.Where(a => a.ActorUserId != null && ids.Contains(a.ActorUserId.Value)).ExecuteUpdateAsync(s => s.SetProperty(a => a.ActorUserId, (Guid?)null), ct);
         await db.Users.Where(u => ids.Contains(u.Id)).ExecuteDeleteAsync(ct);

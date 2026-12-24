@@ -139,7 +139,7 @@ public static partial class EmailTemplates
 
     public static (string Subject, string Html) JoinCode(string code, string space) => JoinCodeTo(code, Names.ForMail(space, "your team"));
     private static (string Subject, string Html) JoinCodeTo(string code, string workspace) => ("Your code to join your team", Shell("Join your team", Mint, "people", $"Join {workspace}", "Your team is waiting for you.",
-        Paragraph($"You have been invited to {workspace}. Type this code to accept and go in:") + Code(code) + Paragraph(CodeRules) +
+        Paragraph($"You have been invited to {workspace}. Type this code to see the invitation:") + Code(code) + Paragraph(CodeRules) +
         Small("Next, add your name so your team knows who joined. There is no password to set."),
         "You got this because someone asked to join with this address. If it wasn't you, ignore this email: nobody can get in without the code."));
 
@@ -167,7 +167,7 @@ public static partial class EmailTemplates
         Shell("Invitation", Lavender, "letter", reminder ? $"{First(inviter)} is waiting for you in {workspace}" : $"Join {workspace}", reminder ? "It takes a minute, and there is no password to set." : $"{inviter} invited you to work together on Project Tracker.",
         Paragraph(reminder ? $"{inviter} invited you to {workspace} on Project Tracker a few days ago. The invitation still works." : $"{inviter} invited you to {workspace} on Project Tracker, where the team keeps its projects, tasks, hours and messages.") +
         Facts(("Workspace", workspace), ("Your role", role), ("Sign in with", email)) +
-        Button("Accept and join", url) +
+        Button("See the invitation", url) +
         Small("There is no password to set. We email you a code when you sign in."),
         $"You got this because {inviter} entered your email address. If you don't know them, you can ignore it.{(reminder ? " We won't remind you again." : "")}"));
 

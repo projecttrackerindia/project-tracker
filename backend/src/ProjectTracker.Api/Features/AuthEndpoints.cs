@@ -8,30 +8,46 @@ namespace ProjectTracker.Api.Features;
 
 public record StartRequest(string Email);
 public record VerifyRequest(string Email, string Code, string? Name, string? WorkspaceName, Guid? WorkspaceId, bool AcceptTerms);
+/// <summary>The second step: a code from the authenticator app, or a recovery code. The rest as in the request before it.</summary>
+public record SecondRequest(string? Ticket, string? Code, string? Name, string? WorkspaceName, Guid? WorkspaceId, bool AcceptTerms);
+public record JoinRequest(string? Ticket, Guid Id, string? Name);
+public record RefreshRequest(Guid? MemberId);
 public record SwitchRequest(Guid WorkspaceId);
 public record WorkspaceChoice(Guid Id, string Name, string Role);
-public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces, string? Welcome = null);
+public record InvitationDto(Guid Id, string Workspace, string? InvitedBy, string Role);
+public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces, string? Welcome = null, IReadOnlyList<InvitationDto>? Invitations = null);
+/// <summary>Not signed in yet: the ticket is for the next step. SecondStep: a code is needed. Otherwise: an invitation to say yes to.</summary>
+public record NextStepResponse(string Ticket, bool SecondStep, IReadOnlyList<InvitationDto> Invitations);
+/// <summary>SecondStepBy: the workspace asks for a second step and this person hasn't set one up; from then on nothing opens without it.</summary>
 public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
-    string WorkspaceName, string AvatarColor, bool ThemeOptOut, bool IsPlatformAdmin,
-    string[] Can, bool ManagesPeople, string? Ask, string TimeZone);
+    string WorkspaceName, string AvatarColor, bool ThemeOptOut,
+    string[] Can, bool ManagesPeople, string? Ask, string TimeZone, DateTimeOffset? SecondStepBy);
 
 public static class AuthEndpoints
 {
     public const int TermsVersion = 1;
+    private static IResult WrongCode() => Results.Problem("That code is wrong or has expired. Ask for a new one.", statusCode: 401);
+    private static IResult StartAgain() => Results.Problem("That took a while. Please sign in again.", statusCode: 401, title: "START_AGAIN");
 
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api/auth").RequireRateLimiting("session");
 
         // Always 202, whether or not the address has an account, so the endpoint can't reveal who uses the product.
-        g.MapPost("/start", async (StartRequest req, LoginCodeService codes, EmailOutbox outbox, AppDbContext db, CancellationToken ct) =>
+        // The one exception: a throwaway address is turned down, unless it is somebody's already.
+        g.MapPost("/start", async (StartRequest req, HttpContext http, LoginCodeService codes, TokenService tokens, EmailOutbox outbox, AppDbContext db, AskLimit asks, CancellationToken ct) =>
         {
             if (!Validation.IsEmail(req.Email)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["email"] = ["Enter a valid email address."] });
-            var code = await codes.IssueAsync(req.Email, ct);
+            var email = LoginCodeService.Normalize(req.Email);
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email == email, ct);
+            if (user is null && SignUpRules.Problem(email) is { } bad) return Refs.Invalid("email", bad);
+            var browser = tokens.MarkBrowser(http);
+            var known = user is not null && await db.KnownBrowsers.AnyAsync(b => b.UserId == user.Id && b.Hash == browser, ct);
+            // One network can't use up what an address may be sent. A browser the person has used before isn't held up by any of this.
+            var (code, letters) = known || asks.Take(http, email) ? await codes.IssueSignInAsync(email, browser, known, ct) : (null, false);
             if (code is not null)
             {
                 // Which of the three it is shows only in the inbox: the answer to this request is always the same.
-                var email = LoginCodeService.Normalize(req.Email);
                 var places = await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => m.User!.Email == email && m.Status != MemberStatus.Removed)
                     .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { m.Status, m.InvitedAt, w.Name }).ToListAsync(ct);
                 var (subject, html) = places.Count == 0 ? EmailTemplates.SignUpCode(code)
@@ -40,84 +56,69 @@ public static class AuthEndpoints
                 outbox.Queue(email, subject, html);
                 await db.SaveChangesAsync(ct);
             }
-            return Results.Accepted();
+            // Says only that somebody has been guessing at this address, so the page can take a longer code.
+            return letters ? Results.Accepted(value: new { letters }) : Results.Accepted();
         }).RequireRateLimiting("auth");
 
-        g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, AppDbContext db,
-            TenantContext tenant, TokenService tokens, AuthOptions opts, IFieldCipher cipher, PlatformAdmins platform, EmailOutbox outbox, Notifier notify, Audit audit, TimeProvider clock, CancellationToken ct) =>
+        g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, TokenService tokens, AppDbContext db, PlatformAdmins platform, SecondSteps second, Entrance entrance, CancellationToken ct) =>
         {
             if ((Names.Refuse(req.Name, "name") ?? Names.Refuse(req.WorkspaceName, "workspaceName")) is { } badName) return badName; // before the code is used up
             var email = LoginCodeService.Normalize(req.Email ?? "");
-            if (!Validation.IsEmail(email) || !await codes.VerifyAsync(email, req.Code ?? "", ct))
-                return Results.Problem("That code is wrong or has expired. Ask for a new one.", statusCode: 401);
-
+            if (!Validation.IsEmail(email) || tokens.BrowserOf(http) is not { } browser || !await codes.VerifyAsync(email, req.Code ?? "", ct, browser: browser)) return WrongCode();
+            if (platform.Has(email)) return Results.Problem("This address belongs to the people who run Project Tracker. It has a sign-in of its own.", statusCode: 403, title: "OWNER_ACCOUNT");
             var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
-            var memberships = user is null ? [] : await db.Members.IgnoreQueryFilters()
-                .Where(m => m.UserId == user.Id && m.Status != MemberStatus.Removed).ToListAsync(ct);
-
-            Member member;
-            string? welcome = null; // what the app should greet: a new workspace, or having joined one
-            if (memberships.Count == 0)
-            {
-                // Sign-up: create the person, their workspace, and record consent.
-                if (string.IsNullOrWhiteSpace(req.Name) || string.IsNullOrWhiteSpace(req.WorkspaceName))
-                    return Results.Problem("No account for this email yet. Add your name and team name to sign up.", statusCode: 404, title: "NO_ACCOUNT");
-                if (!req.AcceptTerms)
-                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["acceptTerms"] = ["Please accept the Terms and Privacy policy."] });
-
-                if (!platform.Has(email) && await db.PlatformSettings.AnyAsync(s => s.Key == "signUps" && s.Value == "closed", ct))
-                    return Results.Problem("New sign-ups are closed for now. Write to support@projecttracker.in.", statusCode: 403);
-                user ??= new User { Email = email, Name = Names.Clean(req.Name, 120) };
-                if (db.Entry(user).State == EntityState.Detached) db.Users.Add(user);
-                var ws = new Workspace { Name = Names.Clean(req.WorkspaceName, 120) };
-                db.Workspaces.Add(ws);
-                tenant.Set(ws.Id);
-                member = new Member { WorkspaceId = ws.Id, UserId = user.Id, Role = MemberRole.Owner, Status = MemberStatus.Active, Title = "Founder" };
-                db.Members.Add(member);
-                foreach (var h in Seed.NationalHolidays(WorkCalendar.Today(ws, clock).Year)) db.Holidays.Add(h);
-                db.ConsentRecords.Add(new ConsentRecord { UserId = user.Id, Document = "terms-and-privacy", Version = TermsVersion });
-                audit.Log(user.Id, "workspace.created", "Workspace", ws.Id);
-                var (subject, html) = EmailTemplates.Welcome(user.Name.Split(' ')[0], ws.Name, notify.App);
-                outbox.Queue(email, subject, html);
-                welcome = "created";
-                await db.SaveChangesAsync(ct);
-                await cipher.EnsureWorkspaceKeyAsync(ws.Id, ct);
-            }
-            else
-            {
-                // Accepting invitations: proving the inbox is enough, for every workspace that is waiting for this person.
-                var waiting = memberships.Where(m => m.Status == MemberStatus.Invited).ToList();
-                if (waiting.Count > 0)
-                {
-                    if (!string.IsNullOrWhiteSpace(req.Name) && (user!.Name.Length == 0 || user.Name == user.Email.Split('@')[0])) user.Name = Names.Clean(req.Name, 120);
-                    foreach (var w in waiting)
-                    {
-                        tenant.Set(w.WorkspaceId); // rows are saved one workspace at a time
-                        w.Status = MemberStatus.Active;
-                        audit.Log(user!.Id, "member.joined", "Member", w.Id);
-                        if (w.InvitedAt is not null) await GreetAsync(db, outbox, notify, user, w, ct); // not people brought over from the earlier product
-                        await db.SaveChangesAsync(ct);
-                    }
-                }
-                // A paused workspace opens nothing, so it is only the last choice.
-                var ids = memberships.Select(m => m.WorkspaceId).ToList();
-                var paused = await db.Workspaces.Where(w => ids.Contains(w.Id) && w.SuspendedAt != null).Select(w => w.Id).ToListAsync(ct);
-                member = memberships.FirstOrDefault(m => m.WorkspaceId == req.WorkspaceId)
-                         ?? memberships.OrderBy(m => paused.Contains(m.WorkspaceId)).ThenBy(m => !waiting.Contains(m)).ThenBy(m => m.CreatedAt).First();
-                tenant.Set(member.WorkspaceId);
-                audit.Log(user!.Id, "auth.signed_in", "Member", member.Id);
-                if (waiting.Contains(member) && member.InvitedAt is not null) welcome = "joined";
-                await db.SaveChangesAsync(ct);
-            }
-
-            await Sessions.TellAboutNewDeviceAsync(db, outbox, notify.App, user!, member, Sessions.Device(http), clock, ct);
-            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user!, member, ct, welcome: welcome));
+            if (user is not null && await second.OnAsync(user.Id, ct))
+                return Results.Ok(new NextStepResponse(await Tickets.IssueAsync(db, user.Id, browser, TicketStage.SecondStep, null, ct), true, []));
+            return await entrance.EnterAsync(http, email, user, req, browser, null, ct);
         }).RequireRateLimiting("auth");
 
-        g.MapPost("/refresh", async (HttpContext http, AppDbContext db, TenantContext tenant, TokenService tokens, AuthOptions opts, CancellationToken ct) =>
+        g.MapPost("/second", async (SecondRequest req, HttpContext http, TokenService tokens, AppDbContext db, PlatformAdmins platform, SecondSteps second, Entrance entrance, EmailOutbox outbox, EmailLinks links, Audit audit, CancellationToken ct) =>
+        {
+            if ((Names.Refuse(req.Name, "name") ?? Names.Refuse(req.WorkspaceName, "workspaceName")) is { } badName) return badName;
+            if (tokens.BrowserOf(http) is not { } browser || await Tickets.TryAsync(db, req.Ticket, browser, TicketStage.SecondStep, ct) is not { } ticket) return StartAgain();
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ticket.UserId, ct);
+            if (user is null || platform.Has(user.Email)) return StartAgain();
+            var how = await second.CheckAsync(user.Id, req.Code, ct);
+            if (how == SecondSteps.Answer.Wrong)
+            {
+                // Whoever gets this far has the mailbox, so the person should hear about it. Once for each time someone comes this way.
+                if (ticket.Attempts == Tickets.MaxAttempts) { var (s, h) = EmailTemplates.SecondStepFailed(links.App); outbox.Queue(user.Email, s, h); audit.Log(user.Id, "auth.second_step_failed"); await db.SaveChangesAsync(ct); }
+                return Results.Problem("That code isn't right. Wait for the next one in your app, or use a recovery code.", statusCode: 401);
+            }
+            if (!await Tickets.UseAsync(db, ticket, ct)) return StartAgain();
+            if (how == SecondSteps.Answer.Recovery)
+            {
+                var left = await db.RecoveryCodes.CountAsync(c => c.UserId == user.Id && c.UsedAt == null, ct);
+                var (s, h) = EmailTemplates.RecoveryCodeUsed(left, links.App); outbox.Queue(user.Email, s, h);
+                audit.Log(user.Id, "auth.recovery_code_used");
+            }
+            return await entrance.EnterAsync(http, user.Email, user, new(user.Email, "", req.Name, req.WorkspaceName, req.WorkspaceId, req.AcceptTerms), browser, DateTimeOffset.UtcNow, ct);
+        }).RequireRateLimiting("auth");
+
+        // For someone who isn't in any workspace yet. Everyone else answers from inside the app (SecurityEndpoints).
+        g.MapPost("/join", async (JoinRequest req, HttpContext http, TokenService tokens, AppDbContext db, PlatformAdmins platform, Entrance entrance, CancellationToken ct) =>
+        {
+            if (Names.Refuse(req.Name, "name") is { } badName) return badName;
+            if (tokens.BrowserOf(http) is not { } browser || await Tickets.TryAsync(db, req.Ticket, browser, TicketStage.Invitation, ct) is not { } ticket) return StartAgain();
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == ticket.UserId, ct);
+            if (user is null || platform.Has(user.Email)) return StartAgain();
+            if (await entrance.AcceptAsync(user, req.Id, req.Name, ct) is not { } member) return Results.Problem("That invitation is no longer open. Ask for a new one.", statusCode: 404);
+            await Tickets.UseAsync(db, ticket, ct);
+            return await entrance.OpenAsync(http, user, member, browser, ticket.SecondStepAt, "joined", first: true, ct);
+        }).RequireRateLimiting("auth");
+
+        g.MapPost("/decline", async (JoinRequest req, HttpContext http, TokenService tokens, AppDbContext db, Entrance entrance, CancellationToken ct) =>
+        {
+            if (tokens.BrowserOf(http) is not { } browser || await Tickets.TryAsync(db, req.Ticket, browser, TicketStage.Invitation, ct) is not { } ticket) return StartAgain();
+            return await entrance.DeclineAsync(ticket.UserId, req.Id, ct) ? Results.NoContent() : Results.NotFound();
+        }).RequireRateLimiting("auth");
+
+        // The page says who it is showing. Another tab may have moved this browser to another workspace: then nothing is renewed, and the page
+        // starts again, instead of going on in the wrong company.
+        g.MapPost("/refresh", async (HttpContext http, RefreshRequest? req, AppDbContext db, TenantContext tenant, TokenService tokens, AuthOptions opts, PlatformAdmins platform, Entrance entrance, CancellationToken ct) =>
         {
             if (!http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw)) return Results.Unauthorized();
-            var hash = TokenService.Hash(raw);
+            var hash = TokenService.Hash(raw); var now = DateTimeOffset.UtcNow;
             var row = await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == hash, ct);
             if (row is null) return Results.Unauthorized();
             if (row.RevokedAt is { } revokedAt)
@@ -125,102 +126,77 @@ public static class AuthEndpoints
                 // Signed out, or the person was removed: just refuse.
                 if (row.ReplacedById is null) return Results.Unauthorized();
                 // Rotated moments ago: another tab renewed at the same time. Let this one through too.
-                if (revokedAt < DateTimeOffset.UtcNow.AddSeconds(-opts.RefreshReuseGraceSeconds))
+                if (revokedAt < now.AddSeconds(-opts.RefreshReuseGraceSeconds))
                 {
                     // A rotated token came back long after: it was stolen. Sign that person out everywhere.
-                    await db.RefreshTokens.Where(r => r.UserId == row.UserId && r.RevokedAt == null)
-                        .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+                    await Sessions.EndAsync(db, row.UserId, null, null, ct);
                     return Results.Unauthorized();
                 }
             }
-            if (row.ExpiresAt < DateTimeOffset.UtcNow) return Results.Unauthorized();
+            if (row.ExpiresAt < now) return Results.Unauthorized();
 
             tenant.Set(row.WorkspaceId);
             var member = await db.Members.FirstOrDefaultAsync(m => m.UserId == row.UserId && m.Status == MemberStatus.Active, ct);
-            var user = await db.Users.FirstAsync(u => u.Id == row.UserId, ct);
             if (member is null) return Results.Unauthorized();
+            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == row.WorkspaceId, ct);
+            var session = await db.SignInSessions.FirstOrDefaultAsync(s => s.Id == row.SessionId && s.UserId == row.UserId, ct);
+            if (!Sessions.Stands(session, member.Role, ws)) return Results.Unauthorized();
+            var user = await db.Users.FirstAsync(u => u.Id == row.UserId, ct);
+            if (platform.Has(user.Email)) return Results.Unauthorized();
+            // An older token of a browser that has moved on: the newer one is in its cookie already.
+            if (session!.WorkspaceId != row.WorkspaceId || req?.MemberId is { } expected && expected != member.Id)
+                return Results.Problem("This browser is now in another workspace.", statusCode: 409, title: "WORKSPACE_CHANGED");
             var inGrace = row.RevokedAt is not null;
-            row.RevokedAt ??= DateTimeOffset.UtcNow;
-            var session = await IssueSessionAsync(http, db, tokens, opts, user, member, ct, inGrace ? null : row, sameAs: row);
-            return Results.Ok(session);
+            row.RevokedAt ??= now;
+            session.LastUsedAt = now;
+            return Results.Ok(await entrance.IssueAsync(http, user, member, session, inGrace ? null : row, null, ct));
         });
 
-        g.MapPost("/switch", async (SwitchRequest req, HttpContext http, CurrentMember current, AppDbContext db, TenantContext tenant,
-            TokenService tokens, AuthOptions opts, CancellationToken ct) =>
+        g.MapPost("/switch", async (SwitchRequest req, HttpContext http, CurrentMember current, AppDbContext db, TenantContext tenant, Entrance entrance, CancellationToken ct) =>
         {
             if (!current.IsSignedIn) return Results.Unauthorized();
             tenant.Set(req.WorkspaceId);
             var member = await db.Members.FirstOrDefaultAsync(m => m.UserId == current.UserId && m.Status == MemberStatus.Active, ct);
             if (member is null) return Results.NotFound();
             var user = await db.Users.FirstAsync(u => u.Id == current.UserId, ct);
-            // Moving to another workspace stays the same sign-in: the old row is replaced, or it would live on as a device nobody can name.
+            // Moving to another workspace stays the same sign-in: the old token is replaced.
             RefreshToken? row = null;
-            if (http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw)) { var hash = TokenService.Hash(raw); row = await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == hash && r.UserId == user.Id && r.RevokedAt == null, ct); }
-            // Only from a sign-in that still stands. An access token lives a few minutes longer than one that was ended from another device, and must not grow a new one.
+            if (http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw)) { var hash = TokenService.Hash(raw); row = await db.RefreshTokens.FirstOrDefaultAsync(r => r.TokenHash == hash && r.UserId == user.Id && r.SessionId == current.SessionId && r.RevokedAt == null, ct); }
             if (row is null || row.ExpiresAt < DateTimeOffset.UtcNow) return Results.Unauthorized();
+            var session = await db.SignInSessions.FirstAsync(s => s.Id == row.SessionId, ct);
+            // The workspace moved to may end sign-ins sooner than the one left.
+            if (!Sessions.Stands(session, member.Role, await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == member.WorkspaceId, ct)))
+                return Results.Problem("That workspace asks you to sign in more often. Please sign out and in again.", statusCode: 409, title: "SIGN_IN_AGAIN");
             row.RevokedAt = DateTimeOffset.UtcNow;
-            return Results.Ok(await IssueSessionAsync(http, db, tokens, opts, user, member, ct, row, sameAs: row));
+            session.WorkspaceId = member.WorkspaceId;
+            return Results.Ok(await entrance.IssueAsync(http, user, member, session, row, null, ct));
         }).RequireAuthorization();
 
-        g.MapPost("/logout", async (HttpContext http, AppDbContext db, CancellationToken ct) =>
+        // Ends the whole sign-in, whichever of its tokens comes along. Also an old one: better one sign-out too many.
+        g.MapPost("/logout", async (HttpContext http, AppDbContext db, TokenService tokens, CancellationToken ct) =>
         {
             if (http.Request.Cookies.TryGetValue(TokenService.RefreshCookie, out var raw))
             {
                 var hash = TokenService.Hash(raw);
-                await db.RefreshTokens.Where(r => r.TokenHash == hash)
-                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+                if (await db.RefreshTokens.AsNoTracking().FirstOrDefaultAsync(r => r.TokenHash == hash, ct) is { } row) await Sessions.EndAsync(db, row.UserId, row.SessionId, null, ct);
             }
             http.Response.Cookies.Delete(TokenService.RefreshCookie, new CookieOptions { Path = "/api/auth" });
             return Results.NoContent();
         });
 
-        app.MapGet("/api/me", async (CurrentMember current, AppDbContext db, PlatformAdmins platform, CancellationToken ct) =>
+        app.MapGet("/api/me", async (CurrentMember current, AppDbContext db, CancellationToken ct) =>
         {
             var user = await db.Users.AsNoTracking().FirstAsync(u => u.Id == current.UserId, ct);
-            var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == current.WorkspaceId, ct);
-            return Results.Ok(await ToMeAsync(db, user, current.Member!, ws, platform.Has(user.Email), ct));
+            return Results.Ok(await ToMeAsync(db, user, current.Member!, current.Workspace!, current.Session, ct));
         }).RequireAuthorization("member");
     }
 
-    /// <summary>Tells a new person where they fit in, and whoever invited them that they are here.</summary>
-    private static async Task GreetAsync(AppDbContext db, EmailOutbox outbox, Notifier notify, User user, Member m, CancellationToken ct)
-    {
-        var workspace = await db.Workspaces.Where(w => w.Id == m.WorkspaceId).Select(w => w.Name).FirstAsync(ct);
-        var manager = await db.Members.Where(x => x.Id == m.ReportsToMemberId && x.Status != MemberStatus.Removed).Select(x => x.User!.Name).FirstOrDefaultAsync(ct);
-        var projects = await db.Projects.Where(p => p.ArchivedAt == null && p.Members.Any(x => x.MemberId == m.Id)).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync(ct);
-        var tasks = await db.Tasks.CountAsync(t => t.AssigneeMemberId == m.Id && t.Status != Domain.TaskStatus.Done && t.Project!.ArchivedAt == null, ct);
-        var (subject, html) = EmailTemplates.Joined(user.Name.Split(' ')[0], workspace, manager, projects, tasks, notify.App);
-        outbox.Queue(user.Email, subject, html);
-        if (m.InvitedByMemberId is not { } inviter || inviter == m.Id || !await db.Members.AnyAsync(x => x.Id == inviter && x.Status == MemberStatus.Active, ct)) return;
-        var joined = EmailTemplates.MemberJoined(user.Name, workspace, notify.App);
-        await notify.NotifyAsync(inviter, "joined", $"{user.Name} joined {workspace}", "They accepted your invitation.", "/settings/team", mail: _ => new Mail(EmailTopic.Projects, joined.Subject, joined.Html), ct: ct);
-    }
-
     /// <summary>Can: what the role allows here. ManagesPeople: someone reports to them. Ask: who can allow more.</summary>
-    public static async Task<MeResponse> ToMeAsync(AppDbContext db, User u, Member m, Workspace ws, bool platformAdmin, CancellationToken ct) =>
-        new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut, platformAdmin,
+    public static async Task<MeResponse> ToMeAsync(AppDbContext db, User u, Member m, Workspace ws, SignInSession? session, CancellationToken ct) =>
+        new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut,
             Services.Perm.For(ws, m.Role), m.Role != MemberRole.Guest && (m.StandsInFor.Count > 0 || await db.Members.AnyAsync(x => x.ReportsToMemberId == m.Id && x.Status != MemberStatus.Removed, ct)),
-            m.Role == MemberRole.Owner ? null : await db.Members.Where(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active).OrderBy(x => x.CreatedAt).Select(x => x.User!.Name).FirstOrDefaultAsync(ct), WorkCalendar.Zone(ws).Id);
-
-    private static async Task<SessionResponse> IssueSessionAsync(HttpContext http, AppDbContext db, TokenService tokens,
-        AuthOptions opts, User user, Member member, CancellationToken ct, RefreshToken? replaces = null, string? welcome = null, RefreshToken? sameAs = null)
-    {
-        var (raw, hash) = TokenService.NewRefreshToken();
-        var expires = DateTimeOffset.UtcNow.AddDays(opts.RefreshTokenDays);
-        var row = new RefreshToken { UserId = user.Id, WorkspaceId = member.WorkspaceId, TokenHash = hash, ExpiresAt = expires,
-            SessionId = sameAs is null ? Guid.NewGuid() : Sessions.IdOf(sameAs), SignedInAt = sameAs is null ? DateTimeOffset.UtcNow : sameAs.SignedInAt ?? sameAs.CreatedAt, Device = Sessions.Device(http) };
-        db.RefreshTokens.Add(row);
-        if (replaces is not null) replaces.ReplacedById = row.Id;
-        await db.SaveChangesAsync(ct);
-        http.Response.Cookies.Append(TokenService.RefreshCookie, raw, tokens.RefreshCookieOptions(expires));
-
-        var workspaces = await db.Members.IgnoreQueryFilters().AsNoTracking()
-            .Where(m => m.UserId == user.Id && m.Status == MemberStatus.Active)
-            .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new WorkspaceChoice(w.Id, w.Name, m.Role.ToString()))
-            .ToListAsync(ct);
-        var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == member.WorkspaceId, ct);
-        return new SessionResponse(tokens.CreateAccessToken(user, member, row.SessionId), await ToMeAsync(db, user, member, ws, http.RequestServices.GetRequiredService<PlatformAdmins>().Has(user.Email), ct), workspaces, welcome);
-    }
+            m.Role == MemberRole.Owner ? null : await db.Members.Where(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active).OrderBy(x => x.CreatedAt).Select(x => x.User!.Name).FirstOrDefaultAsync(ct), WorkCalendar.Zone(ws).Id,
+            session?.SecondStepAt is null ? Sessions.SecondStepBy(ws, m.Role) : null);
 }
 
 public static class Validation

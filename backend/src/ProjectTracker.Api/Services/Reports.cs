@@ -209,14 +209,14 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         DateTimeOffset now = DateTimeOffset.UtcNow, due = now.AddDays(-3), old = now.AddDays(-14);
         var waiting = await db.Members.Include(m => m.User).Where(m => m.Status == MemberStatus.Invited && m.InviteRemindedAt == null && m.InvitedAt <= due && m.InvitedAt > old).Take(50).ToListAsync(ct);
         if (waiting.Count == 0) return;
-        var app = sp.GetRequiredService<EmailLinks>().App;
+        var links = sp.GetRequiredService<EmailLinks>();
         var outbox = sp.GetRequiredService<EmailOutbox>();
         foreach (var m in waiting)
         {
             // Claimed one by one, so two API instances can't both remind the same person.
             if (await db.Members.Where(x => x.Id == m.Id && x.InviteRemindedAt == null).ExecuteUpdateAsync(s => s.SetProperty(x => x.InviteRemindedAt, now), ct) == 0) continue;
             var inviter = await db.Members.Where(x => x.Id == m.InvitedByMemberId && x.Status == MemberStatus.Active).Select(x => x.User!.Name).FirstOrDefaultAsync(ct) ?? "Your team";
-            var (subject, html) = EmailTemplates.Invitation(inviter, ws.Name, m.Role.ToString(), m.User!.Email, $"{app}/sign-in?email={Uri.EscapeDataString(m.User.Email)}", reminder: true);
+            var (subject, html) = EmailTemplates.Invitation(inviter, ws.Name, m.Role.ToString(), m.User!.Email, links.Invitation(m.Id, m.User.Email), reminder: true);
             outbox.Queue(m.User.Email, subject, html);
         }
         await db.SaveChangesAsync(ct);
@@ -300,6 +300,10 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         var n = 0;
         n += await db.LoginCodes.IgnoreQueryFilters().Where(c => c.ExpiresAt < now.AddDays(-1)).ExecuteDeleteAsync(ct);
         n += await db.RefreshTokens.IgnoreQueryFilters().Where(t => t.ExpiresAt < now.AddDays(-7) || (t.RevokedAt != null && t.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
+        n += await db.SignInSessions.Where(s => s.EndsAt < now.AddDays(-7) || s.RevokedAt < now.AddDays(-7) || s.LastUsedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
+        n += await db.SignInTickets.Where(t => t.ExpiresAt < now).ExecuteDeleteAsync(ct);
+        n += await db.KnownBrowsers.Where(b => b.LastUsedAt < now.AddDays(-365)).ExecuteDeleteAsync(ct);
+        n += await db.SecondSteps.Where(s => s.ConfirmedAt == null && s.CreatedAt < now.AddDays(-1)).ExecuteDeleteAsync(ct); // begun and never finished
         n += await db.OutboxEmails.IgnoreQueryFilters().Where(e => (e.SentAt != null && e.SentAt < now.AddDays(-30)) || e.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ReadAt != null && x.ReadAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
         n += await db.Set<PushDevice>().IgnoreQueryFilters().Where(d => d.LastUsedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);

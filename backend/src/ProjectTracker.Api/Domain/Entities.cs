@@ -31,6 +31,8 @@ public class User
     public Guid Id { get; set; } = Guid.NewGuid();
     public required string Email { get; set; }
     public required string Name { get; set; }
+    /// <summary>The mailbox behind the address: "+something" and Gmail's dots left out. Only for limits, never to sign in.</summary>
+    public string Inbox { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -73,6 +75,12 @@ public class Workspace
     public string RolePermissions { get; set; } = "";
     /// <summary>What a new project starts with.</summary>
     public ProjectVisibility DefaultProjectVisibility { get; set; }
+    /// <summary>Settings, Security: only addresses at these domains can be invited, comma-separated. Empty: any.</summary>
+    public string InviteDomains { get; set; } = "";
+    public SecondStepFrom SecondStepFrom { get; set; }
+    /// <summary>When the rule was turned on or made to cover more people. They have 7 days from then.</summary>
+    public DateTimeOffset? SecondStepSince { get; set; }
+    public SessionLength SessionLength { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -435,6 +443,12 @@ public class LoginCode
     public Guid Id { get; set; } = Guid.NewGuid();
     public required string Email { get; set; }
     public required byte[] CodeHash { get; set; }
+    /// <summary>The browser that asked, by the hash of its cookie: the code works only there. Empty for codes that confirm something inside the app.</summary>
+    public byte[]? Browser { get; set; }
+    /// <summary>A longer code with letters, sent while someone is guessing at this address.</summary>
+    public bool Letters { get; set; }
+    /// <summary>Asked for in a browser this person has signed in on before. Such browsers are counted apart, so strangers can't use up their tries.</summary>
+    public bool Known { get; set; }
     public required byte[] Salt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public int Attempts { get; set; }
@@ -451,9 +465,9 @@ public class RefreshToken
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public Guid? ReplacedById { get; set; }
-    /// <summary>The same for every renewal of one sign-in. Empty on rows from before this existed: then the row's own id stands for it.</summary>
+    /// <summary>The sign-in it belongs to (SignInSession).</summary>
     public Guid SessionId { get; set; }
-    /// <summary>"Chrome on Windows". No address and no place is kept.</summary>
+    /// <summary>These two moved to SignInSession. They stay for one release, so the one before this can still run on the same database.</summary>
     public string Device { get; set; } = "";
     public DateTimeOffset? SignedInAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

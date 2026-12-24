@@ -22,6 +22,30 @@ public static partial class EmailTemplates
         Facts(("New address", to)) + Paragraph("From now on, sign-in emails go to the new address, and this one no longer opens your account. You were signed out on every other device.") + Small("If you did not do this, write to support@projecttracker.in at once."),
         "You got this because this was the address of your account."));
 
+    /// <param name="what">"on", "off" or "codes".</param>
+    public static (string Subject, string Html) SecondStepChanged(string what, string app)
+    {
+        var (title, text) = what switch
+        {
+            "on" => ("Your second step is on", "From now on, signing in also asks for a code from your authenticator app. Your other devices were signed out. Keep your recovery codes somewhere safe: they are the way in if you lose your phone."),
+            "off" => ("Your second step is off", "Signing in needs only the code from your email again."),
+            _ => ("You have new recovery codes", "The old recovery codes no longer work. Keep the new ones somewhere safe, away from your phone."),
+        };
+        return (what == "codes" ? "Your second step was changed" : title, Shell("Your account", Lavender, "lock", title, "Wasn't it you? Then act now.", Paragraph(text) +
+            Paragraph("If this wasn't you, someone may be in your account. Sign out your other devices, change the password of your mailbox, and write to us.") + Button("Check my devices", app + "/settings/devices"),
+            "You got this because the security of your account changed. We always send this one."));
+    }
+
+    public static (string Subject, string Html) SecondStepFailed(string app) => ("Someone couldn't finish signing in to your account", Shell("Your account", Coral, "lock", "Several wrong codes at the second step", "Your account was not opened.",
+        Paragraph("Someone typed the right code from your email, and then several wrong codes for your authenticator app. Your account was not opened.") +
+        Paragraph("If it was you, wait for the next code in the app, or use a recovery code. If it wasn't, someone can read your email: change the password of your mailbox now.") + Button("Check my devices", app + "/settings/devices"),
+        "You got this because of what happened at your sign-in. We always send this one."));
+
+    public static (string Subject, string Html) RecoveryCodeUsed(int left, string app) => ("Someone signed in to your account in another way", Shell("Your account", Yellow, "lock", "A recovery code was used", left == 1 ? "One is left." : $"{left} are left.",
+        Paragraph($"Someone signed in to your account with one of your recovery codes. {(left == 1 ? "One is left." : $"{left} are left.")} If you have a new phone, set up the second step again.") +
+        Paragraph("If this wasn't you, someone has your codes and can read your email: change the password of your mailbox, and write to us.") + Button("Open Sign-in & devices", app + "/settings/devices"),
+        "You got this because of what happened at your sign-in. We always send this one."));
+
     public static (string Subject, string Html) NewDevice(string device, string when, string app) => ($"New sign-in: {device}", Shell("New sign-in", Yellow, "lock", "Someone signed in to your account", device,
         Facts(("Device", device), ("When", when)) + Paragraph("If this was you, there is nothing to do. If not, sign out that device now and tell your admin.") + Button("See your devices", app + "/settings/devices"),
         "You got this because your account was opened in a browser we haven't seen lately."));
