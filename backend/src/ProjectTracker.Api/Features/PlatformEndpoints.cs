@@ -192,7 +192,8 @@ public static class PlatformEndpoints
                 .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { m.UserId, w.Id, w.Name, role = m.Role.ToString(), status = m.Status.ToString() }).ToListAsync(ct)).ToLookup(m => m.UserId);
             var now = DateTimeOffset.UtcNow;
             var sessions = await db.SignInSessions.Where(r => ids.Contains(r.UserId) && r.RevokedAt == null && r.EndsAt > now).GroupBy(r => r.UserId).Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
-            return Results.Ok(users.Select(u => new { u.Id, u.Name, u.Email, u.CreatedAt, sessions = sessions.GetValueOrDefault(u.Id), workspaces = spaces[u.Id].Select(s => new { s.Id, s.Name, s.role, s.status }) }));
+            var second = await db.SecondSteps.Where(s => ids.Contains(s.UserId) && s.ConfirmedAt != null).Select(s => s.UserId).ToListAsync(ct);
+            return Results.Ok(users.Select(u => new { u.Id, u.Name, u.Email, u.CreatedAt, secondStep = second.Contains(u.Id), sessions = sessions.GetValueOrDefault(u.Id), workspaces = spaces[u.Id].Select(s => new { s.Id, s.Name, s.role, s.status }) }));
         });
 
         g.MapPost("/users/{id:guid}/sign-out", async (Guid id, CurrentOwner me, AppDbContext db, CancellationToken ct) =>
@@ -202,6 +203,20 @@ public static class PlatformEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { sessions = n });
         });
+
+        // For someone who lost the phone and the recovery codes. They still need their mailbox to sign in, and an email tells them.
+        g.MapPost("/users/{id:guid}/second-step/remove", async (Guid id, CurrentOwner me, AppDbContext db, SecondSteps second, EmailOutbox outbox, EmailLinks links, CancellationToken ct) =>
+        {
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, ct);
+            if (user is null || !await db.SecondSteps.AnyAsync(s => s.UserId == id && s.ConfirmedAt != null, ct)) return Results.NotFound();
+            await second.RemoveAsync(id, ct);
+            await Sessions.EndAsync(db, id, null, null, ct);
+            var (subject, html) = EmailTemplates.SecondStepChanged("support", links.App);
+            outbox.Queue(user.Email, subject, html);
+            Log(db, me, "platform.second_step_removed", null, "", id);
+            await db.SaveChangesAsync(ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("heavy");
 
         g.MapGet("/payments", async (AppDbContext db, CancellationToken ct) => Results.Ok(await PaymentRows(db).Take(200).ToListAsync(ct)));
         g.MapGet("/payments.csv", async (CurrentOwner me, AppDbContext db, CancellationToken ct) =>

@@ -183,13 +183,14 @@ function Pause({ name, busy, onClose, onPause }: { name: string; busy: boolean; 
   </Modal>
 }
 
-interface Person { id: string; name: string; email: string; createdAt: string; sessions: number; workspaces: { id: string; name: string; role: string }[] }
+interface Person { id: string; name: string; email: string; createdAt: string; sessions: number; secondStep: boolean; workspaces: { id: string; name: string; role: string }[] }
 function People() {
   const { text, setText, q } = useTyped()
   const { data, error, reload } = useData<Person[]>(`/platform/users?q=${encodeURIComponent(q)}`)
   const { run, busy } = useAction()
   const confirm = useConfirm()
   const signOut = async (u: Person) => { if (await confirm({ title: `Sign ${u.name} out everywhere?`, body: 'They are signed out on every device at once and can sign in again with a new code.', confirm: 'Sign out everywhere' })) run(async () => { await post(`/platform/users/${u.id}/sign-out`); reload() }, `${u.name} is signed out everywhere within 15 minutes.`) }
+  const lost = async (u: Person) => { if (await confirm({ title: `Remove the second step of ${u.name}?`, body: 'Only when they lost their phone and their recovery codes, and you are sure who is asking: call them on a number you know. They are signed out everywhere and get an email.', confirm: 'Remove it', danger: true })) run(async () => { await post(`/platform/users/${u.id}/second-step/remove`); reload() }, 'Removed. They sign in with the emailed code now.') }
   return <Section title="People" white>
     <div className="s-tools"><SearchBox label="Search people" placeholder="Search by name or email" value={text} onChange={setText} /></div>
     {error ? <ErrorState error={error} retry={reload} /> : !data ? <Loading rows={2} /> : data.length === 0 ? <Empty title="Nobody matches" /> :
@@ -197,7 +198,7 @@ function People() {
         <PersonCell name={u.name} sub={u.email} />,
         u.workspaces.length === 0 ? <span className="muted">None</span> : <span className="s-cut s-two">{u.workspaces.map(w => <span key={w.id} className="s-cut"><Link to={`/admin/workspaces/${w.id}`}>{w.name}</Link> <span className="small muted">{w.role}</span></span>)}</span>,
         fmtMoment(u.createdAt), `${u.sessions} device${u.sessions === 1 ? '' : 's'}`,
-        u.sessions > 0 && <button className="btn ghost small" disabled={busy} onClick={() => signOut(u)}>Sign out everywhere</button>] }))} />}
+        <span className="chips">{u.sessions > 0 && <button className="btn ghost small" disabled={busy} onClick={() => signOut(u)}>Sign out everywhere</button>}{u.secondStep && <button className="btn ghost small" disabled={busy} onClick={() => lost(u)}>Lost phone</button>}</span>] }))} />}
     <p className="small muted s-flat">Shows the 50 newest matches.</p>
   </Section>
 }
@@ -249,7 +250,7 @@ function Controls() {
   </>
 }
 
-const DID: Record<string, string> = { signed_in: 'Signed in', signed_out: 'Signed out', sign_in_refused: 'A sign-in was refused', passkey_added: 'Added a passkey', passkey_removed: 'Removed a passkey', recovery_codes_renewed: 'Made new recovery codes', other_devices_signed_out: 'Signed out the other devices', setup_key_made: 'Made a setup key', owner_reset: 'Reset the owner sign-in', workspace_opened: 'Looked at a workspace', meet_connected: 'Connected Google Meet', meet_disconnected: 'Disconnected Google Meet', plan_given: 'Changed a given plan', erasure_approved: 'Approved a deletion', workspace_deleted: 'Deleted a closed workspace', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
+const DID: Record<string, string> = { second_step_removed: 'Removed a second step', signed_in: 'Signed in', signed_out: 'Signed out', sign_in_refused: 'A sign-in was refused', passkey_added: 'Added a passkey', passkey_removed: 'Removed a passkey', recovery_codes_renewed: 'Made new recovery codes', other_devices_signed_out: 'Signed out the other devices', setup_key_made: 'Made a setup key', owner_reset: 'Reset the owner sign-in', workspace_opened: 'Looked at a workspace', meet_connected: 'Connected Google Meet', meet_disconnected: 'Disconnected Google Meet', plan_given: 'Changed a given plan', erasure_approved: 'Approved a deletion', workspace_deleted: 'Deleted a closed workspace', workspace_paused: 'Paused a workspace', workspace_reopened: 'Reopened a workspace', renewal_cancelled: 'Cancelled a renewal', user_signed_out: 'Signed someone out', payments_exported: 'Downloaded payments', settings_changed: 'Changed controls', privacy_request_done: 'Closed a privacy request' }
 function Activity() {
   const { data, error, reload } = useData<{ id: number; action: string; at: string; detail: string; actor: string; workspace: string }[]>('/platform/audit')
   if (error) return <ErrorState error={error} retry={reload} />

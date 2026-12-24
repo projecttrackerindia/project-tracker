@@ -280,7 +280,7 @@ public static class WorkspaceExport
         await using var zip = await ZipArchive.CreateAsync(to, ZipArchiveMode.Create, leaveOpen: true, Encoding.UTF8, ct);
         var ws = me.WorkspaceId;
         var people = await db.Members.AsNoTracking().Include(m => m.User).ToDictionaryAsync(m => m.Id, ct);
-        string Who(Guid? id) => id is { } i && people.TryGetValue(i, out var m) ? m.User!.Name : "";
+        string Who(Guid? id) => id is { } i && people.TryGetValue(i, out var m) ? m.ShownName : "";
         static string Day(DateOnly? d) => d?.ToString("yyyy-MM-dd") ?? "";
         static string At(DateTimeOffset? d) => d?.ToString("yyyy-MM-dd HH:mm 'UTC'") ?? "";
         static string Num(decimal? n) => n?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) ?? "";
@@ -301,7 +301,7 @@ public static class WorkspaceExport
             Files locked with a password are still locked, and need that password in Project Tracker to open.
             Reasons people gave for time off are not included.
             """);
-        await Sheet("people", "Name,Email,Role,Job title,Status,Manager,Hours a week", people.Values.OrderBy(m => m.User!.Name).Select(m => new[] { m.User!.Name, m.User.Email.EndsWith(Erasure.Nobody) ? "" : m.User.Email, m.Role.ToString(), m.Title, m.Status.ToString(), Who(m.ReportsToMemberId), Num(m.WeeklyHours) }).ToAsyncEnumerable());
+        await Sheet("people", "Name,Email,Role,Job title,Status,Manager,Hours a week", people.Values.OrderBy(m => m.ShownName).Select(m => new[] { m.ShownName, m.User!.Email.EndsWith(Erasure.Nobody) ? "" : m.User.Email, m.Role.ToString(), m.Title, m.Status.ToString(), Who(m.ReportsToMemberId), Num(m.WeeklyHours) }).ToAsyncEnumerable());
         var projects = await db.Projects.AsNoTracking().OrderBy(p => p.Name).ToDictionaryAsync(p => p.Id, ct);
         await Sheet("projects", "Key,Name,Goal,Lead,Starts,Ends,Hours budget,Archived", projects.Values.Select(p => new[] { p.Key, p.Name, p.Goal, Who(p.LeadMemberId), Day(p.StartDate), Day(p.EndDate), Num(p.HoursBudget), p.ArchivedAt is null ? "" : "Yes" }).ToAsyncEnumerable());
         await Sheet("tasks", "Task,Title,Details,Project,Status,Priority,Person,Starts,Due,Estimate,Finished,Checklist", db.Tasks.AsNoTracking().Include(t => t.Checklist).OrderBy(t => t.ProjectId).ThenBy(t => t.Number).AsAsyncEnumerable()

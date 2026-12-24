@@ -198,4 +198,23 @@ public sealed class OwnerTests(ApiFactory factory) : IClassFixture<ApiFactory>, 
         Assert.Empty((await OwnerSignIn.Body(await OwnerSignIn.AddAsync(a, new SoftKey()))).GetProperty("recoveryCodes").EnumerateArray());
         await Is(HttpStatusCode.NoContent, a.DeleteAsync($"/api/platform/security/passkeys/{first}"));
     }
+
+    [Fact]
+    public async Task Support_can_free_someone_who_lost_the_phone_and_they_are_told()
+    {
+        var a = await OwnerSignIn.InAsync(app, Boss); var id = Guid.NewGuid();
+        await Db(async db => { db.Users.Add(new User { Id = id, Email = "p@acme.in", Name = "Priya" }); db.SecondSteps.Add(new SecondStep { UserId = id, SecretWrapped = [1], ConfirmedAt = DateTimeOffset.UtcNow, CreatedAt = DateTimeOffset.UtcNow }); return await db.SaveChangesAsync(); });
+        Assert.True((await OwnerSignIn.Body(await a.GetAsync("/api/platform/users?q=priya")))[0].GetProperty("secondStep").GetBoolean());
+        await Is(HttpStatusCode.NoContent, a.PostAsync($"/api/platform/users/{id}/second-step/remove", null)); await Is(HttpStatusCode.NotFound, a.PostAsync($"/api/platform/users/{id}/second-step/remove", null));
+        Assert.True(await Db(db => db.OutboxEmails.AnyAsync(e => e.To == "p@acme.in" && e.Subject.Contains("Support removed"))));
+    }
+
+    [Theory]
+    [InlineData("2026-12-25", "2026-12-24", true)]  // Friday: Thursday is a working day
+    [InlineData("2026-12-25", "2026-12-23", false)]
+    [InlineData("2026-12-25", "2026-12-26", false)]
+    [InlineData("2027-08-16", "2027-08-13", true)]  // Monday: people were last at work on Friday
+    [InlineData("2027-08-16", "2027-08-12", false)]
+    public void A_festival_shows_from_the_last_working_day_before_it(string festival, string today, bool shows) =>
+        Assert.Equal(shows, ProjectTracker.Api.Services.WorkCalendar.FestivalShows(0b0011111, DateOnly.Parse(festival), new HashSet<DateOnly>(), DateOnly.Parse(today)));
 }

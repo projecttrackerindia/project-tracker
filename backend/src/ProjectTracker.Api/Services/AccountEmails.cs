@@ -27,6 +27,7 @@ public static partial class EmailTemplates
     {
         var (title, text) = what switch
         {
+            "support" => ("Support removed your second step", "You asked us to, because you lost your phone. Your devices were signed out. Sign in with the code from your email and set up a new second step. If you didn't ask for this, write to support@projecttracker.in at once."),
             "on" => ("Your second step is on", "From now on, signing in also asks for a code from your authenticator app. Your other devices were signed out. Keep your recovery codes somewhere safe: they are the way in if you lose your phone."),
             "off" => ("Your second step is off", "Signing in needs only the code from your email again."),
             _ => ("You have new recovery codes", "The old recovery codes no longer work. Keep the new ones somewhere safe, away from your phone."),
