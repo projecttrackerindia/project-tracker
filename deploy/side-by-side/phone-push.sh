@@ -5,7 +5,9 @@
 set -euo pipefail
 : "${PROJECT_ID:?Set PROJECT_ID}"
 APP=in.projecttracker.app
-G=(gcloud --project "$PROJECT_ID" --quiet)
+cd "$(dirname "$0")"
+# shellcheck source=/dev/null
+source ./cloud.sh
 api() { curl -sS -X "$1" "https://firebase.googleapis.com/v1beta1/projects/$PROJECT_ID$2" -H "Authorization: Bearer $(gcloud auth print-access-token)" -H "X-Goog-User-Project: $PROJECT_ID" -H 'Content-Type: application/json' ${3:+-d "$3"}; }
 read_json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 
@@ -26,6 +28,6 @@ echo "Firebase knows the Android app."
 
 # Only this one right. Google's ready-made roles for it could also change or read other things.
 "${G[@]}" iam roles describe phonePush >/dev/null 2>&1 || "${G[@]}" iam roles create phonePush --title "Send phone notifications" --permissions cloudmessaging.messages.create >/dev/null
-SA=$("${G[@]}" compute instances describe "${VM:-pt-app}" --zone "${ZONE:-asia-south1-a}" --format 'value(serviceAccounts[0].email)')
+SA=$("${G[@]}" compute instances describe "$VM" --zone "$ZONE" --format 'value(serviceAccounts[0].email)')
 "${G[@]}" projects add-iam-policy-binding "$PROJECT_ID" --member "serviceAccount:$SA" --role "projects/$PROJECT_ID/roles/phonePush" --condition None >/dev/null
 echo "The server may send notifications. PHONE-OK. Now run go-live.sh."
