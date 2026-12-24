@@ -27,6 +27,9 @@ removes old release images that nothing uses (the 3 newest of each stay, and all
 site lead to the new app. The earlier site keeps running and its data is untouched, but it is only reachable at old.projecttracker.in, once
 you add that DNS record. `SITE=off` in front of the same command gives the address back.
 
+**A current web server.** Once: `./deploy/side-by-side/go-live.sh edge` replaces the earlier site's Caddy 2.8 with a current one: post-quantum
+HTTPS, and far fewer rights on the server. Both addresses are off for some seconds. If the app doesn't answer afterwards, it goes back by itself.
+
 **Keeping the bill small.** `./deploy/side-by-side/cheap.sh` stops the earlier site, moves the database from Cloud SQL onto the server and
 makes the server smaller; `cheap.sh finish` then deletes Cloud SQL. The app is backed up every 6 hours to the bucket
 `<project>-pt2-backups` and each backup is kept 30 days, so a lost server can cost up to 6 hours of work. The earlier site's whole database

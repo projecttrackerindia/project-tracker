@@ -21,6 +21,23 @@ REGION=$(sed -n '/variable "region"/,/}/s/.*default *= *"\(.*\)"/\1/p' infra/ter
 
 ---
 
+## The one server that runs today
+
+The rest of this page is about the bigger setup in `infra/terraform`. For the server set up by `deploy/side-by-side`:
+
+- **Logs:** Logs Explorer, `logName:"gcplogs-docker-driver"`. Web requests: `jsonPayload.message:"handled request"`. Backups and restore tests: log name `pt2-backup`.
+- **Restore a backup:** GO-LIVE.md, "Keeping the bill small". Test one now: `sudo bash /opt/pt2/local-db.sh restore-test`.
+- **Once, keep logs long enough** (CERT-In asks for 180 days; the DPDP Rules for one year from May 2027). `REGION` as above. About one US cent per GB a month:
+
+  ```bash
+  gcloud logging buckets create pt-logs --location=$REGION --retention-days=400
+  gcloud logging sinks update _Default logging.googleapis.com/projects/<project-id>/locations/$REGION/buckets/pt-logs
+  ```
+- **Once, alerts** (free now): Monitoring > Uptime checks for `https://app.projecttracker.in/health` and `https://projecttracker.in`, and
+  log-based alerts to support@projecttracker.in for `logName:"pt2-backup" severity>=ERROR` and for many answers with status 401 or 429.
+- **Break-in on the server:** take a snapshot of its disk first (evidence), then close it off with the firewall. Then replace what it could read:
+  every value in `/opt/pt2/api.env`, the database password, and the keys in Secret Manager. Follow "Security incident" below.
+
 ## Deploy
 
 Normal path: merge to `main` → CI passes → **Deploy to production** waits for approval in GitHub
@@ -171,6 +188,9 @@ refuses `api_max_instances > 1` without Redis. Note: Redis is reached over the p
 1. Contain: rotate any exposed secret (above); remove a compromised user (Settings → Team) — their sessions end.
 2. Preserve evidence: don't delete logs; export relevant logs to a bucket.
 3. Assess what personal data was affected, using the in-app audit log and KMS audit logs.
-4. Under the DPDP Act, notify the Data Protection Board of India and the affected customers without delay,
-   within the time the DPDP Rules set; customers notify their own staff. The Grievance Officer coordinates.
-5. Fix the cause, then write it up.
+4. **Within 6 hours of noticing it, report to CERT-In** (incident@cert-in.org.in; check the form and address on cert-in.org.in). Send what
+   is known; the rest can follow. Keep the names of the people who decide and who write the report next to this page.
+5. Under the DPDP Act, notify the Data Protection Board of India and the affected customers without delay,
+   with a detailed report to the Board within 72 hours (this part of the Rules applies from 13 May 2027). For staff data the customer is
+   the one who must notify, so tell the customer at once. The Grievance Officer coordinates.
+6. Fix the cause, then write it up.

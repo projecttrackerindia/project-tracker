@@ -4,6 +4,21 @@ This page explains how Project Tracker protects data, in plain words first and t
 
 > We say "in India" publicly and don't name the exact cloud region, to give attackers less to aim at. The region is set in `infra/terraform` only.
 
+> **Two setups.** Below, "load balancer", "Cloud Armor", "Cloud Run", "Cloud SQL" and "HSM" describe the bigger setup in `infra/terraform`,
+> which is **not** what runs today. Today everything runs on one server (`deploy/side-by-side`); see "What runs today".
+
+## What runs today
+
+| Point | On the one server |
+|---|---|
+| HTTPS | Caddy, TLS 1.2 and 1.3. Post-quantum key exchange **only after** `go-live.sh edge` has replaced the earlier site's Caddy 2.8, which doesn't have it. |
+| Limits | The API's own (below). Caddy sets `X-Forwarded-For` itself and ignores what a visitor sends, so `Network__ForwardLimit=1` is right. |
+| Master key | Cloud KMS, software-protected (not HSM). `go-live.sh` switches on rotation every 90 days. |
+| Database | PostgreSQL in a container, no published port. The hop from the API to it stays inside the server and has no TLS. |
+| Backups | Every 6 hours to a private bucket, kept 30 days, encrypted by Google. A restore test runs every week. |
+| Virus check | ClamAV in a private Cloud Run service. |
+| Logs | Cloud Logging: the API, and every web request (time, address asked for without the part after "?", IP address, browser). |
+
 ## In plain words
 
 - Your company's data is walled off from every other company's, in the database itself, not just in the screens.
