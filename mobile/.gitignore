@@ -8,3 +8,4 @@ ios/
 google-services.json
 GoogleService-Info.plist
 shots/
+*.idsig
