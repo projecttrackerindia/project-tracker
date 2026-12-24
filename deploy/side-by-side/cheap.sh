@@ -6,12 +6,11 @@
 #                                                                      Permanent. Only after the move, and after you have used the app.
 set -euo pipefail
 cd "$(dirname "$0")"
-PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
-[ -n "$PROJECT_ID" ] || { echo "Set PROJECT_ID first" >&2; exit 1; }
-REGION=asia-south1; ZONE=asia-south1-a; VM=pt-app; SQL=pt-db; APP=https://app.projecttracker.in; SITE=https://projecttracker.in
+# shellcheck source=cloud.sh
+. ./cloud.sh
+SQL=pt-db; APP=https://app.projecttracker.in; SITE=https://projecttracker.in
 BACKUPS="$PROJECT_ID-pt2-backups"; SA="pt-app@$PROJECT_ID.iam.gserviceaccount.com"
-G=(gcloud --project "$PROJECT_ID" --quiet)
-on() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "$1"; }
+on() { on_vm "$1"; }
 db() { on "sudo bash /opt/pt2/local-db.sh $1"; }
 answers() { for _ in $(seq 80); do [ "$(curl -s -m 8 -o /dev/null -w '%{http_code}' "$1")" = 200 ] && return; sleep 5; done; echo "$1 does not answer." >&2; return 1; }
 
@@ -35,8 +34,8 @@ L=$(mktemp); echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":30,"m
 for role in objectCreator objectViewer; do "${G[@]}" storage buckets add-iam-policy-binding "gs://$BACKUPS" --member "serviceAccount:$SA" --role "roles/storage.$role" >/dev/null; done
 "${G[@]}" storage buckets remove-iam-policy-binding "gs://$BACKUPS" --member "serviceAccount:$SA" --role roles/storage.objectUser >/dev/null 2>&1 || true
 on 'sudo test -e /opt/pt2/db-local' || "${G[@]}" sql backups create --instance "$SQL" --description "Before moving the database"
-"${G[@]}" compute scp --zone "$ZONE" docker-compose.db.yml local-db.sh on-server.sh "$VM":/tmp/
-on "cd /tmp && sudo mv docker-compose.db.yml local-db.sh on-server.sh /opt/pt2/ && echo $BACKUPS | sudo tee /opt/pt2/backup-bucket >/dev/null"
+if on 'sudo test -e /opt/pt2/db-local'; then update_scripts on-server.sh local-db.sh; else upload; on 'sudo bash /opt/pt2/on-server.sh front'; fi
+on "echo $BACKUPS | sudo tee /opt/pt2/backup-bucket >/dev/null"
 if ! on 'sudo test -e /opt/pt2/db-local'; then
   echo "== 2/6 Exporting the earlier site's data and testing the copy"; db export-old
   echo "== 3/6 Moving the database (the app is off for about a minute)"; db move

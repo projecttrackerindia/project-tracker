@@ -10,18 +10,13 @@
 #   Option: EVERY=day   fetch new virus signatures every night instead of every Sunday night
 set -euo pipefail
 cd "$(dirname "$0")"
-PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
-[ -n "$PROJECT_ID" ] && [ "$PROJECT_ID" != "(unset)" ] || { echo "Set PROJECT_ID first, e.g. PROJECT_ID=my-project $0" >&2; exit 1; }
-REGION=asia-south1; ZONE=asia-south1-a; VM=pt-app; NAME=pt-file-scanner; JOB=pt-file-scanner-signatures
+# shellcheck source=cloud.sh
+. ./cloud.sh
+NAME=pt-file-scanner; JOB=pt-file-scanner-signatures
 IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/pt-scanner/scanner"; BUCKET="$PROJECT_ID-pt2-scanner"
 at="@$PROJECT_ID.iam.gserviceaccount.com"; APP_SA="pt-app$at"; RUN_SA="pt-scanner$at"; BUILD_SA="pt-scanner-build$at"
 case "${EVERY:-week}" in day) CRON="20 2 * * *";; week) CRON="20 2 * * 0";; *) echo "EVERY must be day or week." >&2; exit 1;; esac
-G=(gcloud --project "$PROJECT_ID" --quiet)
-on_server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo bash /opt/pt2/on-server.sh $1"; }
-upload() {
-  "${G[@]}" compute scp --zone "$ZONE" on-server.sh "$VM":/tmp/
-  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo test -s /opt/pt2/api.env || { echo "Run go-live.sh first." >&2; exit 1; }; sudo mv /tmp/on-server.sh /opt/pt2/'
-}
+on_server() { on_vm "sudo bash /opt/pt2/on-server.sh $1"; }
 again() { # Google needs up to a minute or two before new accounts and permissions work everywhere
   local n
   for n in 1 2 3 4 5 6; do "$@" && return; echo "Not yet (try $n of 6)..." >&2; sleep 20; done
@@ -29,9 +24,9 @@ again() { # Google needs up to a minute or two before new accounts and permissio
 }
 
 case "${1:-}" in
-  test) upload; on_server scanner-test </dev/null; exit;;
+  test) update_scripts on-server.sh; on_server scanner-test </dev/null; exit;;
   off)
-    upload; echo "Files__ScannerUrl=" | on_server scanner
+    update_scripts on-server.sh; echo "Files__ScannerUrl=" | on_server scanner
     "${G[@]}" scheduler jobs delete "$JOB" --location "$REGION" || true
     "${G[@]}" run services delete "$NAME" --region "$REGION" || true
     echo "The virus check is off. Files are still checked by the app's own rules."; exit;;
@@ -40,7 +35,7 @@ case "${1:-}" in
 esac
 
 echo "== 1/6 Services, and two accounts that can do only their own job"
-upload # first, so nothing is made when the app isn't live yet
+update_scripts on-server.sh # first, so nothing is made when the app isn't live yet
 "${G[@]}" services enable run.googleapis.com cloudbuild.googleapis.com cloudscheduler.googleapis.com artifactregistry.googleapis.com
 for sa in pt-scanner:"File scanner (no permissions)" pt-scanner-build:"File scanner builds"; do
   "${G[@]}" iam service-accounts describe "${sa%%:*}$at" >/dev/null 2>&1 || "${G[@]}" iam service-accounts create "${sa%%:*}" --display-name "${sa#*:}"

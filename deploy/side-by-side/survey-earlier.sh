@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Loads the earlier site's saved copy into a separate database on the server and prints counts only: no names of people, no content.
 set -euo pipefail
-PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
-gcloud --project "$PROJECT_ID" --quiet compute ssh pt-app --zone asia-south1-a --command 'sudo bash -s' <<'REMOTE'
+# shellcheck source=cloud.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cloud.sh"
+on_vm 'sudo bash -s' <<'REMOTE'
 set -euo pipefail
 D=/opt/pt2/dumps/earlier-site.dump; C=pt2-pt2-db-1
 [ -s "$D" ] || gcloud storage cp --quiet "gs://$(cat /opt/pt2/backup-bucket)/earlier-site/earlier-site.dump" "$D"

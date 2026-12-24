@@ -15,38 +15,33 @@
 #                            (remembered; without it nothing changes there)
 #     PAYMENTS=off           go live without online payment (default: the Razorpay key in Secret Manager)
 #     AI=off                 go live without the assistant (default: the Claude key in Secret Manager)
+#     SCAN=off               release even though the check of the images found a critical security hole that has a fix
 #     GSTIN=...              your GST number. Only then is 18% GST added to prices.
 set -euo pipefail
 cd "$(dirname "$0")"
-PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
-[ -n "$PROJECT_ID" ] && [ "$PROJECT_ID" != "(unset)" ] || { echo "Set PROJECT_ID first, e.g. PROJECT_ID=my-project $0" >&2; exit 1; }
-REGION=asia-south1; ZONE=asia-south1-a; VM=pt-app; SQL=pt-db
+# shellcheck source=cloud.sh
+. ./cloud.sh
+SQL=pt-db
 HOST="${HOST:-app.projecttracker.in}"; SITE_HOST=projecttracker.in
 IMAGES="$REGION-docker.pkg.dev/$PROJECT_ID/pt"; BUCKET="$PROJECT_ID-pt2-files"
 SA="pt-app@$PROJECT_ID.iam.gserviceaccount.com"
 KMS_KEY="projects/$PROJECT_ID/locations/$REGION/keyRings/projecttracker/cryptoKeys/pt2-workspaces"
 TAG=$(git rev-parse --short HEAD)
-G=(gcloud --project "$PROJECT_ID" --quiet)
-server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' SITE='${SITE:-}' SITE_HOST='$SITE_HOST' bash /opt/pt2/on-server.sh $1"; }
-
-upload() {
-  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site Caddyfile.log on-server.sh local-db.sh "$VM":/tmp/
-  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site Caddyfile.log on-server.sh local-db.sh /opt/pt2/'
-}
+server() { on_vm "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' SITE='${SITE:-}' SITE_HOST='$SITE_HOST' bash /opt/pt2/on-server.sh $1"; }
 if [ "${1:-}" = off ]; then server off; exit 0; fi
-if [ "${1:-}" = clean ]; then upload; server clean; exit 0; fi
-if [ "${1:-}" = edge ]; then upload; server edge; exit 0; fi
+if [ "${1:-}" = clean ]; then update_scripts on-server.sh; server clean; exit 0; fi
+if [ "${1:-}" = edge ]; then update_scripts on-server.sh; server edge; exit 0; fi
 
 echo "== 1/6 Checking the current server"
 "${G[@]}" compute instances describe "$VM" --zone "$ZONE" --format='value(status)'
 IP=$("${G[@]}" compute addresses describe pt-ip --region "$REGION" --format='value(address)')
-FREE=$("${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "df -Pm / | awk 'NR==2{print \$4}'" | tr -dc '0-9')
+FREE=$(on_vm "df -Pm / | awk 'NR==2{print \$4}'" | tr -dc '0-9')
 echo "Free disk space on the server: ${FREE:-unknown} MB"
 [ "${FREE:-0}" -ge 4000 ] || { echo "Too little to add the new app safely (4000 MB needed). Nothing was changed. Free some first: $0 clean" >&2; exit 1; }
 
 echo "== 2/6 Backing up the current database, then making the new app's own database, key and file store"
 "${G[@]}" services enable cloudkms.googleapis.com storage.googleapis.com
-LOCAL_DB=$("${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo test -e /opt/pt2/db-local && echo yes || echo no' | tr -d '\r' | tail -1)
+LOCAL_DB=$(on_vm 'sudo test -e /opt/pt2/db-local && echo yes || echo no' | tr -d '\r' | tail -1)
 if [ "$LOCAL_DB" = no ] && ! "${G[@]}" sql databases describe project_tracker --instance "$SQL" >/dev/null 2>&1; then
   "${G[@]}" sql backups create --instance "$SQL" --description "Before the new app"
   "${G[@]}" sql databases create project_tracker --instance "$SQL"
@@ -80,10 +75,38 @@ build pt2-api api ../../backend
 build pt2-migrate migrate ../../backend
 build pt2-app - ../../app
 build pt2-site - ../../website "NEXT_PUBLIC_APP_URL=https://$HOST" "NEXT_PUBLIC_SITE_URL=https://$SITE_HOST"
+scan() { # looks for known security holes in the images, before anything changes on the server. Only a critical one that already has a fix stops the release.
+  local config; config=$(mktemp --suffix=.json)
+  # Images are fetched and saved by Google's own Docker step; the scanner reads files and is pinned to exact content.
+  python3 - "$TAG" "$IMAGES" > "$config" <<'PY'
+import json, sys
+tag, images = sys.argv[1:]
+names = ["pt2-api", "pt2-migrate", "pt2-app", "pt2-site"]
+save = "set -e; " + "; ".join(f"docker pull -q {images}/{n}:{tag}; docker save -o /workspace/{n}.tar {images}/{n}:{tag}" for n in names)
+look = """found=
+for n in %s; do
+  echo "== $n"; code=0
+  trivy image --input /workspace/$n.tar --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 10 --no-progress || code=$?
+  if [ $code = 10 ]; then found="$found $n"; elif [ $code != 0 ]; then echo "WARNING: $n could not be checked (code $code). That does not stop the release."; fi
+done
+[ -z "$found" ] || { echo "CRITICAL holes with a fix in:$found"; exit 1; }""" % " ".join(names)
+json.dump({"steps": [
+    {"name": "gcr.io/cloud-builders/docker", "entrypoint": "bash", "args": ["-c", save]},
+    {"name": "mirror.gcr.io/aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36", "entrypoint": "sh", "args": ["-c", look.replace("$", "$$")]},
+], "timeout": "900s"}, sys.stdout)
+PY
+  if ! "${G[@]}" builds submit --no-source --config "$config" --region "$REGION"; then
+    rm -f "$config"
+    echo "The images did not pass the check for known security holes (the lines above say why). Nothing was changed on the server." >&2
+    echo "Update the package or base image it names. To release anyway: SCAN=off in front of the same command." >&2; exit 1
+  fi
+  rm -f "$config"
+}
+if [ "${SCAN:-on}" = off ]; then echo "The check for known security holes was skipped (SCAN=off)."; else echo "Checking the images for known security holes"; scan; fi
 
 echo "== 4/6 Settings (email is taken from the current site; keys are made on the server and never shown)"
 upload
-if [ "$("${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo test -s /opt/pt2/api.env && echo yes || echo no' | tr -d '\r' | tail -1)" = yes ]; then
+if [ "$(on_vm 'sudo test -s /opt/pt2/api.env && echo yes || echo no' | tr -d '\r' | tail -1)" = yes ]; then
   server settings </dev/null
 else
   PASS=$(openssl rand -hex 24) # sent over ssh's standard input, so it is in no command line on the server
