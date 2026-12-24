@@ -1,5 +1,9 @@
 # Architecture
 
+> What runs today is smaller than the picture below, which is the setup in `infra/terraform`. Today one server runs Caddy (HTTPS), the app, the
+> website, the API and PostgreSQL as containers (`deploy/side-by-side`). Only Caddy is open to the internet; only the API reaches the database
+> and Google's services. See SECURITY.md, "What runs today".
+
 ```
 Browser (phone or desktop)
   │  HTTPS, TLS 1.3 + X25519MLKEM768 where supported

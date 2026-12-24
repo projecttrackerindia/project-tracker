@@ -8,7 +8,7 @@ Plan projects, see who is doing what, track hours fairly and send a weekly repor
 - **Messages.** Every project has a chat, plus direct messages and reply threads, with live updates.
 - **Weekly report by email** every Friday: hours, tasks done, what's late, who is overloaded. Each person also gets their own summary.
 - **Org chart** with managers, backup approvers and loop protection. **Leave calendar**, **holidays** and **festival themes** (Diwali, Onam, Pongal, Durga Puja and more, by office state).
-- **Privacy built in.** Data stays in India, sensitive text is encrypted with a per-workspace key, connections use post-quantum TLS, and DPDP Act rights (export, correction, erasure) are in the product. There is **no screen, keystroke or app tracking**.
+- **Privacy built in.** Data stays in India, sensitive text is encrypted with a per-workspace key, connections use post-quantum TLS where the browser supports it, and DPDP Act rights (export, correction, erasure) are in the product. There is **no screen, keystroke or app tracking**.
 
 ## Repository layout
 
