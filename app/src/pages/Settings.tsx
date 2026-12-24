@@ -20,6 +20,7 @@ import Billing from './Billing'
 import { SpaceUsed } from './Files'
 import { EmailSettings } from './Emails'
 import Roles from './Roles'
+import SecurityRules from './SecurityRules'
 import { Avatar, Bar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
 interface Item { key: string; label: string; icon: string; about: string; /** Shown to people whose role includes this. */ needs?: Permission | 'admin' | 'staff' | 'owner'; to?: string }
@@ -34,6 +35,7 @@ const GROUPS: [string, Item[]][] = [
     { key: 'workspace', label: 'General', icon: 'settings', about: 'Name, work days and who can see hours.', needs: 'workspace.settings' },
     { key: 'team', label: 'Team & hours', icon: 'org', about: "Everyone in the workspace, their role and weekly hours.", needs: 'staff' },
     { key: 'roles', label: 'Roles & permissions', icon: 'shield', about: 'What each role can do, and who can see projects.', needs: 'admin' },
+    { key: 'security', label: 'Security', icon: 'lock', about: 'Who can be invited, the second step, and how long people stay signed in.', needs: 'owner' },
     { key: 'leave', label: 'Leave rules', icon: 'leave', about: 'Kinds of leave, days a year and what carries over.', needs: 'people.manage' },
     { key: 'offices', label: 'Teams & offices', icon: 'home', about: "Groups of people, and the offices that decide local holidays.", needs: 'places.manage' },
     { key: 'report', label: 'Weekly report & reminders', icon: 'chart', about: 'When the report and timesheet reminders go out.', needs: 'workspace.settings' },
@@ -65,7 +67,7 @@ export default function Settings() {
   const section = param ?? ''
   const item = GROUPS.flatMap(g => g[1]).find(i => i.key === section && !i.to)
   const body: Record<string, ReactNode> = {
-    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, roles: <Roles />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, devices: <DevicesSection />, leave: <LeaveRulesSection />, close: <CloseSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />,
+    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, roles: <Roles />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, devices: <DevicesSection />, leave: <LeaveRulesSection />, security: <SecurityRules />, close: <CloseSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />,
   }
   const menu = groups.map(([name, items]) => <div key={name} className="set-group"><h2>{name}</h2>
     {items.map(i => <NavLink key={i.key} to={i.to ?? `/settings/${i.key}`} className={!small && i.key === section ? 'on' : ''} aria-current={!small && i.key === section ? 'page' : undefined}>
@@ -232,7 +234,7 @@ function TeamSection() {
   const [some, more] = useShown(shown, 50, `${show} ${q}`, 'people')
   if (!members.length) return <Loading rows={2} />
   const setRole = (m: Member, role: string) => run(async () => { await put(`/members/${m.id}`, { role }); reload() }, `${firstName(m.name)} is now ${role === 'Admin' ? 'an admin' : `a ${role.toLowerCase()}`}.`)
-  const copy = (m: Member) => navigator.clipboard.writeText(`${location.origin}/sign-in?email=${encodeURIComponent(m.email)}`).then(() => toast('Link copied. Only they can use it: the code goes to their email.'), () => toast("Your browser didn't allow copying.", true))
+  const copy = (m: Member) => navigator.clipboard.writeText(`${location.origin}/invitation/${m.id}?email=${encodeURIComponent(m.email)}`).then(() => toast('Link copied. Only they can use it: the code goes to their email.'), () => toast("Your browser didn't allow copying.", true))
   const remove = (m: Member) => { setEdit(null); setLeaving(m) }
   const canRemove = (m: Member) => m.id !== me?.memberId && !above(m.role, me?.role)
   return <>

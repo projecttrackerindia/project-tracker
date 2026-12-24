@@ -6,6 +6,8 @@ import { ago, askWho, changed, fileSize, firstName, fmtMoment, useAction, useAut
 import { useShown } from '../lists'
 import { peopleOptions, PersonCell, SearchBox, SetRow } from '../settings-ui'
 import type { Handover, LeaveRules, Member } from '../types'
+import { InvitationsSection } from './Invitations'
+import { SecondStepSection } from './SecondStep'
 import { ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
 /* Your account (devices, address, deletion), people who leave, leave rules, and closing the workspace. */
@@ -13,7 +15,7 @@ import { ErrorState, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } fro
 const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`
 
 /** A 6-digit code from an email, with a way to get it. The space is there from the start, so nothing moves when it arrives. */
-function CodeField({ label, hint, value, onChange }: { label: string; hint?: string; value: string; onChange: (v: string) => void }) {
+export function CodeField({ label, hint, value, onChange }: { label: string; hint?: string; value: string; onChange: (v: string) => void }) {
   return <Field label={label} hint={hint}>{id => <input id={id} className="input ac-code" inputMode="numeric" autoComplete="one-time-code" placeholder="6 digits" value={value} onChange={e => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))} />}</Field>
 }
 
@@ -26,17 +28,19 @@ export function DevicesSection() {
   const confirm = useConfirm()
   const [changing, setChanging] = useState(false)
   const [some, more] = useShown(data ?? [], 10, '', 'devices')
-  const end = async (d: Device) => { if (await confirm({ title: `Sign out ${d.device}?`, body: 'It stops getting notifications now. A page that is still open there closes within 15 minutes.', confirm: 'Sign out', danger: true })) run(async () => { await del(`/auth/sessions/${d.id}`); reload() }, 'Signed out there.') }
-  const endAll = async () => { if (await confirm({ title: 'Sign out everywhere else?', body: 'You stay signed in here. Pages still open on other devices close within 15 minutes.', confirm: 'Sign out everywhere else', danger: true })) run(async () => { await post('/auth/sessions/end-others'); reload() }, 'Signed out everywhere else.') }
+  const end = async (d: Device) => { if (await confirm({ title: `Sign out ${d.device}?`, body: 'It is signed out at once, also a page that is open there now.', confirm: 'Sign out', danger: true })) run(async () => { await del(`/auth/sessions/${d.id}`); reload() }, 'Signed out there.') }
+  const endAll = async () => { if (await confirm({ title: 'Sign out everywhere else?', body: 'You stay signed in here. Every other device is signed out at once.', confirm: 'Sign out everywhere else', danger: true })) run(async () => { await post('/auth/sessions/end-others'); reload() }, 'Signed out everywhere else.') }
   return <>
     <Section title="Your email address" white><div className="set-rows">
       <div className="set-row act"><span className="s-cut"><b className="s-cut">{me?.email}</b><small>Sign-in codes go here. There is no password.</small></span><button className="btn small ghost" onClick={() => setChanging(true)}>Change</button></div></div></Section>
+    <SecondStepSection />
+    <InvitationsSection />
     <Section title="Where you are signed in" white action={(data?.length ?? 0) > 1 && <button className="btn small ghost remove" disabled={busy} onClick={endAll}>Sign out everywhere else</button>}>
       {error && !data ? <ErrorState error={error} retry={reload} /> : !data ? <Loading rows={2} /> : <ul className="s-lines">{some.map(d => <li key={d.id}><span className="line-mark sand"><Icon name={/iPhone|iPad|Android/.test(d.device) ? 'user' : 'board'} size={16} /></span>
         <span className="line-text"><b>{d.device}</b><small>{d.current ? 'You are using it now' : `Last used ${ago(d.lastUsedAt)}`} · signed in {fmtMoment(d.signedInAt)}</small></span>
         {d.current ? <Pill tone="mint">This device</Pill> : <button className="btn small ghost" disabled={busy} aria-label={`Sign out ${d.device}`} onClick={() => end(d)}>Sign out</button>}</li>)}</ul>}
       {more}
-      <p className="small muted s-flat">We keep the browser's name and when it was last used. Never an address or a place. You get an email when a new kind of browser signs in.</p>
+      <p className="small muted s-flat">We keep the browser's name and when it was last used. Never an address or a place. You get an email when a browser you haven't used before signs in.</p>
     </Section>
     {changing && <EmailModal onClose={() => setChanging(false)} />}
   </>

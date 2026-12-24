@@ -3,18 +3,19 @@
 // Sizes can be changed: PEOPLE=400 PROJECTS=300 TASKS=20000 TIMES=60000 CHATS=200 MESSAGES=30000
 import pg from 'pg'
 import fs from 'node:fs'
+const BROWSER = 'pt_browser=' + 'e'.repeat(43) // sign-in codes work only in the browser that asked for them
 const OUT = process.env.UI_DIR ?? '/tmp/ui-scale'; fs.mkdirSync(OUT, { recursive: true })
 const API = (process.env.API_URL ?? 'http://localhost:5096') + '/api'
 const n = (k, d) => Number(process.env[k] ?? d)
 const PEOPLE = n('PEOPLE', 400), PROJECTS = n('PROJECTS', 300), TASKS = n('TASKS', 20000), TIMES = n('TIMES', 60000), CHATS = n('CHATS', 200), MESSAGES = n('MESSAGES', 30000)
 const pool = new pg.Pool({ host: 'localhost', port: 5432, database: process.env.DB ?? 'project_tracker_scale', user: 'postgres', password: 'postgres', max: 2 })
 const tag = Date.now().toString(36)
-const call = async (method, path, body, token) => { const r = await fetch(API + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) }); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + await r.text()); const t = await r.text(); return t ? JSON.parse(t) : null }
+const call = async (method, path, body, token) => { const r = await fetch(API + path, { method, headers: { cookie: BROWSER, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) }); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + await r.text()); const t = await r.text(); return t ? JSON.parse(t) : null }
 export const login = async (email, extra = {}) => {
   const after = Date.now() - 50; await call('POST', '/auth/start', { email })
   for (let i = 0; i < 50; i++) {
     const r = (await pool.query(`select "HtmlBody","CreatedAt" from "OutboxEmails" where "To"=$1 and "Subject" ilike '%code%' order by "CreatedAt" desc limit 1`, [email])).rows[0]
-    if (r && +new Date(r.CreatedAt) > after) { const s = await call('POST', '/auth/verify', { email, code: /letter-spacing:8px">(\d{6})</.exec(r.HtmlBody)[1], ...extra }); return { t: s.accessToken, id: s.me.memberId, ws: s.me.workspaceId, email } }
+    if (r && +new Date(r.CreatedAt) > after) { let s = await call('POST', '/auth/verify', { email, code: /letter-spacing:8px">(\d{6})</.exec(r.HtmlBody)[1], ...extra }); if (s.ticket) s = await call('POST', '/auth/join', { ticket: s.ticket, id: s.invitations[0].id, name: extra.name }); return { t: s.accessToken, id: s.me.memberId, ws: s.me.workspaceId, email } }
     await new Promise(r => setTimeout(r, 100))
   }
   throw new Error('no code')

@@ -22,11 +22,19 @@ export class ApiError extends Error {
   }
 }
 
+/** Who this page is showing, from its own pass. */
+function memberOf(token: string | null): string | null {
+  try { return token ? JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).mid : null } catch { return null }
+}
+
 async function refresh(): Promise<boolean> {
   refreshing ??= (async () => {
     try {
-      const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
+      const memberId = memberOf(accessToken)
+      const res = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ memberId }) })
       ended = res.status === 401
+      // Another tab moved this browser to another workspace. Start again there; nothing may go on under the name of the old one.
+      if (res.status === 409 && memberId) { location.reload(); return new Promise<boolean>(() => {}) }
       if (!res.ok) return false
       const body = await res.json()
       accessToken = body.accessToken
@@ -87,9 +95,10 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   if (!res.ok) {
     const e = await readError(res)
     if (e.code === 'WORKSPACE_PAUSED') dispatchEvent(new Event('pt:paused'))
+    if (e.code === 'SECOND_STEP') dispatchEvent(new Event('pt:second-step'))
     throw e
   }
-  if (res.status === 202 || res.status === 204) return undefined as T
+  if (res.status === 204 || res.status === 202 && !res.headers.get('content-type')?.includes('json')) return undefined as T
   const type = res.headers.get('content-type') ?? ''
   return (type.includes('json') ? res.json() : res.text()) as Promise<T>
 }

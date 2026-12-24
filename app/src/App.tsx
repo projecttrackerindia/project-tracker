@@ -30,6 +30,8 @@ const Leave = lazy(() => import('./pages/Leave'))
 const Unsubscribe = lazy(() => import('./pages/Emails').then(m => ({ default: m.Unsubscribe })))
 const Settings = lazy(() => import('./pages/Settings'))
 const Admin = lazy(() => import('./pages/Admin'))
+const Invitations = lazy(() => import('./pages/Invitations'))
+const SecondStepNeeded = lazy(() => import('./pages/SecondStep').then(m => ({ default: m.SecondStepNeeded })))
 const Paused = lazy(() => import('./pages/Static').then(m => ({ default: m.Paused })))
 const OrgChart = lazy(() => import('./pages/Org').then(m => ({ default: m.OrgChart })))
 const Holidays = lazy(() => import('./pages/Holidays'))
@@ -42,9 +44,12 @@ function SignedIn({ children }: { children: ReactNode }) {
   const loc = useLocation()
   const [paused, setPaused] = useState(false)
   useEffect(() => { const on = () => setPaused(true); addEventListener('pt:paused', on); return () => removeEventListener('pt:paused', on) }, [])
+  const [asked, setAsked] = useState(false)
+  useEffect(() => { const on = () => setAsked(true); addEventListener('pt:second-step', on); return () => removeEventListener('pt:second-step', on) }, [])
   if (!ready) return <div className="main"><Loading rows={2} /></div>
   if (!me) return <Navigate to={`/sign-in?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />
   if (paused && !loc.pathname.startsWith('/admin')) return <Paused />
+  if (me.secondStepBy && (asked || new Date(me.secondStepBy) <= new Date())) return <SecondStepNeeded />
   return <DirectoryProvider><ThemeProvider><AiProvider><CreateProvider>{children}</CreateProvider></AiProvider></ThemeProvider></DirectoryProvider>
 }
 
@@ -78,6 +83,8 @@ export default function App() {
             <Routes>
               <Route path="/sign-in" element={<SignedOut><SignIn /></SignedOut>} />
               <Route path="/sign-up" element={<SignedOut><SignIn initial="signup" /></SignedOut>} />
+              <Route path="/invitations" element={<Invitations />} />
+              <Route path="/invitation/:id" element={<Invitations />} />
               <Route path="/unsubscribe" element={<Unsubscribe />} />
               <Route path="/legal/:doc" element={<Legal />} />
               <Route path="/*" element={<SignedIn><Routes><Route element={<Layout />}>

@@ -361,3 +361,19 @@
 @media (max-width: 760px) { .ac-two, .ac-rule { grid-template-columns: minmax(0, 1fr); } }
 /* A low window: the words stay whole, the sample tiles step aside. */
 @media (max-height: 700px) and (min-width: 1001px) { .auth-demo { display: none; } .auth-side { justify-content: space-between; } }
+
+/* An invitation to answer, on its own page and on the sign-in page */
+.invite-card { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 18px; }
+.invite-card h1 { font-size: clamp(26px, 4.4vw, 34px); font-weight: 800; line-height: 1.12; overflow-wrap: anywhere; }
+.invite-card h1 + p { margin: 10px 0 0; line-height: 1.5; }
+.invite-card > p { margin: 0; }
+.invite-mark { width: 52px; height: 52px; border-radius: 18px; display: grid; place-items: center; background: var(--lavender); color: var(--ink); }
+.invite-acts { display: flex; gap: 10px; }
+.invite-acts .btn { flex: 1; height: 52px; }
+
+/* The second step */
+.qr { display: block; width: min(220px, 100%); margin: 0 auto; border: 1px solid var(--line); border-radius: 18px; }
+.s-key { font-size: 14px; overflow-wrap: anywhere; color: var(--ink); }
+.rec-codes { list-style: none; margin: 0; padding: 16px; border-radius: 18px; background: var(--sand); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; font: 600 14px/1.5 ui-monospace, Consolas, monospace; text-align: center; }
+.email-box.domains { min-height: 56px; }
+@media (max-width: 420px) { .rec-codes { grid-template-columns: minmax(0, 1fr); } }

@@ -72,7 +72,7 @@ public sealed class Entrance(AppDbContext db, TenantContext tenant, TokenService
         if (active.Count == 0)
         {
             var waiting = user is null || !string.IsNullOrWhiteSpace(req.WorkspaceName) ? [] : await WaitingAsync(user.Id, ct);
-            if (waiting.Count > 0) return Results.Ok(new NextStepResponse(await Tickets.IssueAsync(db, user!.Id, browser, TicketStage.Invitation, secondStep, ct), false, waiting));
+            if (waiting.Count > 0) return Results.Ok(new NextStepResponse(await Tickets.IssueAsync(db, user!.Id, browser, TicketStage.Invitation, secondStep, ct), false, waiting, Unnamed(user) ? null : user.Name));
             return await SignUpAsync(http, email, user, req, browser, secondStep, ct);
         }
         // A paused workspace opens nothing, so it is only the last choice.
@@ -114,9 +114,10 @@ public sealed class Entrance(AppDbContext db, TenantContext tenant, TokenService
     }
 
     /// <summary>Someone who was only invited so far has the front of their address as a name.</summary>
+    private static bool Unnamed(User user) => user.Name.Length == 0 || user.Name == user.Email.Split('@')[0];
     private static void NameThem(User user, string? name)
     {
-        if (!string.IsNullOrWhiteSpace(name) && (user.Name.Length == 0 || user.Name == user.Email.Split('@')[0])) user.Name = Names.Clean(name, 120);
+        if (!string.IsNullOrWhiteSpace(name) && Unnamed(user)) user.Name = Names.Clean(name, 120);
     }
 
     // ---------- Invitations ----------

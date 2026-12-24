@@ -3,13 +3,14 @@
 import { chromium } from '@playwright/test'
 import pg from 'pg'
 import fs from 'node:fs'
+const BROWSER = 'pt_browser=' + 'e'.repeat(43) // sign-in codes work only in the browser that asked for them
 const OUT = process.env.UI_DIR ?? '/tmp/ui-scale', API = (process.env.API_URL ?? 'http://localhost:5096') + '/api', APP = process.env.APP_URL ?? 'http://localhost:5196'
 const SIGN = (process.env.AUTH_URL ?? process.env.API_URL ?? 'http://localhost:5096') + '/api' // another build of the API on the same data can be timed with this one's sign-in
 const [what = 'api', who = 'owner'] = process.argv.slice(2)
 const email = JSON.parse(fs.readFileSync(OUT + '/big.json')).emails[who]
 const pool = new pg.Pool({ host: 'localhost', port: 5432, database: process.env.DB ?? 'project_tracker_scale', user: 'postgres', password: 'postgres', max: 1 })
 const code = async after => { for (let i = 0; i < 50; i++) { const r = (await pool.query(`select "HtmlBody","CreatedAt" from "OutboxEmails" where "To"=$1 and "Subject" ilike '%code%' order by "CreatedAt" desc limit 1`, [email])).rows[0]; if (r && +new Date(r.CreatedAt) > after) return /letter-spacing:8px">(\d{6})</.exec(r.HtmlBody)[1]; await new Promise(r => setTimeout(r, 100)) } throw new Error('no code') }
-const send = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const send = (url, body) => fetch(url, { method: 'POST', headers: { cookie: BROWSER, 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const t0 = Date.now() - 50; await send(SIGN + '/auth/start', { email })
 const six = await code(t0); await pool.end()
 const mark = (v, max) => (v > max ? ' !' : '  ')

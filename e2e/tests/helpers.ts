@@ -1,10 +1,14 @@
 import { expect, type Browser, type Page } from '@playwright/test'
+import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 
 const DB = process.env.E2E_DATABASE ?? 'Host=localhost;Port=5432;Database=project_tracker_e2e;Username=postgres;Password=postgres'
 const cs = Object.fromEntries(DB.split(';').filter(Boolean).map(kv => kv.split('=').map(x => x.trim())).map(([k, v]) => [k.toLowerCase(), v]))
 const pool = new pg.Pool({ host: cs.host, port: Number(cs.port ?? 5432), database: cs.database, user: cs.username, password: cs.password, max: 2 })
 export const API = (process.env.API_URL ?? 'http://localhost:5081') + '/api'
+
+/** For what can't be waited for in a test, such as a week going by. */
+export const sql = (text: string, values: unknown[]) => pool.query(text, values)
 
 let n = 0
 /** A unique email for this run, so tests never collide. */
@@ -22,7 +26,7 @@ export async function codeFor(email: string, after = 0): Promise<string> {
     const r = await pool.query(`select "HtmlBody", "CreatedAt" from "OutboxEmails" where "To" = $1 and "Subject" like '%code%' order by "CreatedAt" desc limit 1`, [email])
     const row = r.rows[0]
     if (row && new Date(row.CreatedAt).getTime() > after) {
-      const m = /letter-spacing:8px">(\d{6})</.exec(row.HtmlBody)
+      const m = /letter-spacing:8px">([A-Z0-9-]{6,11})</.exec(row.HtmlBody)
       if (m) return m[1]
     }
     await new Promise(res => setTimeout(res, 200))
@@ -57,8 +61,14 @@ export async function signInUI(page: Page, email: string, name?: string, next = 
   const t = await lastCodeAt(email)
   await page.getByRole('button', { name: 'Email me a code' }).click()
   await page.getByLabel('6-digit code').fill(await codeFor(email, t))
-  if (name) await page.getByLabel('Your name').fill(name).catch(() => {})
   await page.getByRole('button', { name: 'Sign in' }).click()
+  // Someone who was invited and isn't anywhere yet says yes first.
+  const join = page.getByRole('button', { name: 'Join', exact: true })
+  await expect(join.or(page.locator('header.hdr')).first()).toBeVisible()
+  if (await join.isVisible()) {
+    if (await page.getByLabel('Your name').isVisible()) await page.getByLabel('Your name').fill(name ?? 'New Person')
+    await join.click()
+  }
   await expect(page.locator('header.hdr')).toBeVisible()
 }
 
@@ -67,11 +77,13 @@ export class Api {
   constructor(public token: string, public me: { memberId: string; workspaceId: string; name: string }) {}
   static async login(email: string, extra: Record<string, unknown> = {}) {
     const t = await lastCodeAt(email)
-    await fetch(`${API}/auth/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) })
-    const code = await codeFor(email, t)
-    const r = await fetch(`${API}/auth/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, code, ...extra }) })
-    if (!r.ok) throw new Error(`verify ${r.status} ${await r.text()}`)
-    const s = await r.json()
+    // A browser of its own each time: a code works only where it was asked for.
+    const headers = { 'content-type': 'application/json', cookie: `pt_browser=${randomBytes(32).toString('base64url')}` }
+    const send = async (path: string, body: unknown) => { const r = await fetch(`${API}/auth/${path}`, { method: 'POST', headers, body: JSON.stringify(body) }); if (!r.ok) throw new Error(`${path} ${r.status} ${await r.text()}`); return r }
+    await send('start', { email })
+    let s = await (await send('verify', { email, code: await codeFor(email, t), ...extra })).json()
+    // Someone who was invited and isn't anywhere yet says yes.
+    if (s.ticket && !s.secondStep) s = await (await send('join', { ticket: s.ticket, id: s.invitations[0].id, name: extra.name })).json()
     return new Api(s.accessToken, s.me)
   }
   static signUp(email: string, name: string, team: string) { return Api.login(email, { name, workspaceName: team, acceptTerms: true }) }

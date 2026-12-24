@@ -4,13 +4,18 @@ export type Priority = 'Low' | 'Normal' | 'High'
 
 export interface Me {
   userId: string; memberId: string; name: string; email: string; role: Role; workspaceId: string
-  workspaceName: string; avatarColor: string; themeOptOut: boolean; isPlatformAdmin: boolean
+  workspaceName: string; avatarColor: string; themeOptOut: boolean
+  /** No longer sent: the owner of the product has a sign-in of its own. Here until the Admin pages move there. */ isPlatformAdmin?: boolean
+  /** The workspace asks for a second step, and this person has none yet: from then on nothing opens without it. */ secondStepBy?: string | null
   /** What the role allows in this workspace (names in the server's Permissions.cs). */ can: string[]
   /** Someone reports to them, or they stand in for a manager today. */ managesPeople: boolean; /** Who can allow more. */ ask: string | null
   /** The workspace's one clock: what "today", weeks and deadlines mean. */ timeZone?: string
 }
 export interface WorkspaceChoice { id: string; name: string; role: Role }
-export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[]; /** Set once: what to congratulate this person on. */ welcome?: 'created' | 'joined' | null }
+export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[]; /** Set once: what to congratulate this person on. */ welcome?: 'created' | 'joined' | null; /** Not answered yet. */ invitations?: Invitation[] }
+export interface Invitation { id: string; workspace: string; invitedBy: string | null; role: Role }
+/** After the right code, when something is still to do: the second step, or saying yes to an invitation. */
+export interface NextStep { ticket: string; secondStep: boolean; invitations: Invitation[]; name?: string | null }
 
 export interface Member {
   id: string; userId: string; name: string; email: string; role: Role; status: 'Invited' | 'Active' | 'Removed'

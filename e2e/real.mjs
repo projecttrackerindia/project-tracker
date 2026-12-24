@@ -3,11 +3,12 @@
 import { chromium } from '@playwright/test'
 import pg from 'pg'
 import fs from 'node:fs'
+const BROWSER = 'pt_browser=' + 'e'.repeat(43) // sign-in codes work only in the browser that asked for them
 const OUT = process.env.UI_DIR ?? '/tmp/ui'; fs.mkdirSync(OUT, { recursive: true })
 const API = (process.env.API_URL ?? 'http://localhost:5081') + '/api', APP = process.env.APP_URL ?? 'http://localhost:5174'
 const pool = new pg.Pool({ host: 'localhost', port: 5432, database: process.env.DB ?? 'project_tracker_e2e', user: 'postgres', password: 'postgres', max: 2 })
 const tag = Date.now().toString(36)
-const call = async (method, path, body, token) => { const r = await fetch(API + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) }); const t = await r.text(); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + t); return t ? JSON.parse(t) : null }
+const call = async (method, path, body, token) => { const r = await fetch(API + path, { method, headers: { cookie: BROWSER, 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) }); const t = await r.text(); if (!r.ok) throw new Error(path + ' ' + r.status + ' ' + t); return t ? JSON.parse(t) : null }
 const code = async (email, after) => { for (let i = 0; i < 50; i++) { const r = await pool.query(`select "HtmlBody","CreatedAt" from "OutboxEmails" where "To"=$1 and "Subject" like '%code%' order by "CreatedAt" desc limit 1`, [email]); if (r.rows[0] && +new Date(r.rows[0].CreatedAt) > after) return /letter-spacing:8px">(\d{6})</.exec(r.rows[0].HtmlBody)[1]; await new Promise(r => setTimeout(r, 200)) } throw new Error('no code') }
 const signUp = async (email, name, workspaceName) => { const t = Date.now() - 50; await call('POST', '/auth/start', { email }); const s = await call('POST', '/auth/verify', { email, code: await code(email, t), name, workspaceName, acceptTerms: true }); return { t: s.accessToken, id: s.me.memberId, email } }
 const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }

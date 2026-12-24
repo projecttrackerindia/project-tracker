@@ -289,7 +289,7 @@ public sealed class AccountTests(ApiFactory baseFactory) : IClassFixture<ApiFact
     {
         const string name = "Zebulon Quick", mail = "zeb@acme.in";
         var owner = await SignIn("o@acme.in", "Omar Owner", "Acme"); var zeb = await Join(owner, mail, name, owner.Id); var pia = await Join(owner, "p@acme.in", "Pia Peer", zeb.Id);
-        var globex = await SignIn("x@globex.in", "Xavier", "Globex"); await Json(await globex.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { mail } })); await SignIn(mail);
+        var globex = await SignIn("x@globex.in", "Xavier", "Globex"); await Json(await globex.Http.PostAsJsonAsync("/api/members/invite", new { emails = new[] { mail } })); await (await SignIn(mail)).Http.JoinAllAsync();
         await Json(await zeb.Http.PutAsJsonAsync("/api/me/profile", new { phone = "+91 98765 43210" })); await Json(await owner.Http.PutAsJsonAsync($"/api/members/{zeb.Id}", new { title = "Zebra keeper", role = "Lead" }));
         await Json(await owner.Http.PutAsJsonAsync("/api/leave/rules", Rules())); await Json(await owner.Http.PostAsJsonAsync("/api/leave/adjust", new { memberId = zeb.Id, kind = "Sick", days = 2, note = "Hospital" }));
         var project = (await Json(await owner.Http.PostAsJsonAsync("/api/projects", new { name = "Website", memberIds = new[] { zeb.Id, pia.Id } }))).GetProperty("id").GetGuid();

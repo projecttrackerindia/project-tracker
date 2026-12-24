@@ -6,7 +6,7 @@ import { useAi } from './ai'
 import { Boundary } from './Boundary'
 import { Menu, Popover } from './controls'
 import { DailyArt, useLookName } from './daily'
-import { can, changed, firstName, greeting, isGuest, runsTeam, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
+import { can, changed, firstName, fmtMoment, greeting, isGuest, runsTeam, useAuth, useData, useFestival, prefetch, todayIso, weekStartOf } from './lib'
 import { Bell } from './notify'
 import { useCreate } from './popups'
 import { Face, MyStatus, PresenceDot } from './presence'
@@ -144,6 +144,14 @@ function Announcement() {
     <button className="link-btn" onClick={() => { setClosed(data.text); try { localStorage.setItem('pt:announcement', data.text) } catch { /* closed for this page only */ } }}>Close</button></div>
 }
 
+/** The workspace will ask for a second step, and this person has none yet. Stays until it is done. */
+function SecondStepNotice() {
+  const { me } = useAuth()
+  if (!me?.secondStepBy) return null
+  return <div className="announce" role="status"><Icon name="lock" size={16} /><span>{me.workspaceName} asks for a second step when you sign in. Please set it up by {fmtMoment(me.secondStepBy)}.</span>
+    <Link to="/settings/devices">Set it up</Link></div>
+}
+
 /** Places that aren't in the main menu, in one order everywhere (your menu, and "More" on phones). */
 function usePlaces() {
   const { me } = useAuth()
@@ -153,7 +161,6 @@ function usePlaces() {
     { to: '/files', label: 'Files', icon: 'clip' }, { to: '/leave', label: 'Leave & time off', icon: 'leave' }, { to: '/holidays', label: 'Holidays & festivals', icon: 'sun' },
     ...(isGuest(me) ? [] : [{ to: '/org', label: 'Org chart', icon: 'org' }]), { to: '/notifications', label: 'Notifications', icon: 'bell' },
     { to: '/settings', label: 'Settings', icon: 'settings' }, { to: '/help', label: 'Help & support', icon: 'help' },
-    ...(me?.isPlatformAdmin ? [{ to: '/admin', label: 'Owner admin panel', icon: 'shield' }] : []),
   ]
 }
 
@@ -320,7 +327,7 @@ export function Layout() {
           <div className="hero-slot" ref={setSlot} />
         </div>
       </header>
-      {pathname === '/' && <Announcement />}
+      {pathname === '/' && <><Announcement /><SecondStepNotice /></>}
       <Suspense fallback={<main id="main" className="main"><Loading rows={2} /></main>}><Boundary at={pathname}><Outlet /></Boundary></Suspense>
       <TabBar chats={unread.chats} />
       <Suspense fallback={null}><LiveApp notes={unread.notes} chats={unread.chats} /></Suspense>

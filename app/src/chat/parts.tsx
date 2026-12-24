@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { post } from '../api'
-import { useAction, useAuth } from '../lib'
+import { useAction } from '../lib'
 import { answered, loadMeet, type MeetState } from './calls'
 import type { Message } from '../types'
 import { withNames } from '../mention'
@@ -101,7 +100,6 @@ export function CallCard({ m, mine, name }: { m: Message; mine: boolean; name: s
 
 /** Only seen when one press can't do it: Google isn't connected, or someone came here by an address. */
 export function CallDialog({ title, conversationId, manual, note, onStart, onSent, onClose }: { title: string; conversationId: string; /** One press was tried and didn't work. */ manual?: boolean; note?: string; onStart: () => void; onSent: (m: Message) => void; onClose: () => void }) {
-  const { me } = useAuth()
   const [state, setState] = useState<MeetState | null>(null)
   const [link, setLink] = useState('')
   const { run, busy } = useAction()
@@ -118,8 +116,7 @@ export function CallDialog({ title, conversationId, manual, note, onStart, onSen
         <form onSubmit={e => { e.preventDefault(); if (link.trim()) send() }}>
           <label htmlFor="meet-link">Then paste its link here to share it with everyone.</label>
           <span><input id="meet-link" className="input" value={link} onChange={e => setLink(e.target.value)} placeholder="meet.google.com/abc-defg-hij" aria-label="Google Meet link" autoComplete="off" /><button className="btn" disabled={busy || !link.trim()}>Send</button></span></form>
-        {me?.isPlatformAdmin && !state.ready ? <Link className="call-more" to="/admin/controls">Set up one-press calls for everyone</Link>
-          : state.configured && !state.ready && <button type="button" className="link-btn call-more" disabled={busy} onClick={connect}>Connect my Google account for one-press calls</button>}
+        {state.configured && !state.ready && <button type="button" className="link-btn call-more" disabled={busy} onClick={connect}>Connect my Google account for one-press calls</button>}
       </>}</div>
     </Modal>
   )

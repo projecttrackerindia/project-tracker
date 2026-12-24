@@ -16,8 +16,8 @@ public record SwitchRequest(Guid WorkspaceId);
 public record WorkspaceChoice(Guid Id, string Name, string Role);
 public record InvitationDto(Guid Id, string Workspace, string? InvitedBy, string Role);
 public record SessionResponse(string AccessToken, MeResponse Me, IReadOnlyList<WorkspaceChoice> Workspaces, string? Welcome = null, IReadOnlyList<InvitationDto>? Invitations = null);
-/// <summary>Not signed in yet: the ticket is for the next step. SecondStep: a code is needed. Otherwise: an invitation to say yes to.</summary>
-public record NextStepResponse(string Ticket, bool SecondStep, IReadOnlyList<InvitationDto> Invitations);
+/// <summary>Not signed in yet: the ticket is for the next step. SecondStep: a code is needed. Otherwise: an invitation to say yes to. Name: what the person called themselves, if they ever did.</summary>
+public record NextStepResponse(string Ticket, bool SecondStep, IReadOnlyList<InvitationDto> Invitations, string? Name = null);
 /// <summary>SecondStepBy: the workspace asks for a second step and this person hasn't set one up; from then on nothing opens without it.</summary>
 public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
     string WorkspaceName, string AvatarColor, bool ThemeOptOut,
