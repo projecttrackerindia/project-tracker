@@ -8,9 +8,12 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-# Unprivileged nginx (runs as uid 101, listens on 8080). The only writable paths it needs are /tmp
-# and /var/cache/nginx, so it also runs with a read-only root filesystem plus a tmpfs there.
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine3.24@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+# The official nginx, slim: security fixes arrive there first. Made to run as uid 101 on port 8080: everything it writes goes to /tmp,
+# so it also runs with a read-only root filesystem plus a tmpfs there. go-live.sh refuses to release when it has known critical holes.
+FROM nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+RUN sed -i -e '/^user /d' -e 's,^pid .*,pid /tmp/nginx.pid;,' \
+    -e 's,^http {,&\n    client_body_temp_path /tmp/client_temp; proxy_temp_path /tmp/proxy_temp; fastcgi_temp_path /tmp/fastcgi_temp; uwsgi_temp_path /tmp/uwsgi_temp; scgi_temp_path /tmp/scgi_temp;,' /etc/nginx/nginx.conf \
+  && grep -q '^pid /tmp/nginx.pid;' /etc/nginx/nginx.conf && grep -q client_temp /etc/nginx/nginx.conf
 COPY --chown=root:root --chmod=0444 nginx.conf /etc/nginx/conf.d/default.conf
 # No --chmod here: Docker would give the new snippets folder the same mode, and nginx could not open it.
 COPY --chown=root:root security-headers.conf /etc/nginx/snippets/security-headers.conf
