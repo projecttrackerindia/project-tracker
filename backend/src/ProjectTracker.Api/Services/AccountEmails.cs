@@ -50,6 +50,11 @@ public static partial class EmailTemplates
         Facts(("Device", device), ("When", when)) + Paragraph("If this was you, there is nothing to do. If not, sign out that device now and tell your admin.") + Button("See your devices", app + "/settings/devices"),
         "You got this because your account was opened in a browser we haven't seen lately."));
 
+    /// <summary>To the people who run the product, about their own way in.</summary>
+    public static (string Subject, string Html) OwnerNotice(string title, string text, string url) => (title, Shell("Owner console", Yellow, "lock", title, text,
+        Paragraph("If this was you, there is nothing to do. If not, sign out the other devices now and change the password of this mailbox.") + Button("Open the security page", url),
+        "You got this because this address runs Project Tracker. We always send this one."));
+
     public static (string Subject, string Html) ErasureAsked(string name, string workspace, DateOnly answerBy, string app) => ($"{name} asked to be deleted from {workspace}", Shell("Privacy request", Coral, "lock", $"{name} wants their account deleted", $"Please answer by {Long(answerBy)}.",
         Facts(("Person", name), ("Workspace", workspace), ("Answer by", Long(answerBy))) + Paragraph("You see what would go and what stays before you approve. Hand their open tasks to someone else first, if you can.") + Button("Look at the request", app + "/settings/privacy"),
         "You got this because you own this workspace."));

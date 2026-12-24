@@ -181,14 +181,15 @@ export function MoveModal({ t, onClose, onMoved }: { t: Task; onClose: () => voi
   const toast = useToast()
   const [to, setTo] = useState('')
   const options = projectOptions((projects ?? []).filter(p => p.id !== t.projectId && canIn(me, p, 'tasks.create')))
-  const goes = [t.subtasksTotal > 0 && `${t.subtasksTotal} sub-task${t.subtasksTotal === 1 ? '' : 's'}`, t.loggedHours > 0 && `${hrs(t.loggedHours)} of logged time`, t.repeats && 'its repeats'].filter(x => !!x) as string[]
+  const from = projects?.find(p => p.id === t.projectId), stays = from?.visibility === 'Team' && !canIn(me, from, 'projects.edit')
+  const goes = [t.subtasksTotal > 0 && `${t.subtasksTotal} sub-task${t.subtasksTotal === 1 ? '' : 's'}`, !!t.loggedHours && `${hrs(t.loggedHours)} of logged time`, t.repeats && 'its repeats'].filter(x => !!x) as string[]
   return <Modal title="Move to another project" size="small" onClose={onClose} footer={<><button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-    <button type="button" className="btn" disabled={!to || busy} onClick={() => run(async () => {
+    <button type="button" className="btn" disabled={!to || busy || stays} onClick={() => run(async () => {
       const r = await post<{ task: Task; assigneeCleared: boolean }>(`/tasks/${t.id}/move`, { projectId: to }); changed(); onMoved(); onClose()
       toast(`Moved to ${r.task.projectName}. It is ${r.task.key} now.${r.assigneeCleared ? " Someone on it isn't on that team, so it needs a new person." : ''}`)
     })}>Move</button></>}>
-    {projects && !options.length ? <p className="muted flat">There is no other project you can add tasks to.</p> : <Field label="Project">{id => <Select id={id} value={to} placeholder="Pick a project" options={options} onChange={setTo} />}</Field>}
-    <p className="muted flat small">{goes.length ? `This goes along: ${list(goes)}. ` : ''}It gets a new number. Links to it keep working.</p>
+    {stays ? <p className="muted flat">Only its team can see {t.projectName}. Ask the project lead or an admin to move this task.</p> : projects && !options.length ? <p className="muted flat">There is no other project you can add tasks to.</p> : <Field label="Project">{id => <Select id={id} value={to} placeholder="Pick a project" options={options} onChange={setTo} />}</Field>}
+    {!stays && <p className="muted flat small">{goes.length ? `This goes along: ${list(goes)}. ` : ''}It gets a new number. Links to it keep working.</p>}
   </Modal>
 }
 
@@ -248,7 +249,7 @@ export function DeletedModal({ project, onClose }: { project: Project; onClose: 
 export function SubRow({ t, who, due, onDone }: { t: Task; who: ReactNode; due: ReactNode; onDone: (done: boolean) => void }) {
   return <li className={t.status === 'Done' ? 'done' : ''}>
     <input type="checkbox" checked={t.status === 'Done'} disabled={!t.canEdit} aria-label={`Mark ${t.title} done`} onChange={e => onDone(e.target.checked)} />
-    <Link to={`/tasks/${t.id}`}><span>{t.title}</span><small>{t.key}{t.status !== 'ToDo' && t.status !== 'Done' && ` · ${STATUS_LABEL[t.status]}`}{t.loggedHours > 0 && ` · ${hrs(t.loggedHours)}`}</small></Link>
+    <Link to={`/tasks/${t.id}`}><span>{t.title}</span><small>{t.key}{t.status !== 'ToDo' && t.status !== 'Done' && ` · ${STATUS_LABEL[t.status]}`}{!!t.loggedHours && ` · ${hrs(t.loggedHours)}`}</small></Link>
     {due}{who}</li>
 }
 

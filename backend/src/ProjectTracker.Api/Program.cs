@@ -22,6 +22,8 @@ builder.Services.AddSingleton(config.GetSection("Smtp").Get<SmtpOptions>() ?? ne
 builder.Services.AddSingleton(config.GetSection("WhatsApp").Get<WhatsAppOptions>() ?? new WhatsAppOptions());
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<PlatformAdmins>();
+builder.Services.AddScoped<OwnerAuth>();
+builder.Services.AddScoped<CurrentOwner>();
 builder.Services.AddSingleton(config.GetSection("Billing").Get<BillingOptions>() ?? new BillingOptions());
 builder.Services.AddHttpClient<IRazorpay, Razorpay>(c => c.Timeout = TimeSpan.FromSeconds(20));
 builder.Services.AddScoped<BillingService>();
@@ -203,6 +205,15 @@ if (args is ["import-earlier", ..])
     return;
 }
 
+// "owner-key [reset]": prints a one-time key with which the owner's sign-in may add a passkey, then exits. Reset: forgets all passkeys and codes first.
+if (args is ["owner-key", ..])
+{
+    if (args is not (["owner-key"] or ["owner-key", "reset"])) { Console.Error.WriteLine("Say owner-key, or owner-key reset"); Environment.ExitCode = 1; return; }
+    using var scope = app.Services.CreateScope();
+    Console.WriteLine(await scope.ServiceProvider.GetRequiredService<OwnerAuth>().MakeSetupKeyAsync(args.Length == 2, default));
+    return;
+}
+
 // "link-subtasks check|run": after that import, turns "Part of: ..." in the text of a task into a real sub-task, then exits.
 if (args is ["link-subtasks", ..])
 {
@@ -263,6 +274,7 @@ ExtrasEndpoints.Map(app);
 FileEndpoints.Map(app);
 CallEndpoints.Map(app);
 BillingEndpoints.Map(app);
+OwnerEndpoints.Map(app);
 PlatformEndpoints.Map(app);
 AiEndpoints.Map(app);
 EmailEndpoints.Map(app);

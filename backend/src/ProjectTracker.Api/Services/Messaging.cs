@@ -348,6 +348,12 @@ public sealed class Audit(AppDbContext db, TenantContext tenant)
         });
 }
 
+/// <summary>What a notification is about, so it goes when the person can no longer open or decide it.</summary>
+public readonly record struct About(Guid? Project = null, Guid? Task = null, Guid? Chat = null, Guid? Person = null)
+{
+    public static About This(TaskItem t) => new(t.ProjectId, t.Id);
+}
+
 /// <summary>In-app notifications, plus an email for the ones worth it. Respects each person's email choices. Caller saves changes.</summary>
 public sealed class Notifier(AppDbContext db, EmailOutbox outbox, EmailLinks links)
 {
@@ -356,9 +362,10 @@ public sealed class Notifier(AppDbContext db, EmailOutbox outbox, EmailLinks lin
     /// <param name="email">Send the plain email for this kind.</param>
     /// <param name="mail">Or build a richer one; it gets the new notification.</param>
     public async Task NotifyAsync(Guid recipientMemberId, string kind, string title, string body, string link,
-        bool email = false, Func<Notification, Mail>? mail = null, CancellationToken ct = default)
+        bool email = false, Func<Notification, Mail>? mail = null, About about = default, CancellationToken ct = default)
     {
-        var n = new Notification { RecipientMemberId = recipientMemberId, Kind = kind, Title = title, Body = body, Link = link };
+        var n = new Notification { RecipientMemberId = recipientMemberId, Kind = kind, Title = title, Body = body, Link = link,
+            ProjectId = about.Project, TaskId = about.Task, ConversationId = about.Chat, AboutMemberId = about.Person };
         db.Notifications.Add(n);
         if (!email && mail is null) return;
         // Someone who hasn't joined yet (or has left) gets the notice in the app only.

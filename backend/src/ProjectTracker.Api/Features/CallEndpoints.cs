@@ -162,7 +162,7 @@ public sealed class MeetHost(AppDbContext db, IKeyWrapper keys, GoogleMeet meet,
 public static class CallEndpoints
 {
     private static string Who(CurrentMember me) => me.Id.ToString("N");
-    private static string HostWho(CurrentMember me) => "host-" + me.UserId.ToString("N");
+    private static string HostWho(CurrentOwner me) => "host-" + me.UserId.ToString("N");
     /// <summary>A second press within this time joins the call that has just begun, instead of starting another.</summary>
     private static readonly TimeSpan JustStarted = TimeSpan.FromMinutes(2);
     public const string GroupPrefix = "member:";
@@ -171,9 +171,9 @@ public static class CallEndpoints
     public static void MapHost(RouteGroupBuilder g)
     {
         g.MapGet("/meet", async (MeetHost host, CancellationToken ct) => Results.Ok(await host.ViewAsync(ct)));
-        g.MapPost("/meet/start", (CurrentMember me, GoogleMeet meet) =>
+        g.MapPost("/meet/start", (CurrentOwner me, GoogleMeet meet) =>
             meet.Configured ? Results.Ok(new { url = meet.ConsentUrl(HostWho(me)) }) : Results.Problem("The Google client isn't on the server yet.", statusCode: 409)).RequireRateLimiting("heavy");
-        g.MapPost("/meet/connect", async (MeetConnectRequest req, CurrentMember me, AppDbContext db, GoogleMeet meet, MeetHost host, CancellationToken ct) =>
+        g.MapPost("/meet/connect", async (MeetConnectRequest req, CurrentOwner me, AppDbContext db, GoogleMeet meet, MeetHost host, CancellationToken ct) =>
         {
             if (!meet.Configured || !meet.StateIsValid(req.State, HostWho(me))) return Results.Problem("That link has expired. Please connect Google again.", statusCode: 400);
             if (await meet.RefreshTokenForAsync(req.Code, ct) is not { } token) return Results.Problem("Google didn't confirm the connection. Please try again.", statusCode: 400);
@@ -188,7 +188,7 @@ public static class CallEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { url = made?.Url, open = made?.Open ?? false, problem = made is null ? "NotConnected" : made.Problem == MeetProblem.None ? "" : made.Problem.ToString() });
         }).RequireRateLimiting("heavy");
-        g.MapDelete("/meet", async (CurrentMember me, AppDbContext db, MeetHost host, CancellationToken ct) =>
+        g.MapDelete("/meet", async (CurrentOwner me, AppDbContext db, MeetHost host, CancellationToken ct) =>
         {
             await host.DisconnectAsync(ct);
             PlatformEndpoints.Log(db, me, "platform.meet_disconnected", null, "");
@@ -227,8 +227,8 @@ public static class CallEndpoints
         {
             if (await db.MeetConnections.FirstOrDefaultAsync(c => c.MemberId == me.Id, ct) is { } c)
             {
-                // Google revokes everything the account gave this app. Whoever connected the host may have used the same account, and that must keep working.
-                if ((await host.SavedAsync(ct))?.ByUserId != me.UserId) await meet.RevokeAsync(await cipher.DecryptAsync(c.WorkspaceId, c.RefreshTokenCipher, ct), ct);
+                // Google revokes everything the account gave this app. The host may be the same Google account, and we can't tell: then ours is only erased here.
+                if (await host.SavedAsync(ct) is null) await meet.RevokeAsync(await cipher.DecryptAsync(c.WorkspaceId, c.RefreshTokenCipher, ct), ct);
                 db.MeetConnections.Remove(c);
                 audit.Log(me.UserId, "meet.disconnected", "Member", me.Id);
                 await db.SaveChangesAsync(ct);
@@ -273,7 +273,7 @@ public static class CallEndpoints
             var sees = conv.ProjectId is { } cp ? await ProjectAccess.WhoSeesAsync(db, cp, ct) : null;
             var off = conv.Members.Where(m => ChatRules.Level(m, conv, DateTimeOffset.UtcNow) == ChatAlerts.Off).Select(m => m.MemberId).ToHashSet(); // muted: the call is in the chat, and rings nobody
             foreach (var m in conv.Members.Where(m => m.MemberId != me.Id && !off.Contains(m.MemberId) && sees?.Contains(m.MemberId) != false))
-                await notify.NotifyAsync(m.MemberId, "message", $"{author} started a call{where}", "", $"/messages?c={id}", ct: ct);
+                await notify.NotifyAsync(m.MemberId, "message", $"{author} started a call{where}", "", $"/messages?c={id}", about: new(Chat: id), ct: ct);
             await db.SaveChangesAsync(ct);
             var dto = (await PeopleEndpoints.ToDtos([msg], db, cipher, ct))[0];
             await hub.Clients.Group(id.ToString()).SendAsync("message", dto, ct);

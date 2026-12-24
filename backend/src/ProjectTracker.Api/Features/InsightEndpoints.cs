@@ -51,7 +51,7 @@ public static class InsightEndpoints
             // The page shows the few that need a look, and the count says how many there are. What ends soonest comes first, finished projects last.
             var active = db.Projects.Where(p => p.ArchivedAt == null);
             var projectCount = await active.CountAsync(ct);
-            var projects = (await WorkEndpoints.ProjectDtosAsync(db, active.OrderBy(p => p.EndDate < today && db.Tasks.Any(t => t.ProjectId == p.Id) && !db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done))
+            var projects = (await WorkEndpoints.ProjectDtosAsync(db, me, active.OrderBy(p => p.EndDate < today && db.Tasks.Any(t => t.ProjectId == p.Id) && !db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done))
                 .ThenBy(p => p.EndDate).ThenBy(p => p.Name).Take(50), today, ct));
             // Late the way a project's own page says it: the finish date has passed and the work isn't all done.
             var lateProjectCount = await active.CountAsync(p => p.EndDate < today && (!db.Tasks.Any(t => t.ProjectId == p.Id) || db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done)), ct);
@@ -129,7 +129,7 @@ public static class InsightEndpoints
             var doneWeek = await db.Tasks.AsNoTracking().Where(t => t.AssigneeMemberId == me.Id && t.CompletedAt >= from).ToListAsync(ct);
             var onTime = doneWeek.Count == 0 ? 100 : (int)Math.Round(100.0 * doneWeek.Count(t => t.DueDate is null || WorkCalendar.LocalDate(ws, t.CompletedAt!.Value) <= t.DueDate) / doneWeek.Count);
             var sheet = await db.Timesheets.AsNoTracking().FirstOrDefaultAsync(s => s.MemberId == me.Id && s.WeekStart == weekStart, ct);
-            var forYou = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id && n.ReadAt == null && (n.Kind == "mention" || n.Kind == "comment" || n.Kind == "message")).StillVisible(db, me.Id)
+            var forYou = await (await Viewer.NoticesAsync(db, me, ct)).Where(n => n.ReadAt == null && (n.Kind == "mention" || n.Kind == "comment" || n.Kind == "message"))
                 .OrderByDescending(n => n.CreatedAt).Take(5).ToListAsync(ct);
             var greeting = WorkCalendar.LocalNow(ws, clock).Hour switch { < 12 => "Morning", < 17 => "Afternoon", _ => "Evening" };
             return Results.Ok(new
@@ -207,7 +207,7 @@ public static class InsightEndpoints
                 // Never the secret or the codes: this file may end up anywhere.
                 secondStep = await db.SecondSteps.AsNoTracking().Where(s => s.UserId == me.UserId && s.ConfirmedAt != null).Select(s => new { on = true, since = s.ConfirmedAt, recoveryCodesLeft = db.RecoveryCodes.Count(c => c.UserId == me.UserId && c.UsedAt == null) }).FirstOrDefaultAsync(ct),
                 knownBrowsers = await db.KnownBrowsers.AsNoTracking().Where(b => b.UserId == me.UserId).Select(b => new { b.CreatedAt, b.LastUsedAt }).ToListAsync(ct),
-                notifications = await db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == me.Id).StillVisible(db, me.Id).ToListAsync(ct),
+                notifications = await (await Viewer.NoticesAsync(db, me, ct)).ToListAsync(ct),
                 assistantUse = await db.AiUsage.AsNoTracking().Where(u => u.MemberId == me.Id).OrderBy(u => u.Day).Select(u => new { u.Day, u.Requests }).ToListAsync(ct),
                 consents = await db.ConsentRecords.AsNoTracking().Where(c => c.UserId == me.UserId).ToListAsync(ct),
                 activity = await db.AuditLogs.AsNoTracking().Where(a => a.ActorUserId == me.UserId && a.WorkspaceId == me.WorkspaceId).OrderByDescending(a => a.CreatedAt).Take(500).ToListAsync(ct),
@@ -223,7 +223,7 @@ public static class InsightEndpoints
             var names = await db.Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, ct);
             return Results.Ok(rows.Select(r => new
             {
-                r.Id, r.Action, at = r.CreatedAt, detail = r.Details, r.TargetType,
+                r.Id, r.Action, at = r.CreatedAt, detail = r.Action == "platform.workspace_paused" ? "" : r.Details, r.TargetType, // why we paused it is a note to ourselves
                 actorName = r.ActorUserId is { } a ? names.GetValueOrDefault(a) : "System",
             }));
         });

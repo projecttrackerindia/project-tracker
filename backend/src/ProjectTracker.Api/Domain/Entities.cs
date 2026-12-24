@@ -127,6 +127,11 @@ public class Member : ITenantOwned
     public Guid? InvitedByMemberId { get; set; }
     public DateTimeOffset? InviteRemindedAt { get; set; }
     /// <summary>Doesn't tell others when they have read a message, and isn't told by others either.</summary>
+    /// <summary>Invited here and not joined since: the name on the account comes from elsewhere, so only the address is shown. No effect once active.</summary>
+    public bool NameHidden { get; set; }
+    public const string NotJoined = "Invited person";
+    /// <summary>Needs User.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped, System.Text.Json.Serialization.JsonIgnore] public string ShownName => User is null ? "" : NameHidden && Status != MemberStatus.Active ? User.Email : User.Name;
     public bool ReceiptsOff { get; set; }
     /// <summary>For the signed-in person only: managers who are away today and named them as backup approver.</summary>
     [System.ComponentModel.DataAnnotations.Schema.NotMapped, System.Text.Json.Serialization.JsonIgnore] public List<Guid> StandsInFor { get; set; } = [];
@@ -298,6 +303,8 @@ public class Conversation : ITenantOwned
     public string Title { get; set; } = "";
     /// <summary>Who made a group. Empty for project and direct chats, and for groups from the earlier product.</summary>
     public Guid? CreatedByMemberId { get; set; }
+    /// <summary>Direct chats: the other person, once they have left the workspace and with it the chat.</summary>
+    public Guid? LeftMemberId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<ConversationMember> Members { get; set; } = [];
     /// <summary>A chat people made themselves. A project's chat follows the project's team instead.</summary>
@@ -422,6 +429,12 @@ public class Notification : ITenantOwned
     public required string Title { get; set; }
     public string Body { get; set; } = "";
     public string Link { get; set; } = "";
+    // What it is about: decides whether it may still be shown (Viewer.NoticesAsync). Follows a task that moves to another project.
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? ProjectId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? TaskId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? ConversationId { get; set; }
+    /// <summary>Whose hours or time off, for the kinds that ask for a decision.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? AboutMemberId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ReadAt { get; set; }
 }

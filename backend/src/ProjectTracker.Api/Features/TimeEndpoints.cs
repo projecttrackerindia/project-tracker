@@ -263,7 +263,6 @@ public static class TimeEndpoints
             var approver = await router.ApproverForAsync(me.Member!, ws, ct);
             sheet.ReviewerMemberId = approver.Id;
             sheet.SubmittedAt = DateTimeOffset.UtcNow;
-            var minutes = await db.TimeEntries.Where(e => e.MemberId == me.Id && e.Date >= start && e.Date <= start.AddDays(6)).SumAsync(e => e.Minutes, ct);
             var name = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
             if (approver.Id == me.Id)
             {
@@ -272,8 +271,8 @@ public static class TimeEndpoints
             else
             {
                 sheet.Status = TimesheetStatus.Submitted;
-                await notify.NotifyAsync(approver.Id, "approve-timesheet", $"{name} sent their timesheet: {minutes / 60m:0.##} hours",
-                    $"Week of {start:d MMM}", $"/time/review/{sheet.Id}", email: true, ct: ct);
+                await notify.NotifyAsync(approver.Id, "approve-timesheet", $"{name} sent their timesheet",
+                    $"Week of {start:d MMM}", $"/time/review/{sheet.Id}", email: true, about: new(Person: me.Id), ct: ct);
             }
             audit.Log(me.UserId, "timesheet.submitted", "Timesheet", sheet.Id);
             await db.SaveChangesAsync(ct);

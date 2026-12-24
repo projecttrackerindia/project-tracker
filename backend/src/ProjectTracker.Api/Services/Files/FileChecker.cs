@@ -119,7 +119,8 @@ public sealed class FileChecker(IServiceScopeFactory scopes, IFileInspector insp
             // What was wrong, never the name or the content.
             sp.GetRequiredService<Audit>().Log(await db.Members.Where(m => m.Id == a.UploaderMemberId).Select(m => (Guid?)m.UserId).FirstOrDefaultAsync(ct), "file.blocked", "File", a.Id, $"{Fit(said.Code, 60)}{(said.RealType.Length > 0 ? $", {Fit(said.RealType, 100)}" : "")}, {a.Size / 1024} KB");
             var link = a.TaskId is { } t ? $"/tasks/{t}" : $"/messages?c={a.ConversationId}";
-            await sp.GetRequiredService<Notifier>().NotifyAsync(a.UploaderMemberId, "file", "A file you sent was blocked", said.Message, link, ct: ct);
+            await sp.GetRequiredService<Notifier>().NotifyAsync(a.UploaderMemberId, "file", "A file you sent was blocked", said.Message, link,
+                about: a.TaskId is { } on ? new(await db.Tasks.Where(x => x.Id == on).Select(x => (Guid?)x.ProjectId).FirstOrDefaultAsync(ct), on) : new(Chat: a.ConversationId), ct: ct);
             await db.SaveChangesAsync(ct);
         }
         if (!first && state == was) return;

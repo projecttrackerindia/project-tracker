@@ -116,6 +116,7 @@ export function Timeline({ p }: { p: Project }) {
   )
 }
 export function Hours({ p }: { p: Project }) {
+  if (p.loggedHours === null) return null
   const part = p.hoursBudget ? Math.min(100, (p.loggedHours / p.hoursBudget) * 100) : 0
   return (
     <div className="tline">
@@ -141,7 +142,7 @@ export function ProjectStrip({ project: p }: { project?: Project }) {
     <section className="strip" aria-label="Project summary">
       <div><span className="strip-label">Health</span><span className="strip-line"><Pill tone={health.tone === 'sand' ? 'outline' : health.tone}>{health.text}</Pill><span className="small">{p.openTasks} open · {p.doneTasks} done</span></span></div>
       <div><span className="strip-label">Dates and work</span><Timeline p={p} /></div>
-      {(p.loggedHours > 0 || !!p.hoursBudget) && <div><span className="strip-label">Hours</span><Hours p={p} /></div>}
+      {p.loggedHours !== null && (p.loggedHours > 0 || !!p.hoursBudget) && <div><span className="strip-label">Hours</span><Hours p={p} /></div>}
       <div><span className="strip-label">Team{byId(p.leadMemberId) && ` · led by ${byId(p.leadMemberId)!.name}`}</span><Team p={p} max={6} /></div>
     </section>
   )
@@ -339,7 +340,7 @@ function Row({ t, twice, can, people, who, showProject, fresh, picked, labels, o
       {picked.on ? <input type="checkbox" className="pick-box" aria-label={`Select ${t.title}`} checked={on} onChange={e => picked.pick(t.id, e.target.checked, !!(e.nativeEvent as MouseEvent).shiftKey)} />
         : <input type="checkbox" aria-label={`Mark ${t.title} done`} checked={t.status === 'Done'} disabled={!can} onChange={e => onStatus(e.target.checked ? 'Done' : 'ToDo')} />}
       <Link to={`/tasks/${t.id}`} className="tl-title"><span title={t.title}><TaskName t={t} twice={twice} /></span>
-        <small>{t.parentTitle && <span className="part-of" title={`Part of ${t.parentTitle}`}><Icon name="under" size={13} />{t.parentTitle}</span>}{showProject && <Dot color={t.projectColor} />}{t.key}{showProject && !twice?.has(t.title) && <> · {t.projectName}</>}{t.loggedHours > 0 && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}{t.subtasksTotal > 0 && ` · ${t.subtasksDone} of ${t.subtasksTotal} sub-tasks`}{t.repeats && <span className="sign" title="Repeats"><Icon name="repeat" size={13} /></span>}{labels}</small></Link>
+        <small>{t.parentTitle && <span className="part-of" title={`Part of ${t.parentTitle}`}><Icon name="under" size={13} />{t.parentTitle}</span>}{showProject && <Dot color={t.projectColor} />}{t.key}{showProject && !twice?.has(t.title) && <> · {t.projectName}</>}{!!t.loggedHours && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}{t.subtasksTotal > 0 && ` · ${t.subtasksDone} of ${t.subtasksTotal} sub-tasks`}{t.repeats && <span className="sign" title="Repeats"><Icon name="repeat" size={13} /></span>}{labels}</small></Link>
       <div className="tl-meta">
         <span className="tl-check">{t.checklistTotal > 0 && <span title={`${t.checklistDone} of ${t.checklistTotal} steps done`}><Icon name="check" size={14} />{t.checklistDone}/{t.checklistTotal}</span>}</span>
         <span className="tl-pri">{t.priority === 'High' ? <Pill tone="outline">High</Pill> : t.priority === 'Low' ? <span className="small muted">Low</span> : null}</span>

@@ -191,7 +191,7 @@ public class CsvTests
             ["19-leave-request"] = ("", EmailTemplates.Notification("approve-leave", "Karan Mehta asked for time off", "Mon 4 Jan \u2013 Wed 6 Jan", app + "/leave")),
             ["20-leave-approved"] = ("", EmailTemplates.Notification("leave-approved", "Your time off on 4 Jan is approved", "Mon 4 Jan", app + "/leave")),
             ["21-leave-declined"] = ("", EmailTemplates.Notification("leave-declined", "Your time off on 4 Jan was declined", "Mon 4 Jan. There is a note for you in the app.", app + "/leave")),
-            ["22-timesheet-to-approve"] = ("", EmailTemplates.Notification("approve-timesheet", "Karan Mehta sent their timesheet: 38.5 hours", "Week of 21 Dec", app + "/time")),
+            ["22-timesheet-to-approve"] = ("", EmailTemplates.Notification("approve-timesheet", "Karan Mehta sent their timesheet", "Week of 21 Dec", app + "/time")),
             ["23-timesheet-approved"] = ("", EmailTemplates.Notification("timesheet-approved", "Your timesheet for 21 Dec is approved", "21 Dec to 27 Dec", app + "/my-work")),
             ["24-timesheet-returned"] = ("", EmailTemplates.Notification("timesheet-returned", "Your timesheet for 21 Dec was sent back", "Read the note in the app, fix your week and send it again.", app + "/my-work")),
             ["25-timesheet-reminder"] = ("", EmailTemplates.Notification("timesheet-reminder", "Your timesheet is due at 4:00 PM", "Check your week and send it.", app + "/my-work")),

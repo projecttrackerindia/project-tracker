@@ -392,7 +392,7 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
         Assert.DoesNotContain("PRIVATE", JsonSerializer.Serialize(rows) + JsonSerializer.Serialize(await Db(db => db.AuditLogs.ToListAsync())));
 
         // The budget covers every workspace. Free ones pause at half of it.
-        var (boss, _) = await SignInAsync("boss@pt.in", "Boss", "HQ", small);
+        var boss = await OwnerSignIn.InAsync(small, "boss@pt.in");
         var tight = Server(("Ai:MonthlyBudgetUsd", "0.02"), ("Ai:PaidWorkspaceShare", "1"));
         var (o2, _) = await SignInAsync("o@acme.in", "Ananya", null, tight);
         await Refused(await Ask(o2), HttpStatusCode.Conflict, "AI_PAUSED");
@@ -436,7 +436,7 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
     public async Task Owner_panel_shows_numbers_never_words_and_can_switch_it_off()
     {
         var t = await TeamAsync();
-        var (boss, _) = await SignInAsync("boss@pt.in", "Boss", "HQ");
+        var boss = await OwnerSignIn.InAsync(factory, "boss@pt.in");
         ai.Script.Enqueue(_ => FakeAi.Text("PRIVATEANSWER"));
         await Ok(await t.dev.PostAsJsonAsync("/api/ai/ask", new { question = "PRIVATEQUESTION" }));
         var o = await Ok(await boss.GetAsync("/api/platform/overview"));

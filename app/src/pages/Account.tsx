@@ -150,7 +150,8 @@ export function FormerPeople({ onDone }: { onDone: () => void }) {
   if (!data?.length) return null
   return <Section title="Left the team" white>
     {data.length > 5 && <SearchBox label="Search people who left" placeholder="Search by name or email" value={q} onChange={setQ} />}
-    <ul className="s-lines">{some.map(m => <li key={m.id}><PersonCell name={m.name} color={m.avatarColor} sub={m.title ? `${m.title} · ${m.email}` : m.email} /><span className="ac-end"><button className="btn small ghost" disabled={busy} aria-label={`Bring back ${m.name}`} onClick={() => run(async () => { await post(`/members/${m.id}/restore`); reload(); onDone() }, `${firstName(m.name)} gets an invitation by email.`)}>Bring back</button></span></li>)}</ul>{more}
+    <ul className="s-lines">{some.map(m => <li key={m.id}><PersonCell name={m.name} color={m.avatarColor} sub={[m.title, m.name !== m.email && m.email].filter(Boolean).join(' · ')} /><span className="ac-end"><button className="btn small ghost" disabled={busy} aria-label={`Bring back ${m.name}`} onClick={() => run(async () => { await post(`/members/${m.id}/restore`); reload(); onDone() }, `${firstName(m.name)} gets an invitation by email.`)}>Bring back</button></span></li>)}</ul>{more}
+    <p className="small muted s-flat">Someone you bring back starts without projects and chats, so add them again. Their tasks and hours are still theirs.</p>
   </Section>
 }
 

@@ -48,6 +48,7 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         return report with { Summary = Summarize(report, lateProjects) };
     }
 
+    private const string MissingSuffix = " sent yet.";
     public const string OvertimeSuffix = " worked more than the overtime line.";
 
     /// <summary>
@@ -58,11 +59,16 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
     {
         if (r.People.All(p => visible.Contains(p.MemberId))) return r;
         var people = r.People.Where(p => visible.Contains(p.MemberId)).ToList();
-        var summary = r.Summary.Where(l => !l.EndsWith(OvertimeSuffix)).ToList();
+        var summary = r.Summary.Where(l => !l.EndsWith(OvertimeSuffix) && !l.EndsWith(MissingSuffix)).ToList();
         var over = people.Where(p => p.Overtime).ToList();
         if (over.Count > 0) summary.Insert(Math.Min(2, summary.Count), OvertimeLine(over));
+        // Someone who sees only themselves isn't told how others are doing.
+        if (people.Count > 1 && MissingLine(people) is { } missing) summary.Add(missing);
         return r with { People = people, Hours = people.Sum(p => p.Hours), Capacity = people.Sum(p => p.Expected), Summary = summary };
     }
+
+    private static string? MissingLine(IReadOnlyCollection<PersonWeek> people) =>
+        people.Count(p => p.Timesheet is "Draft" or "Returned") is > 0 and var n ? $"{n} timesheet{(n == 1 ? " isn't" : "s aren't")}{MissingSuffix}" : null;
 
     private static string OvertimeLine(IReadOnlyCollection<PersonWeek> over) =>
         string.Join(", ", over.Take(5).Select(p => $"{p.Name.Split(' ')[0]} ({p.Hours:0.##}h)")) + (over.Count > 5 ? $" and {over.Count - 5} more" : "") + OvertimeSuffix;
@@ -76,8 +82,7 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         if (lateProjects.Count > 0) lines.Add($"{(lateProjects.Count > 2 ? $"{lateProjects[0]}, {lateProjects[1]} and {lateProjects.Count - 2} more" : string.Join(" and ", lateProjects))} {(lateProjects.Count == 1 ? "is" : "are")} past the end date.");
         var over = r.People.Where(p => p.Overtime).ToList();
         if (over.Count > 0) lines.Add(OvertimeLine(over));
-        var missing = r.People.Count(p => p.Timesheet is "Draft" or "Returned");
-        if (missing > 0) lines.Add($"{missing} timesheet{(missing == 1 ? " isn't" : "s aren't")} sent yet.");
+        if (MissingLine(r.People) is { } missing) lines.Add(missing);
         return lines;
     }
 
@@ -302,6 +307,7 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         n += await db.RefreshTokens.IgnoreQueryFilters().Where(t => t.ExpiresAt < now.AddDays(-7) || (t.RevokedAt != null && t.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
         var over = DateTimeOffset.UtcNow.AddDays(-7); // sign-ins go by the server's own clock everywhere, like the tokens they give out
         n += await db.SignInSessions.Where(s => s.EndsAt < over || s.RevokedAt < over).ExecuteDeleteAsync(ct);
+        n += await db.Set<OwnerSession>().Where(x => x.ExpiresAt < over || x.RevokedAt < over).ExecuteDeleteAsync(ct);
         n += await db.SignInTickets.Where(t => t.ExpiresAt < now).ExecuteDeleteAsync(ct);
         n += await db.KnownBrowsers.Where(b => b.LastUsedAt < now.AddDays(-365)).ExecuteDeleteAsync(ct);
         n += await db.SecondSteps.Where(s => s.ConfirmedAt == null && s.CreatedAt < now.AddDays(-1)).ExecuteDeleteAsync(ct); // begun and never finished

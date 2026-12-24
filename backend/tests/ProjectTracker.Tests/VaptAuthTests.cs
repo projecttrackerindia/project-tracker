@@ -281,8 +281,8 @@ public sealed class VaptAuthTests(ApiFactory factory, ITestOutputHelper log) : I
     public async Task Hole_The_owners_panel_needs_more_than_a_code_from_the_inbox()
     {
         await using var app = WithOwner();
-        var boss = await SignInAsync(PlatformOwner, "Owner", "Platform", app);
-        Assert.NotEqual(HttpStatusCode.OK, (await boss.Client.GetAsync("/api/platform/users")).StatusCode);
+        var boss = await OwnerSignIn.CodeAsync(app, PlatformOwner);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await boss.GetAsync("/api/platform/users")).StatusCode);
     }
 
     [Theory]

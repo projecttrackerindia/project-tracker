@@ -60,12 +60,16 @@ public static class AuthEndpoints
             return letters ? Results.Accepted(value: new { letters }) : Results.Accepted();
         }).RequireRateLimiting("auth");
 
-        g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, TokenService tokens, AppDbContext db, PlatformAdmins platform, SecondSteps second, Entrance entrance, CancellationToken ct) =>
+        g.MapPost("/verify", async (VerifyRequest req, HttpContext http, LoginCodeService codes, TokenService tokens, AppDbContext db, PlatformAdmins platform, OwnerAuth owners, SecondSteps second, Entrance entrance, CancellationToken ct) =>
         {
             if ((Names.Refuse(req.Name, "name") ?? Names.Refuse(req.WorkspaceName, "workspaceName")) is { } badName) return badName; // before the code is used up
             var email = LoginCodeService.Normalize(req.Email ?? "");
             if (!Validation.IsEmail(email) || tokens.BrowserOf(http) is not { } browser || !await codes.VerifyAsync(email, req.Code ?? "", ct, browser: browser)) return WrongCode();
-            if (platform.Has(email)) return Results.Problem("This address belongs to the people who run Project Tracker. It has a sign-in of its own.", statusCode: 403, title: "OWNER_ACCOUNT");
+            if (platform.Has(email))
+            {
+                await owners.BeginAsync(http, email, ct);
+                return Results.Problem("Next, confirm with your passkey.", statusCode: 403, title: "OWNER_ACCOUNT");
+            }
             var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email, ct);
             if (user is not null && await second.OnAsync(user.Id, ct))
                 return Results.Ok(new NextStepResponse(await Tickets.IssueAsync(db, user.Id, browser, TicketStage.SecondStep, null, ct), true, []));

@@ -403,12 +403,12 @@ public sealed class AccountTests(ApiFactory baseFactory) : IClassFixture<ApiFact
     [Fact]
     public async Task Support_opening_a_closed_workspace_also_stops_its_deletion_and_answers_late_requests()
     {
-        var owner = await SignIn("o@acme.in", "Omar Owner", "Acme"); var dev = await Join(owner, "d@acme.in", "Dev Worker"); var boss = await SignIn("boss@pt.in", "Boss", "Product");
+        var owner = await SignIn("o@acme.in", "Omar Owner", "Acme"); var dev = await Join(owner, "d@acme.in", "Dev Worker"); var key = new SoftKey(); var boss = await OwnerSignIn.InAsync(factory, "boss@pt.in", key);
         await Is(202, dev.Http.PostAsync("/api/me/delete-request", null));
-        var r = (await Json(await boss.Http.GetAsync("/api/platform/privacy-requests"))).EnumerateArray().Single().GetProperty("id").GetGuid();
-        await Is(409, boss.Http.PostAsync($"/api/platform/privacy-requests/{r}/approve", null)); clock.Ahead = TimeSpan.FromDays(24); await Is(204, boss.Http.PostAsync($"/api/platform/privacy-requests/{r}/approve", null));
+        var r = (await Json(await boss.GetAsync("/api/platform/privacy-requests"))).EnumerateArray().Single().GetProperty("id").GetGuid();
+        await Is(409, boss.PostAsync($"/api/platform/privacy-requests/{r}/approve", null)); clock.Ahead = TimeSpan.FromDays(24); boss = await OwnerSignIn.InAsync(factory, "boss@pt.in", key); await Is(204, boss.PostAsync($"/api/platform/privacy-requests/{r}/approve", null));
         await Json(await owner.Http.PostAsJsonAsync("/api/workspace/close", new { name = "Acme", code = await Confirm(owner, "close") }));
-        await Is(204, boss.Http.PostAsync($"/api/platform/workspaces/{owner.Workspace}/reactivate", null)); clock.Ahead = TimeSpan.FromDays(99); await Daily();
+        await Is(204, boss.PostAsync($"/api/platform/workspaces/{owner.Workspace}/reactivate", null)); clock.Ahead = TimeSpan.FromDays(99); await Daily();
         Assert.True(await Read(owner.Workspace, db => db.Workspaces.AnyAsync(w => w.Id == owner.Workspace))); Assert.Equal(1, await Read(owner.Workspace, db => db.OutboxEmails.CountAsync(e => e.To == "d@acme.in" && e.Subject == "Your account is deleted")));
     }
 

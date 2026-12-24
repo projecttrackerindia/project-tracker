@@ -151,7 +151,7 @@ public sealed class EverydayGapsTests(ApiFactory factory) : IClassFixture<ApiFac
 
         await Ok(team.Dev.PostAsJsonAsync("/api/leave", new { type = "WorkFromHome", startDate = "2027-03-01", endDate = "2027-03-01" }));
         await Ok(team.Dev.PostAsJsonAsync("/api/leave", new { type = "HalfDay", startDate = "2027-03-02", endDate = "2027-03-02" }));
-        Assert.Equal(["Bala Iyer asked for a half day", "Bala Iyer asked to work from home"], (await Notes(team.LeadId, "approve-leave")).Select(n => n.Title).Order());
+        Assert.Equal(["Bala Iyer asked for time off", "Bala Iyer asked for time off"], (await Notes(team.LeadId, "approve-leave")).Select(n => n.Title).Order());
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public sealed class EverydayGapsTests(ApiFactory factory) : IClassFixture<ApiFac
         Assert.Contains(">7.25h<", (await Ok(team.Owner.GetAsync("/api/reports/weekly"))).GetProperty("html").GetString());
         await Ok(team.Dev.PostAsJsonAsync("/api/timesheets/submit", new { weekStart = Week }));
         Assert.Equal(7.25m, (await Ok(team.Lead.GetAsync("/api/timesheets/review")))[0].GetProperty("hours").GetDecimal());
-        Assert.EndsWith(": 7.25 hours", Assert.Single(await Notes(team.LeadId, "approve-timesheet")).Title);
+        Assert.EndsWith(" sent their timesheet", Assert.Single(await Notes(team.LeadId, "approve-timesheet")).Title);
     }
 
     [Fact]

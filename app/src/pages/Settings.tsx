@@ -157,7 +157,7 @@ function WorkspaceSection() {
       <SetRow label="Programs and scripts" hint={PROGRAMS.find(p => p.value === (f.programFiles ?? 'NotAllowed'))!.about}>{id => <Select id={id} value={f.programFiles ?? 'NotAllowed'} onChange={v => set({ programFiles: v as WorkspaceSettings['programFiles'] })} options={PROGRAMS} />}</SetRow>
     </div>
       <p className="small muted s-flat">Every file is checked before anyone else can open it, and dangerous ones are erased. Source code can always be shared.</p>
-      {space && <SpaceUsed used={space.used} quota={space.quota} />}</Section>
+      {space?.used != null && space.quota != null && <SpaceUsed used={space.used} quota={space.quota} />}</Section>
     <Section title="Festival themes" white><div className="set-rows">
       <SwitchRow title="Show festival themes" desc="The header changes on Diwali, Onam, Pongal and more, based on each office's state. Status colours never change." checked={f.festivalThemesEnabled} onChange={v => set({ festivalThemesEnabled: v })} />
       <SwitchRow title="Let people turn themes off for themselves" checked={f.allowThemeOptOut} onChange={v => set({ allowThemeOptOut: v })} />
@@ -244,7 +244,7 @@ function TeamSection() {
       {shown.length === 0 ? <Empty title={show === 'invited' && !s ? 'No one is waiting to join' : 'Nobody matches'} action={<button className="btn ghost small" onClick={() => { if (q) setQ(''); else setShow('') }}>{q ? 'Clear search' : 'Show everyone'}</button>} /> :
         <Table label="People" cols={[{ label: 'Person', width: '32%' }, { label: 'Role', width: '17%' }, { label: 'Reports to', width: '18%' }, { label: 'Team', width: '13%' }, { label: 'Hours a week', width: '11%', num: true }, { label: '', width: '110px' }]}
           rows={some.map(m => ({ key: m.id, cells: [
-            <PersonCell name={m.name} color={m.avatarColor} sub={m.title ? `${m.title} · ${m.email}` : m.email} tag={m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}><Link to={`/tasks?assignee=${m.id}`} title={`${m.name}'s tasks`} className="s-cut">{m.name}</Link></PersonCell>,
+            <PersonCell name={m.name} color={m.avatarColor} sub={[m.title, m.name !== m.email && m.email].filter(Boolean).join(' · ')} tag={m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}><Link to={`/tasks?assignee=${m.id}`} title={`${m.name}'s tasks`} className="s-cut">{m.name}</Link></PersonCell>,
             admin && m.role !== 'Owner' && !above(m.role, me?.role) ? <Select small label={`Role of ${m.name}`} value={m.role} disabled={busy || m.id === me?.memberId} onChange={r => setRole(m, r)} options={roleOptions(me?.role)} className="fit" /> : m.role,
             byId(m.reportsToMemberId) ? <Link className="s-quiet s-cut" to={`/org?person=${m.reportsToMemberId}`}>{byId(m.reportsToMemberId)!.name}</Link> : <span className="muted">No one</span>,
             teamName(m) ?? <span className="muted">None</span>, m.weeklyHours,
@@ -287,7 +287,7 @@ function InviteModal({ teams, offices, onClose, onDone }: { teams: Team[]; offic
   const { me } = useAuth()
   const [emails, setEmails] = useState<string[]>([])
   const [text, setText] = useState('')
-  const [v, setV] = useState({ role: 'Member', manager: me?.memberId ?? '', team: '', office: '', hours: '40' })
+  const [v, setV] = useState({ role: 'Member', manager: isAdmin(me) ? me?.memberId ?? '' : '', team: '', office: '', hours: '40' })
   const { run, busy } = useAction()
   const toast = useToast()
   const known = useMemo(() => new Set(members.map(m => m.email.toLowerCase())), [members])
@@ -305,7 +305,7 @@ function InviteModal({ teams, offices, onClose, onDone }: { teams: Team[]; offic
       <Field label="Emails" error={problem || undefined} hint={already ? `${already === 1 ? 'One is' : `${already} are`} already here and will be skipped.` : 'Paste a whole list if you like. Separate with commas or new lines.'}>{id => <EmailsInput id={id} value={emails} onChange={setEmails} text={text} setText={setText} known={known} />}</Field>
       <div className="form-grid two">
         <Field label="Role">{id => <Select id={id} value={v.role} onChange={role => setV({ ...v, role })} options={roleOptions(me?.role)} />}</Field>
-        <Field label="Reports to">{id => <Select id={id} value={v.manager} onChange={manager => setV({ ...v, manager })} options={peopleOptions(members, 'No one')} />}</Field>
+        <Field label="Reports to">{id => <Select id={id} value={v.manager} onChange={manager => setV({ ...v, manager })} options={peopleOptions(isAdmin(me) ? members : members.filter(m => m.id !== me?.memberId), 'No one')} />}</Field>
         <Field label="Team">{id => <Select id={id} value={v.team} onChange={team => setV({ ...v, team })} options={teamOptions(teams, 'None')} />}</Field>
         <Field label="Office">{id => <Select id={id} value={v.office} onChange={office => setV({ ...v, office })} options={officeOptions(offices, 'None')} />}</Field>
         <Field label="Hours a week">{id => <NumberField id={id} value={v.hours} onChange={hours => setV({ ...v, hours })} max={80} />}</Field>
@@ -333,8 +333,8 @@ function EditMemberModal({ member, teams, offices, onClose, onDone, onRemove }: 
       <div className="form-grid two">
         <Field label="Job title">{id => <input id={id} className="input" value={v.title} onChange={e => setV({ ...v, title: e.target.value })} maxLength={80} placeholder="e.g. Designer" />}</Field>
         <Field label="Role">{id => <Select id={id} value={v.role} disabled={owner} onChange={role => setV({ ...v, role: role as Role })} options={owner ? [{ value: 'Owner', label: 'Owner' }] : roleOptions(me?.role)} />}</Field>
-        <Field label="Reports to" hint="Their timesheets and leave go to this person.">{id => <Select id={id} value={v.reportsTo} onChange={reportsTo => setV({ ...v, reportsTo })} options={managerOptions(members, member)} />}</Field>
-        <Field label="Backup approver" hint="Approves for their team while they are away.">{id => <Select id={id} value={v.backup} onChange={backup => setV({ ...v, backup })} options={peopleOptions(members.filter(m => m.id !== member.id), 'None')} />}</Field>
+        <Field label="Reports to" hint="Their timesheets and leave go to this person.">{id => <Select id={id} value={v.reportsTo} onChange={reportsTo => setV({ ...v, reportsTo })} options={managerOptions(isAdmin(me) ? members : members.filter(m => m.id !== me?.memberId || m.id === member.reportsToMemberId), member)} />}</Field>
+        <Field label="Backup approver" hint="Approves for their team while they are away.">{id => <Select id={id} value={v.backup} onChange={backup => setV({ ...v, backup })} options={peopleOptions(members.filter(m => m.id !== member.id && (isAdmin(me) || m.id !== me?.memberId || m.id === member.backupApproverMemberId)), 'None')} />}</Field>
         <Field label="Team">{id => <Select id={id} value={v.team} onChange={team => setV({ ...v, team })} options={teamOptions(teams, 'None')} />}</Field>
         <Field label="Office" hint="Decides local holidays and festivals.">{id => <Select id={id} value={v.office} onChange={office => setV({ ...v, office })} options={officeOptions(offices, 'None')} />}</Field>
         <Field label="Hours a week" hint="Part-time? Lower this and their target follows.">{id => <NumberField id={id} value={v.hours} onChange={hours => setV({ ...v, hours })} max={80} />}</Field>

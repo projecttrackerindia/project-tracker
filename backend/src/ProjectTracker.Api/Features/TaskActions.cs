@@ -28,6 +28,9 @@ public static class TaskActions
     {
         if (!WorkEndpoints.CanEdit(me, t, t.Project!)) return (new(403, "Only the assignee, the creator, the project lead or a lead can move this task."), [], false);
         if (t.ProjectId == to.Id) return (new(409, $"It is already in {to.Name}."), [], false);
+        // Out of a team-only project means that others can read it, with its comments and files: for whoever runs the project.
+        if (t.Project!.Visibility == ProjectVisibility.Team && !me.CanIn(t.Project.LeadMemberId, Perm.EditProjects))
+            return (new(403, "Only its team can see this project. Ask the project lead or an admin to move the task.", "NOT_ALLOWED"), [], false);
         if (!me.CanIn(to.LeadMemberId, Perm.CreateTasks)) return (No.Role(Perm.CreateTasks), [], false);
         var all = new List<TaskItem> { t }; var cleared = false;
         all.AddRange(await db.Tasks.Where(x => x.ParentTaskId == t.Id).OrderBy(x => x.Number).ToListAsync(ct));
@@ -42,8 +45,12 @@ public static class TaskActions
         return (null, all, cleared);
     }
 
-    private static Task MoveHoursAsync(AppDbContext db, IReadOnlyCollection<Guid> tasks, Guid to, CancellationToken ct) =>
-        db.TimeEntries.Where(e => e.TaskId != null && tasks.Contains(e.TaskId.Value)).ExecuteUpdateAsync(s => s.SetProperty(e => e.ProjectId, to), ct);
+    /// <summary>The hours go along, and notices about the tasks follow who may see them now.</summary>
+    private static async Task MoveHoursAsync(AppDbContext db, IReadOnlyCollection<Guid> tasks, Guid to, CancellationToken ct)
+    {
+        await db.TimeEntries.Where(e => e.TaskId != null && tasks.Contains(e.TaskId.Value)).ExecuteUpdateAsync(s => s.SetProperty(e => e.ProjectId, to), ct);
+        await db.Notifications.Where(n => n.TaskId != null && tasks.Contains(n.TaskId.Value)).ExecuteUpdateAsync(s => s.SetProperty(n => n.ProjectId, to), ct);
+    }
 
     public static void Map(RouteGroupBuilder g)
     {

@@ -83,7 +83,7 @@ function Item({ p, row, archived }: { p: Project; row: boolean; archived: boolea
   const { byId } = useDirectory()
   const { me } = useAuth()
   const { run, busy } = useAction()
-  const lead = byId(p.leadMemberId), tasks = p.openTasks + p.doneTasks, over = !!p.hoursBudget && p.loggedHours > p.hoursBudget
+  const lead = byId(p.leadMemberId), tasks = p.openTasks + p.doneTasks, over = !!p.hoursBudget && p.loggedHours !== null && p.loggedHours > p.hoursBudget
   const action = !archived ? <ProjectMenu project={p} /> : mayManage(p, me) && <button type="button" className="btn small ghost" disabled={busy}
     onClick={() => run(async () => { await post(`/projects/${p.id}/archive?restore=true`); changed() }, `${p.name} is back.`)}>Restore</button>
   const who = <span className="small muted">{lead ? lead.name : 'No lead yet'}{p.visibility === 'Team' && ' · Team only'}</span>
@@ -91,7 +91,7 @@ function Item({ p, row, archived }: { p: Project; row: boolean; archived: boolea
     <div><h3 title={p.goal || p.name}>{archived ? p.name : <Link to={`/tasks?project=${p.id}`}>{p.name}</Link>}</h3>{row && who}</div>
   </div>
   const others = p.memberIds.some(m => m !== p.leadMemberId) // the lead alone is already named under the title
-  const hours = (p.loggedHours > 0 || !!p.hoursBudget) && <span className={over ? 'when-late' : p.budgetWarning ? 'when-soon' : ''}>{h(p.loggedHours)}{p.hoursBudget ? ` of ${h(p.hoursBudget)}` : ' logged'}</span>
+  const hours = p.loggedHours !== null && (p.loggedHours > 0 || !!p.hoursBudget) && <span className={over ? 'when-late' : p.budgetWarning ? 'when-soon' : ''}>{h(p.loggedHours)}{p.hoursBudget ? ` of ${h(p.hoursBudget)}` : ' logged'}</span>
   const when = archived ? <span>Archived</span> : <When p={p} />
   if (row) return <li className="proj-row">{head}
     <div className="proj-line">{tasks > 0 ? <><Bar value={p.progress} grey label={`${p.name}: work done`} /><b>{p.progress}%</b></> : <span>No tasks yet</span>}</div>

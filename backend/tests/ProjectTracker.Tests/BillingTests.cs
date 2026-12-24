@@ -189,13 +189,11 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
     public async Task Owner_panel_is_hidden_from_everyone_else_and_shows_no_customer_content()
     {
         var (owner, ownerMe) = await SignInAsync("o@acme.in", "Acme");
-        Assert.False(ownerMe.GetProperty("isPlatformAdmin").GetBoolean());
         await Ok(await owner.PostAsJsonAsync("/api/projects", new { name = "Secret launch" }));
         foreach (var path in new[] { "overview", "workspaces", "users", "payments", "payments.csv", "settings", "audit", "privacy-requests" })
             Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync("/api/platform/" + path)).StatusCode);
 
-        var (boss, bossMe) = await SignInAsync("boss@pt.in", "HQ");
-        Assert.True(bossMe.GetProperty("isPlatformAdmin").GetBoolean());
+        var boss = await OwnerSignIn.InAsync(factory, "boss@pt.in");
         var ws = ownerMe.GetProperty("workspaceId").GetGuid();
         foreach (var path in new[] { "overview", "workspaces?q=acme", $"workspaces/{ws}", "users?q=o@acme", "payments", "payments.csv", "settings", "audit", "privacy-requests" })
         {
@@ -212,7 +210,6 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         var paused = await owner.GetAsync("/api/projects");
         Assert.Equal(HttpStatusCode.Forbidden, paused.StatusCode);
         Assert.Contains("WORKSPACE_PAUSED", await paused.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.Conflict, (await boss.PostAsJsonAsync($"/api/platform/workspaces/{bossMe.GetProperty("workspaceId").GetGuid()}/suspend", new { reason = "x" })).StatusCode);
         await Ok(await boss.PostAsJsonAsync($"/api/platform/workspaces/{ws}/reactivate", new { }));
         Assert.Single((await Ok(await owner.GetAsync("/api/projects"))).EnumerateArray()); // nothing was lost
         Assert.Contains("platform.workspace_paused", await (await owner.GetAsync("/api/audit")).Content.ReadAsStringAsync()); // the customer can see what we did
@@ -222,8 +219,8 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         Assert.Contains("Maintenance", await (await owner.GetAsync("/api/announcement")).Content.ReadAsStringAsync());
         await Ok(await Invite(owner, "new@acme.in"));
         await SignInAsync("new@acme.in");
-        await factory.CreateClient().PostAsJsonAsync("/api/auth/start", new { email = "stranger@x.in" });
-        var refused = await factory.CreateClient().VerifyAsync(new { email = "stranger@x.in", code = await baseFactory.LatestCodeAsync("stranger@x.in"), name = "S", workspaceName = "S", acceptTerms = true });
+        var stranger = factory.CreateClient(); await stranger.PostAsJsonAsync("/api/auth/start", new { email = "stranger@x.in" });
+        var refused = await stranger.VerifyAsync(new { email = "stranger@x.in", code = await baseFactory.LatestCodeAsync("stranger@x.in"), name = "S", workspaceName = "S", acceptTerms = true });
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 

@@ -49,7 +49,7 @@ export default function Files() {
             : <Empty title="No files yet" action={<Link className="btn" to={chat ? `/messages?c=${chat}` : project ? `/messages?p=${project}` : '/messages'}>Open {chat ? 'the chat' : 'Messages'}</Link>}>Files sent in chats and added to tasks are listed here.</Empty>)
             : <section className="panel white"><ul className="f-lines wide" aria-label="Files">{rows.map(r => <FileLine key={r.file.id} row={r} showPlace onRemove={remove} />)}</ul>
               {next && <button type="button" className="btn ghost small f-more" disabled={busy} onClick={() => run(async () => { const n = await get<{ items: FileRow[]; next: string | null }>(`${path}&before=${encodeURIComponent(next)}`); setMore({ path, items: [...(extra?.items ?? []), ...n.items], next: n.next }) })}>Show more</button>}</section>}
-        {space && <SpaceUsed used={space.used} quota={space.quota} />}
+        {space?.used != null && space.quota != null && <SpaceUsed used={space.used} quota={space.quota} />}
       </div>
     </Page>
   )

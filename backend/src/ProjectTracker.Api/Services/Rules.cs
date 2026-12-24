@@ -30,6 +30,14 @@ public static class WorkCalendar
 
     public static int DayFlag(DayOfWeek d) => 1 << (((int)d + 6) % 7); // Monday = 1 ... Sunday = 64
 
+    /// <summary>A festival look shows on the day itself and from the last working day before it, so people see it while they are at work.</summary>
+    public static bool FestivalShows(int workDays, DateOnly festival, IReadOnlySet<DateOnly> daysOff, DateOnly today)
+    {
+        var first = festival.AddDays(-1);
+        for (var i = 0; i < 6 && ((workDays & DayFlag(first.DayOfWeek)) == 0 || daysOff.Contains(first)); i++) first = first.AddDays(-1);
+        return first <= today && today <= festival;
+    }
+
     public static IEnumerable<DateOnly> Days(DateOnly from, DateOnly toInclusive)
     {
         for (var d = from; d <= toInclusive; d = d.AddDays(1)) yield return d;

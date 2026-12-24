@@ -23,14 +23,8 @@ public static class PlatformEndpoints
         app.MapGet("/api/announcement", async (AppDbContext db, CancellationToken ct) =>
             Results.Ok(new { text = await db.PlatformSettings.AsNoTracking().Where(s => s.Key == "announcement").Select(s => s.Value).FirstOrDefaultAsync(ct) ?? "" })).RequireAuthorization("member");
 
-        var g = app.MapGroup("/api/platform").RequireAuthorization("member").AddEndpointFilter(async (ctx, next) =>
-        {
-            var sp = ctx.HttpContext.RequestServices;
-            var uid = sp.GetRequiredService<CurrentMember>().UserId;
-            var email = await sp.GetRequiredService<AppDbContext>().Users.AsNoTracking().Where(u => u.Id == uid).Select(u => u.Email).FirstOrDefaultAsync();
-            // 404, not 403: other people shouldn't learn that this exists.
-            return sp.GetRequiredService<PlatformAdmins>().Has(email) ? await BillingEndpoints.Guarded(ctx, next) : Results.NotFound();
-        });
+        // Not a member's sign-in: the console has its own, with a passkey (Security/OwnerAuth.cs).
+        var g = app.MapGroup("/api/platform").AddEndpointFilter(OwnerEndpoints.Guard);
 
         CallEndpoints.MapHost(g);
 
@@ -110,10 +104,12 @@ public static class PlatformEndpoints
             });
         });
 
-        g.MapGet("/workspaces/{id:guid}", async (Guid id, AppDbContext db, AiMeter meter, TimeProvider clock, CancellationToken ct) =>
+        g.MapGet("/workspaces/{id:guid}", async (Guid id, CurrentOwner me, AppDbContext db, AiMeter meter, TimeProvider clock, CancellationToken ct) =>
         {
             var w = await db.Workspaces.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
             if (w is null) return Results.NotFound();
+            Log(db, me, "platform.workspace_opened", null, w.Name, id); // names and addresses of its people are shown
+            await db.SaveChangesAsync(ct);
             var subs = await db.Subscriptions.AsNoTracking().Where(s => s.WorkspaceId == id).OrderByDescending(s => s.CreatedAt).ToListAsync(ct);
             return Results.Ok(new
             {
@@ -133,7 +129,7 @@ public static class PlatformEndpoints
             });
         });
 
-        g.MapPut("/workspaces/{id:guid}/grant", async (Guid id, GrantRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        g.MapPut("/workspaces/{id:guid}/grant", async (Guid id, GrantRequest req, CurrentOwner me, AppDbContext db, CancellationToken ct) =>
         {
             var w = await db.Workspaces.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (w is null) return Results.NotFound();
@@ -148,9 +144,8 @@ public static class PlatformEndpoints
             return Results.NoContent();
         });
 
-        g.MapPost("/workspaces/{id:guid}/suspend", async (Guid id, SuspendRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        g.MapPost("/workspaces/{id:guid}/suspend", async (Guid id, SuspendRequest req, CurrentOwner me, AppDbContext db, CancellationToken ct) =>
         {
-            if (id == me.WorkspaceId) return Results.Problem("You can't pause the workspace you are signed in to.", statusCode: 409);
             var w = await db.Workspaces.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (w is null) return Results.NotFound();
             if (Validation.Required(req.Reason, "reason", "Write down why, for your own records.") is { } bad) return bad;
@@ -160,7 +155,7 @@ public static class PlatformEndpoints
             return Results.NoContent();
         });
 
-        g.MapPost("/workspaces/{id:guid}/reactivate", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        g.MapPost("/workspaces/{id:guid}/reactivate", async (Guid id, CurrentOwner me, AppDbContext db, CancellationToken ct) =>
         {
             var w = await db.Workspaces.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (w is null) return Results.NotFound();
@@ -178,7 +173,7 @@ public static class PlatformEndpoints
             return Results.NoContent();
         }).RequireRateLimiting("heavy");
 
-        g.MapPost("/workspaces/{id:guid}/billing/cancel", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, BillingOptions opts, CancellationToken ct) =>
+        g.MapPost("/workspaces/{id:guid}/billing/cancel", async (Guid id, CurrentOwner me, AppDbContext db, BillingService billing, BillingOptions opts, CancellationToken ct) =>
         {
             if (!opts.Enabled) return Results.Problem("Online payment is off.", statusCode: 409);
             if (await billing.CancelRenewalAsync(id, ct) == 0) return Results.Problem("There is nothing that would renew.", statusCode: 409);
@@ -196,20 +191,20 @@ public static class PlatformEndpoints
             var spaces = (await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => ids.Contains(m.UserId) && m.Status != MemberStatus.Removed)
                 .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { m.UserId, w.Id, w.Name, role = m.Role.ToString(), status = m.Status.ToString() }).ToListAsync(ct)).ToLookup(m => m.UserId);
             var now = DateTimeOffset.UtcNow;
-            var sessions = await db.RefreshTokens.Where(r => ids.Contains(r.UserId) && r.RevokedAt == null && r.ExpiresAt > now).GroupBy(r => r.UserId).Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+            var sessions = await db.SignInSessions.Where(r => ids.Contains(r.UserId) && r.RevokedAt == null && r.EndsAt > now).GroupBy(r => r.UserId).Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
             return Results.Ok(users.Select(u => new { u.Id, u.Name, u.Email, u.CreatedAt, sessions = sessions.GetValueOrDefault(u.Id), workspaces = spaces[u.Id].Select(s => new { s.Id, s.Name, s.role, s.status }) }));
         });
 
-        g.MapPost("/users/{id:guid}/sign-out", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        g.MapPost("/users/{id:guid}/sign-out", async (Guid id, CurrentOwner me, AppDbContext db, CancellationToken ct) =>
         {
-            var n = await db.RefreshTokens.Where(r => r.UserId == id && r.RevokedAt == null).ExecuteUpdateAsync(s => s.SetProperty(r => r.RevokedAt, DateTimeOffset.UtcNow), ct);
+            var n = await Sessions.EndAsync(db, id, null, null, ct); // at once, live connections too
             Log(db, me, "platform.user_signed_out", null, $"{n} sessions", id);
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { sessions = n });
         });
 
         g.MapGet("/payments", async (AppDbContext db, CancellationToken ct) => Results.Ok(await PaymentRows(db).Take(200).ToListAsync(ct)));
-        g.MapGet("/payments.csv", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        g.MapGet("/payments.csv", async (CurrentOwner me, AppDbContext db, CancellationToken ct) =>
         {
             var sb = new StringBuilder("Paid at (IST),Workspace,Company,GSTIN,Plan,Period,People,Amount (INR),Razorpay payment\n");
             foreach (var p in await PaymentRows(db).Take(20_000).ToListAsync(ct))
@@ -230,7 +225,7 @@ public static class PlatformEndpoints
             return Results.Ok(rows.Select(r => new { r.Id, r.Kind, r.CreatedAt, r.CompletedAt, r.Name, r.Email, due = r.CreatedAt.AddDays(Erasure.AnswerDays),
                 waiting = places[r.UserId].Count(e => e.ApprovedAt == null), eraseAfter = places[r.UserId].Max(e => e.EraseAfter) }));
         });
-        g.MapPost("/privacy-requests/{id:guid}/approve", async (Guid id, CurrentMember me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
+        g.MapPost("/privacy-requests/{id:guid}/approve", async (Guid id, CurrentOwner me, AppDbContext db, TimeProvider clock, CancellationToken ct) =>
         {
             var r = await db.DataRequests.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.CompletedAt == null, ct);
             if (r is null) return Results.NotFound();
@@ -249,7 +244,7 @@ public static class PlatformEndpoints
             var s = await db.PlatformSettings.AsNoTracking().ToDictionaryAsync(x => x.Key, x => x.Value, ct);
             return Results.Ok(new { signUpsOpen = s.GetValueOrDefault("signUps") != "closed", announcement = s.GetValueOrDefault("announcement") ?? "", assistantOn = s.GetValueOrDefault(AiMeter.SwitchKey) != "off" });
         });
-        g.MapPut("/settings", async (PlatformSettingsRequest req, CurrentMember me, AppDbContext db, CancellationToken ct) =>
+        g.MapPut("/settings", async (PlatformSettingsRequest req, CurrentOwner me, AppDbContext db, CancellationToken ct) =>
         {
             var text = Validation.Clean(req.Announcement, 240);
             foreach (var (key, value) in new[] { ("signUps", req.SignUpsOpen ? "open" : "closed"), ("announcement", text), (AiMeter.SwitchKey, req.AssistantOn is { } on ? on ? "on" : "off" : null) })
@@ -286,6 +281,6 @@ public static class PlatformEndpoints
     private static string Cell(string v) => "\"" + (v.Length > 0 && "=+-@\t\r".Contains(v[0]) ? "'" + v : v).Replace("\"", "\"\"") + "\"";
 
     /// <summary>Kept with the customer's workspace when it concerns one, so its admins see in their own activity log what we did.</summary>
-    internal static void Log(AppDbContext db, CurrentMember me, string action, Guid? workspaceId, string details, Guid? target = null) =>
+    internal static void Log(AppDbContext db, CurrentOwner me, string action, Guid? workspaceId, string details, Guid? target = null) =>
         db.AuditLogs.Add(new AuditLog { WorkspaceId = workspaceId, ActorUserId = me.UserId, Action = action, TargetType = workspaceId is null ? "Platform" : "Workspace", TargetId = (target ?? workspaceId)?.ToString() ?? "", Details = details });
 }

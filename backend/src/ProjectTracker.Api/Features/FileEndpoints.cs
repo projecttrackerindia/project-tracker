@@ -348,7 +348,9 @@ public static partial class FileEndpoints
 
         g.MapGet("/files/space", async (CurrentMember me, AppDbContext db, IVirusScanner scanner, IConfiguration config, CancellationToken ct) => Results.Ok(new
         {
-            used = await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct), files = await db.Attachments.CountAsync(a => a.Size > 0 && a.State != FileState.Uploading, ct), quota = Quota(config), maxFile = MaxBytes,
+            // Guests: what they may send, not how much the company keeps.
+            used = me.IsGuest ? (long?)null : await db.Attachments.IgnoreQueryFilters(AppDbContext.AlsoHidden).SumAsync(a => a.Size, ct),
+            files = me.IsGuest ? (int?)null : await db.Attachments.CountAsync(a => a.Size > 0 && a.State != FileState.Uploading, ct), quota = me.IsGuest ? (long?)null : Quota(config), maxFile = MaxBytes,
             programs = (await db.Workspaces.Where(w => w.Id == me.WorkspaceId).Select(w => w.ProgramFiles).FirstAsync(ct)).ToString(), antivirus = scanner.Configured,
         }));
 

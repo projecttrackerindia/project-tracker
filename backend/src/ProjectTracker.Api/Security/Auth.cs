@@ -218,6 +218,7 @@ public sealed class PlatformAdmins(IConfiguration config)
 {
     private readonly HashSet<string> _emails = (config["Platform:Admins"] ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(LoginCodeService.Normalize).ToHashSet();
+    public IReadOnlyCollection<string> All => _emails;
     public bool Has(string? email) => email is not null && _emails.Contains(LoginCodeService.Normalize(email));
 }
 

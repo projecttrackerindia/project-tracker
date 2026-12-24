@@ -145,7 +145,7 @@ public static class ProjectAccess
         if (m.Role >= MemberRole.Admin || leadId == m.Id || team.Contains(m.Id)) return true;
         if (m.Role == MemberRole.Guest) return false; // guests need to be added, whatever the project says
         if (visibility == ProjectVisibility.Everyone) return true;
-        var below = OrgChart.Below(all, m.Id);
+        var below = OrgChart.Below(all.Where(x => x.Status != MemberStatus.Removed), m.Id); // whoever left opens no doors for their manager
         return leadId is { } l && below.Contains(l) || team.Any(below.Contains);
     }
 
@@ -192,21 +192,39 @@ public static class Viewer
         if (closed.Count == 0) return;
         if (!guest)
         {
-            var below = OrgChart.Below(await db.Members.AsNoTracking().ToListAsync(ct), me.Id);
+            var below = OrgChart.Below(await db.Members.AsNoTracking().Where(m => m.Status != MemberStatus.Removed).ToListAsync(ct), me.Id);
             closed.RemoveAll(p => p.LeadMemberId is { } l && below.Contains(l) || p.Team.Any(below.Contains));
         }
         var ids = closed.Select(p => p.Id).ToArray();
         tenant.Hide(ids, await db.Conversations.Where(c => c.ProjectId != null && ids.Contains(c.ProjectId.Value)).Select(c => c.Id).ToArrayAsync(ct));
     }
 
-    /// <summary>Leaves out notices about tasks and chats the person can no longer open: their titles say what is in them.</summary>
-    public static IQueryable<Notification> StillVisible(this IQueryable<Notification> q, AppDbContext db, Guid me)
+    /// <summary>
+    /// The person's notices, without those about something they can no longer open or decide: their titles say what is in it. A notice says itself
+    /// which project, chat and person it is about. One that points somewhere without saying so (from before that) stays hidden.
+    /// </summary>
+    public static async Task<IQueryable<Notification>> NoticesAsync(AppDbContext db, CurrentMember me, CancellationToken ct)
     {
-        if (db.HiddenProjects.Length == 0) return q;
-        var hidden = db.HiddenProjects;
-        var links = db.HiddenChats.Select(c => $"/messages?c={c}").Concat(hidden.Select(p => $"/tasks?project={p}&assignee={me}")).ToArray();
-        return q.IgnoreQueryFilters(AppDbContext.AlsoHidden)
-            .Where(n => !links.Contains(n.Link) && !db.Tasks.Any(t => hidden.Contains(t.ProjectId) && n.Link == "/tasks/" + t.Id.ToString()));
+        var (id, hidden) = (me.Id, db.HiddenProjects);
+        var q = db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == id
+            && (n.ProjectId == null ? !n.Link.StartsWith("/tasks/") && !n.Link.Contains("project=") : !hidden.Contains(n.ProjectId.Value))
+            && (n.ConversationId == null ? !n.Link.Contains("?c=") : db.ConversationMembers.Any(c => c.ConversationId == n.ConversationId && c.MemberId == id)));
+        if (me.Can(Perm.ApproveTimesheets) && me.Can(Perm.ApproveLeave) || !await q.AnyAsync(n => n.Kind == "approve-timesheet" || n.Kind == "approve-leave" || n.Kind == "leave-cancelled", ct)) return q;
+        // Someone's hours and time off: only while this person decides about them.
+        var all = await db.Members.AsNoTracking().ToListAsync(ct);
+        var sheets = ApprovalRouter.CanApprove(me.Workspace!, me.Member!, all, Perm.ApproveTimesheets).ToList();
+        var leave = ApprovalRouter.CanApprove(me.Workspace!, me.Member!, all, Perm.ApproveLeave).ToList();
+        var staff = !me.IsGuest;
+        return q.Where(n => n.Kind == "approve-timesheet" ? n.AboutMemberId != null && (sheets.Contains(n.AboutMemberId.Value) || staff && db.Timesheets.Any(s => s.MemberId == n.AboutMemberId && s.ReviewerMemberId == id && s.Status == TimesheetStatus.Submitted))
+            : n.Kind == "approve-leave" || n.Kind == "leave-cancelled" ? n.AboutMemberId != null && (leave.Contains(n.AboutMemberId.Value) || staff && db.LeaveRequests.Any(l => l.MemberId == n.AboutMemberId && l.ApproverMemberId == id && l.Status == LeaveStatus.Pending))
+            : true);
+    }
+
+    /// <summary>What to call everybody. Of someone who hasn't accepted yet only the address is known here, and guests aren't told that either.</summary>
+    public static Task<Dictionary<Guid, string>> NamesAsync(AppDbContext db, CurrentMember me, CancellationToken ct)
+    {
+        var guest = me.IsGuest;
+        return db.Members.AsNoTracking().Select(m => new { m.Id, Name = !m.NameHidden || m.Status == MemberStatus.Active ? m.User!.Name : guest ? Member.NotJoined : m.User!.Email }).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
     }
 
     /// <summary>The people a guest may know about: those on their projects and in their chats, and whoever approves for them. Null means everyone.</summary>
@@ -234,6 +252,7 @@ public static class LiveChats
     public static void Joined(string connection, Guid workspace, Guid member, Guid chat) => Open[(connection, chat)] = (workspace, member);
     public static void Closed(string connection, Guid chat) => Open.TryRemove((connection, chat), out _);
     public static void Closed(string connection) { foreach (var o in Open.Keys.Where(o => o.Connection == connection)) Open.TryRemove(o, out _); }
+    public static bool IsOpen(string connection, Guid chat) => Open.ContainsKey((connection, chat));
     /// <summary>The chats one person has open, by connection.</summary>
     public static List<(string Connection, Guid Chat)> Of(Guid member) => [.. Open.Where(o => o.Value.Member == member).Select(o => o.Key)];
 
@@ -258,4 +277,34 @@ public static class LiveChats
             }
         }
     }
+}
+
+/// <summary>The live connections each person has open, so they can be ended. Per server, like <see cref="LiveChats"/>.</summary>
+public static class LiveConnections
+{
+    private static readonly ConcurrentDictionary<string, (Guid Member, HubCallerContext Context)> Open = new();
+    public static void Add(Guid member, HubCallerContext context) => Open[context.ConnectionId] = (member, context);
+    public static void Gone(string connection) => Open.TryRemove(connection, out _);
+    /// <summary>After saving that someone left or has another role. Pages of people who are still here connect again by themselves, as who they are now.</summary>
+    public static void End(params Guid[] members)
+    {
+        foreach (var o in Open.Values.Where(o => members.Contains(o.Member)).ToList()) o.Context.Abort();
+    }
+}
+
+/// <summary>Changes to who runs a workspace wait for each other, so two at the same moment can't leave it without an owner.</summary>
+public static class PeopleTurn
+{
+    /// <summary>Call inside a transaction, before any check. Reads the person asking again. False: they aren't here any more.</summary>
+    public static async Task<bool> TakeAsync(AppDbContext db, CurrentMember me, CancellationToken ct)
+    {
+        await LockAsync(db, me.WorkspaceId, ct);
+        if (await db.Members.AsNoTracking().FirstOrDefaultAsync(m => m.Id == me.Id && m.Status == MemberStatus.Active, ct) is not { } now) return false;
+        now.StandsInFor = me.Member!.StandsInFor;
+        me.Member = now;
+        me.Workspace = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == now.WorkspaceId, ct);
+        return true;
+    }
+    public static Task LockAsync(AppDbContext db, Guid workspace, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"""select 1 from "Workspaces" where "Id" = {workspace} for no key update""", ct);
 }

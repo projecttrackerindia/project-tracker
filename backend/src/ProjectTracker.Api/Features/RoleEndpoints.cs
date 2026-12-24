@@ -78,6 +78,8 @@ public static class RoleEndpoints
         // The person hands over, and stays as an admin. They type the workspace name, so it can't happen by a slip.
         g.MapPost("/roles/transfer-ownership", async (TransferRequest req, CurrentMember me, AppDbContext db, Notifier notify, Audit audit, CancellationToken ct) =>
         {
+            await using var turn = await db.Database.BeginTransactionAsync(ct);
+            if (!await PeopleTurn.TakeAsync(db, me, ct)) return Results.Unauthorized();
             if (me.Member!.Role != MemberRole.Owner) return Results.Problem("Only an owner can hand over the workspace.", statusCode: 403, title: "NOT_ALLOWED");
             var w = await db.Workspaces.AsNoTracking().FirstAsync(x => x.Id == me.WorkspaceId, ct);
             if (!string.Equals((req.ConfirmName ?? "").Trim(), w.Name.Trim(), StringComparison.OrdinalIgnoreCase)) return Refs.Invalid("confirmName", "Type the workspace name to confirm.");
@@ -89,6 +91,8 @@ public static class RoleEndpoints
             audit.Log(me.UserId, "ownership.transferred", "Member", to.Id, $"{self.User!.Name} to {to.User!.Name}");
             await notify.NotifyAsync(to.Id, "ownership", $"You now own {w.Name}", $"{self.User.Name} handed the workspace over to you.", "/settings/roles", email: true, ct: ct);
             await db.SaveChangesAsync(ct);
+            await turn.CommitAsync(ct);
+            LiveConnections.End(to.Id, self.Id);
             return Results.NoContent();
         }).RequireRateLimiting("heavy");
 

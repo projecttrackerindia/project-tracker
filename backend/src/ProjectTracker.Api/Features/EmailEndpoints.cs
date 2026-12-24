@@ -61,7 +61,7 @@ public static class EmailEndpoints
         g.MapGet("/me/first-steps", async (CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
             var manager = me.Member!.ReportsToMemberId is { } mid
-                ? await db.Members.AsNoTracking().Where(m => m.Id == mid && m.Status != MemberStatus.Removed).Select(m => new { m.Id, m.User!.Name, m.Title, m.AvatarColor }).FirstOrDefaultAsync(ct) : null;
+                ? await db.Members.AsNoTracking().Where(m => m.Id == mid && m.Status != MemberStatus.Removed).Select(m => new { m.Id, Name = m.NameHidden && m.Status != MemberStatus.Active ? m.User!.Email : m.User!.Name, m.Title, m.AvatarColor }).FirstOrDefaultAsync(ct) : null;
             return Results.Ok(new
             {
                 joined = me.Member.InvitedAt is not null,
