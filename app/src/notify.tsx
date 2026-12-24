@@ -5,6 +5,7 @@ import { del, get, post } from './api'
 import { Popover } from './controls'
 import { ago, beforeSignOut, useData, useToast } from './lib'
 import { deviceId } from './presence'
+import { inApp } from './phone'
 import type { Notification as Note } from './types'
 import { Icon } from './ui'
 
@@ -66,6 +67,7 @@ function chime(a: Alert) {
 /* ---------------- Desktop ---------------- */
 export type Permission = 'unsupported' | 'install' | 'default' | 'granted' | 'denied'
 export function permission(): Permission {
+  if (inApp()) return 'unsupported' // the phone app has its own way, see mobile/README.md
   if ('Notification' in window && 'serviceWorker' in navigator) return Notification.permission
   // iPhones and iPads allow notifications only for an app on the Home Screen.
   return /iPhone|iPad/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches ? 'install' : 'unsupported'

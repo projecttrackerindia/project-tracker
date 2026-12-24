@@ -61,7 +61,7 @@ export function useOpenFile(a: Attachment) {
   const download = () => run(async () => {
     if (a.state === 'Careful' && !await mayOpen()) return
     stop.current = new AbortController(); setDone(0)
-    try { saveFile(await getFile(`/attachments/${a.id}`, { signal: stop.current.signal, onProgress: n => setDone(n) }), saveAs(a.name)) }
+    try { await saveFile(await getFile(`/attachments/${a.id}`, { signal: stop.current.signal, onProgress: n => setDone(n) }), saveAs(a.name)) }
     catch (e) { if (!stop.current.signal.aborted) throw e } finally { setDone(null) }
   })
   return { download, busy, percent: done === null ? null : Math.floor(done / Math.max(1, a.size) * 100), mayOpen, sender }
@@ -111,7 +111,7 @@ export function FileViewer({ a, onClose }: { a: Attachment; onClose: () => void 
     if (look.verdict === 'Blocked') { setError(look.message + ' It was locked, so it couldn’t be checked before. It won’t be opened here.'); return }
     setWarn(look.verdict === 'Careful' ? look.message : ''); setData(d); setError(''); setPassword('')
   })
-  const save = async () => { if (!data || part) return open.download(); const note = warn || (a.state === 'Careful' ? a.note : ''); if (!note || await open.mayOpen(note)) saveFile(data, saveAs(a.name)) }
+  const save = async () => { if (!data || part) return open.download(); const note = warn || (a.state === 'Careful' ? a.note : ''); if (!note || await open.mayOpen(note)) await saveFile(data, saveAs(a.name)) }
   const about = [size(a.size), `from ${open.sender}`, ago(a.createdAt), until(a)].filter(Boolean).join(' · ')
   return (
     <Modal title={a.name} size="wide" onClose={onClose} footer={(data || !show) && <button className="btn" disabled={open.busy} onClick={save}><Icon name="download" />{open.percent !== null ? `${open.percent}%` : 'Save'}</button>}>

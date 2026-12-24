@@ -19,5 +19,8 @@ import './css/presence.css'
 import './css/roles.css'
 import './css/tasks.css'
 import App from './App'
+import { startPhone } from './phone'
+
+startPhone()
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)

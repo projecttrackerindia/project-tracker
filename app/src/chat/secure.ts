@@ -1,3 +1,5 @@
+import { handOver } from '../phone'
+
 // Password-locked files and "what did you just paste?" helpers. All of this runs in the browser.
 
 /* ---------------- Password lock ----------------
@@ -97,7 +99,5 @@ export const extOf = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toL
 export const TEXT_EXT = new Set(['json', 'txt', 'md', 'csv', 'log', 'sql', 'xml', 'yaml', 'yml', 'sh', 'py', 'cs', 'js', 'ts', 'tsx', 'jsx', 'css', 'html', 'svg', 'java', 'go', 'rb', 'php', 'kt', 'env', 'ini', 'toml', 'conf'])
 
 export function saveFile(data: BlobPart, name: string) {
-  const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }))
-  Object.assign(document.createElement('a'), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  return handOver(new Blob([data], { type: 'application/octet-stream' }), name)
 }

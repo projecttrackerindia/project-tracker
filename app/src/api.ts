@@ -1,6 +1,8 @@
 // The access token lives only in memory (never localStorage), so a malicious script can't read it from storage.
 // The long-lived session is an HttpOnly, SameSite=Strict cookie the browser sends only to /api/auth.
 
+import { handOver } from './phone'
+
 let accessToken: string | null = null
 let refreshing: Promise<boolean> | null = null
 let lastSession: unknown = null
@@ -173,8 +175,5 @@ export async function download(path: string, fallbackName: string) {
   const res = await ownerCall(path, () => fetch('/api' + path, { credentials: 'same-origin', headers: passFor(path) }))
   if (!res.ok) throw await readError(res)
   const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName
-  const url = URL.createObjectURL(await res.blob())
-  const a = Object.assign(document.createElement('a'), { href: url, download: name })
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  await handOver(await res.blob(), name)
 }

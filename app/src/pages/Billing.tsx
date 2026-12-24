@@ -1,4 +1,5 @@
 /* oxlint-disable react/jsx-key -- Table gives every cell its own key */
+import { inApp } from '../phone'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, post, put } from '../api'
 import { fmtMoment, inr, planName, useAction, useData } from '../lib'
@@ -33,6 +34,7 @@ export default function Billing() {
   const renewing = v.subscriptions.find(s => live(s) && !s.cancelAtPeriodEnd)
   const failed = v.subscriptions.find(s => s.status === 'pending' || s.status === 'halted')
   const seats = v.current.seats
+  const app = inApp() // the app stores don't allow buying or prices here, nor a link to where to buy
   const stop = async () => {
     if (!await confirm({ title: 'Cancel renewal?', body: `You won't be charged again. Your plan keeps working until ${fmtMoment(v.current.until)}, then you move to Free. Nothing is deleted.`, confirm: 'Cancel renewal', cancel: 'Keep my plan', danger: true })) return
     const r = await run(() => post<View>('/billing/cancel'), 'Renewal cancelled.'); if (r) setData(r)
@@ -44,7 +46,7 @@ export default function Billing() {
 
   return <>
     {v.testMode && <div className="card yellow"><b>Test mode.</b> No real money moves.</div>}
-    {failed && <div className="card coral" role="alert"><b>The last renewal payment didn't go through.</b> {failed.status === 'pending' ? 'Razorpay is trying again and has emailed you a link to pay another way.' : 'Choose a plan below to pay again.'}</div>}
+    {failed && <div className="card coral" role="alert"><b>The last renewal payment didn't go through.</b> {failed.status === 'pending' ? 'Razorpay is trying again and has emailed you a link to pay another way.' : (app ? 'Your plan ends if it is not paid.' : 'Choose a plan below to pay again.')}</div>}
 
     <Section title="Your plan" white action={<Pill tone={v.current.source === 'free' ? 'sand' : 'mint'}>{planName(v.current.plan)}</Pill>}>
       <div className="s-meter"><div className="spread"><b>{v.people} {v.people === 1 ? 'person' : 'people'}</b><span className="muted">{seats === null ? 'No limit' : `of ${seats}`}</span></div>
@@ -60,7 +62,7 @@ export default function Billing() {
       {renewing && <button className="btn ghost small s-start" disabled={busy} onClick={stop}>Cancel renewal</button>}
     </Section>
 
-    <Section title={v.current.source === 'paid' ? 'Change plan or seats' : 'Choose a plan'} white action={<Segmented label="Billing period" value={period} onChange={setPeriod} options={periods(off)} />}>
+    {app ? <p className="small muted s-flat">Plans can't be changed in this app.</p> : <Section title={v.current.source === 'paid' ? 'Change plan or seats' : 'Choose a plan'} white action={<Segmented label="Billing period" value={period} onChange={setPeriod} options={periods(off)} />}>
       <div className="s-plans">
         {v.plans.map(p => { const mine = v.current.plan === p.id && v.current.source === 'paid', pct = Math.round((1 - p.yearly / p.monthly) * 100); return <div key={p.id} className={'s-plan' + (p.id === 'team' ? ' best' : '')}>
           <div className="spread"><h3>{p.name}</h3>{mine && <span className="pill dark">Your plan</span>}</div>
@@ -72,7 +74,7 @@ export default function Billing() {
         </div> })}
       </div>
       <p className="small muted s-flat"><Icon name="lock" size={13} /> You pay on Razorpay's own page by UPI, card or net banking. Card and UPI details never reach us. More than 200 people or special needs? <a href="mailto:support@projecttracker.in?subject=Enterprise%20plan">Ask about Enterprise</a>.</p>
-    </Section>
+    </Section>}
 
     <Details v={v} onSaved={reload} />
 

@@ -1,3 +1,4 @@
+import { handOver } from '../phone'
 import { callFromLink } from '../chat/calls'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -197,8 +198,7 @@ function ImportModal({ project, onClose }: { project: Project; onClose: () => vo
   }
   const drop = (e: DragEvent) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]) }
   const sample = () => {
-    const url = URL.createObjectURL(new Blob(['Title,Assignee email,Due date,Estimate hours,Priority\nWrite release notes,,31/12/2026,3,Normal\n'], { type: 'text/csv' }))
-    Object.assign(document.createElement('a'), { href: url, download: 'tasks-sample.csv' }).click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
+    void handOver(new Blob(['Title,Assignee email,Due date,Estimate hours,Priority\nWrite release notes,,31/12/2026,3,Normal\n'], { type: 'text/csv' }), 'tasks-sample.csv')
   }
   return (
     <Modal title="Import tasks" onClose={onClose} footer={result

@@ -66,3 +66,41 @@ test('phone: dialogs, search and festival header fit the screen', async ({ page 
   await page.goto('/'); await page.locator('.search').click(); await page.getByRole('searchbox').or(page.locator('.search input')).first().fill('Offline')
   await expect(page.locator('.search-results')).toBeVisible(); await fits('search')
 })
+
+test('phone app: a download goes to the phone, Back closes and goes back, and nothing is for sale', async ({ page }) => {
+  // Stands in for the native shell (mobile/), which puts the same object into the page.
+  await page.addInitScript(() => {
+    const w = window as any, parts: Record<string, string[]> = {}
+    w.did = []
+    w.Capacitor = { isNativePlatform: () => true, Plugins: {
+      App: { addListener: async (_: string, fn: any) => { w.pressBack = () => fn({ canGoBack: history.length > 1 }) }, minimizeApp: async () => { w.did.push('left') } },
+      Filesystem: { rmdir: async () => { throw new Error('no folder yet') }, writeFile: async (o: any) => { parts[o.path] = [o.data] }, appendFile: async (o: any) => { parts[o.path].push(o.data) }, getUri: async (o: any) => ({ uri: 'file:///cache/' + o.path }) },
+      Share: { share: async (o: any) => { const u = o.files[0]; w.did.push(u); w.text = parts[u.replace('file:///cache/', '')].map((p: string) => atob(p)).join(''); throw new Error('Share canceled') } },
+    } }
+  })
+  const t = await seedTeam('phoneapp')
+  await signInUI(page, t.emails.owner)
+  const did = () => page.evaluate(() => (window as any).did as string[]), back = () => page.evaluate(() => (window as any).pressBack())
+
+  await page.goto(`/board?project=${t.project.id}`)
+  await page.getByRole('button', { name: 'More for this project' }).click()
+  await page.getByRole('menuitem', { name: 'Download tasks' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await back()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(new URL(page.url()).pathname).toBe('/board')
+  await page.evaluate(async () => { const m = await import('/src/phone.ts' as string); await m.handOver(new Blob(['a'.repeat(4_000_000) + 'end']), 'plan: v1.txt') })
+  expect(await did()).toEqual(['file:///cache/shared/plan_ v1.txt'])
+  expect(await page.evaluate(() => { const s = (window as any).text as string; return [s.length, s.slice(-3)] })).toEqual([4_000_003, 'end'])
+
+  await page.goto('/settings/billing')
+  await expect(page.getByText('4 people', { exact: true })).toBeVisible()
+  await expect(page.getByText("Plans can't be changed in this app.")).toBeVisible()
+  await expect(page.locator('.plan-price')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Email support' })).toHaveCount(0)
+
+  await page.goto('/')
+  await expect(page.getByRole('navigation', { name: 'Main' }).last()).toBeVisible()
+  await back()
+  await expect.poll(did).toContain('left')
+})

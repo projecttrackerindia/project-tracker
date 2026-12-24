@@ -218,7 +218,7 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
   .search-box.open { position: static; }
   .search-box.open .search { min-height: 44px; }
   .search-results { width: auto; left: 0; right: 0; top: 52px; }
-  .main { padding: 20px 16px calc(112px + env(safe-area-inset-bottom)); }
+  .main { padding: calc(20px + env(safe-area-inset-top)) 16px calc(112px + env(safe-area-inset-bottom)); }
   .panel { padding: 18px; }
   .tile { min-height: 180px; }
   .board { grid-template-columns: repeat(4, 82vw); }
@@ -611,3 +611,6 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { opacity: .45; cu
 .people-pick button:hover { background: var(--sand); }
 .people-pick .on { background: #efe9ff; border-color: #7b4fe8; }
 @media (max-width: 760px) { .form-grid.two { grid-template-columns: minmax(0, 1fr); } .date-box input, .num-box input, .pop-search input { font-size: 16px; } .option, .menu a, .menu > button { min-height: 46px; } }
+
+/* In the phone app: what scrolls doesn't show through behind the clock and battery. */
+.in-app body::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top); background: var(--paper); z-index: 55; }

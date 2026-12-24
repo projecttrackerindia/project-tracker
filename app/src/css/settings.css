@@ -294,7 +294,7 @@
 @media (max-width: 1040px) { .save-bar { bottom: calc(92px + env(safe-area-inset-bottom)); } }
 @media (max-width: 900px) {
   .auth { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .auth-side { margin: 10px 10px 0; padding: 22px 24px 24px; border-radius: 26px; gap: 18px; }
+  .auth-side { margin: calc(10px + env(safe-area-inset-top)) 10px 0; padding: 22px 24px 24px; border-radius: 26px; gap: 18px; }
   .auth-demo, .auth-pitch ul, .auth-pitch p { display: none; }
   .auth-pitch h1 { font-size: 24px; line-height: 1.15; }
   .auth-main { place-items: start center; padding: 30px 20px 40px; }

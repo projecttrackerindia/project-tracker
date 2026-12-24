@@ -1,3 +1,4 @@
+import { inApp } from './phone'
 import { useState } from 'react'
 import { ApiError, put } from './api'
 import { Checkbox, Segmented, TimePicker } from './controls'
@@ -45,7 +46,7 @@ export function NotificationSettings() {
   const on = may === 'granted' && here.desktop
   return <>
     <Section title={matchMedia('(max-width: 760px)').matches ? 'On this phone' : 'On this computer'} white><div className="set-rows">
-      {may === 'unsupported' ? <div className="set-row act"><span><b>Desktop notifications</b><small>This browser can't show them.</small></span></div>
+      {may === 'unsupported' ? <div className="set-row act"><span><b>{inApp() ? 'Notifications on this phone' : 'Desktop notifications'}</b><small>{inApp() ? 'Coming to this app soon. Until then, important news also reaches you by email.' : "This browser can't show them."}</small></span></div>
         : may === 'install' ? <div className="set-row act"><span><b>Notifications on this phone</b><small>Tap Share, then Add to Home Screen, and open Project Tracker from there. Then turn them on here.</small></span></div>
           : <SwitchRow title="Desktop notifications" desc={may === 'denied' ? 'Your browser is blocking them.' : 'Even when Project Tracker is in the background or closed.'} checked={on}
             onChange={v => { void run(async () => { if (!v) await turnOff(); else if (await turnOn() === 'granted') toast('Desktop notifications are on.') }) }} />}
