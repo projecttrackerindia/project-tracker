@@ -207,9 +207,9 @@ public sealed class VaptAccessTests(ApiFactory baseFactory, Xunit.Abstractions.I
         {
             var like = string.Join('|', about);
             foreach (var t in db.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)).Select(t => t.GetTableName()!).Distinct())
-#pragma warning disable EF1002 // names come from the model
+#pragma warning disable EF1002, EF1003 // names come from the model
                 foreach (var row in await db.Database.SqlQueryRaw<string>($"select '{t} ' || x::text as \"Value\" from \"{t}\" x where x::text ~ {{0}}" + (inside is { } ws ? $" and \"WorkspaceId\" = '{ws}'" : ""), like).ToListAsync()) rows.Add(row);
-#pragma warning restore EF1002
+#pragma warning restore EF1002, EF1003
         });
         return rows;
     }
@@ -496,7 +496,7 @@ public sealed class VaptAccessTests(ApiFactory baseFactory, Xunit.Abstractions.I
     {
         var res = await http['O'].PostAsJsonAsync("/api/members/invite", new { emails = new[] { "y@vapt.test" } });
         Assert.DoesNotContain(Foreign, await res.Content.ReadAsStringAsync());
-        var row = Assert.Single(res.Content.ReadFromJsonAsync<JsonElement>().Result.EnumerateArray());
+        var row = Assert.Single((await res.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
         Assert.Equal(["id", "email", "role"], row.EnumerateObject().Select(p => p.Name));
         // Nor anywhere else until they join, whoever looks.
         await Json(await http['J'].PatchAsJsonAsync($"/api/tasks/{open.Task}", new { assigneeMemberId = row.GetProperty("id").GetGuid() }));

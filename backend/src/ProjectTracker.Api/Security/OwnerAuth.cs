@@ -30,7 +30,7 @@ public sealed class OwnerAuth(AppDbContext db, PlatformAdmins platform, AuthOpti
     public static readonly TimeSpan Idle = TimeSpan.FromMinutes(30), Whole = TimeSpan.FromHours(12), Fresh = TimeSpan.FromMinutes(10), Waiting = TimeSpan.FromMinutes(15), SetupLasts = TimeSpan.FromMinutes(15);
 
     private string App => (config["App:PublicUrl"] ?? "http://localhost:5173").TrimEnd('/');
-    private Fido2 Passkeys => new(new Fido2Configuration { ServerDomain = new Uri(App).Host, ServerName = "Project Tracker owner", Origins = new HashSet<string> { App } });
+    private Fido2 Passkeys => new(new Fido2Configuration { RPID = new Uri(App).Host, RPName = "Project Tracker owner", Origins = new HashSet<string> { App } });
 
     private CookieOptions CookieFor(DateTimeOffset until) => new() { HttpOnly = true, Secure = options.SecureCookies, SameSite = SameSiteMode.Strict, Path = "/api", Expires = until };
     private static byte[] Hash(string s) => SHA256.HashData(Encoding.UTF8.GetBytes(s));
