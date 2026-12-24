@@ -122,6 +122,8 @@ public static partial class EmailTemplates
 
     // ---------- Getting in ----------
     private static string Code(string code) => Row($"""<table role="presentation" class="pt-box" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F4F4F1" style="background-color:#F4F4F1;border-radius:14px"><tr><td class="pt-ink" align="center" style="padding:20px 12px;font-family:Consolas,'Courier New',monospace;font-size:38px;line-height:46px;font-weight:bold;color:#111111;letter-spacing:8px">{E(code)}</td></tr></table>""");
+    /// <summary>Whether this email carries a code, which decides how it is sent.</summary>
+    public static bool HasCode(string html) => html.Contains("letter-spacing:8px\">", StringComparison.Ordinal);
     private const string CodeRules = "It works for 10 minutes and only once. We will never ask you for it by phone, chat or email.";
 
     // The code is only in the body (erased once sent), never the subject, which is kept with the outbox row.
@@ -135,7 +137,8 @@ public static partial class EmailTemplates
         Small("Already use Project Tracker? This address has no account yet, so you may have signed up with another one."),
         "You got this because someone entered this address on Project Tracker. If it wasn't you, ignore this email: no account is made without the code."));
 
-    public static (string Subject, string Html) JoinCode(string code, string workspace) => ($"Your code to join {workspace}", Shell("Join your team", Mint, "people", $"Join {workspace}", "Your team is waiting for you.",
+    public static (string Subject, string Html) JoinCode(string code, string space) => JoinCodeTo(code, Names.ForMail(space, "your team"));
+    private static (string Subject, string Html) JoinCodeTo(string code, string workspace) => ("Your code to join your team", Shell("Join your team", Mint, "people", $"Join {workspace}", "Your team is waiting for you.",
         Paragraph($"You have been invited to {workspace}. Type this code to accept and go in:") + Code(code) + Paragraph(CodeRules) +
         Small("Next, add your name so your team knows who joined. There is no password to set."),
         "You got this because someone asked to join with this address. If it wasn't you, ignore this email: nobody can get in without the code."));
@@ -155,8 +158,12 @@ public static partial class EmailTemplates
         Small("Log your hours as you go, or once a day. Your week goes to your manager for approval at the end of it."),
         $"You got this because you joined {workspace} on Project Tracker."));
 
-    public static (string Subject, string Html) Invitation(string inviter, string workspace, string role, string email, string url, bool reminder = false) => (
-        reminder ? $"Your invitation to {workspace} is still open" : $"{inviter} invited you to {workspace} on Project Tracker",
+    // Goes to people who may never have heard of us or of the sender, so nothing the sender typed is in the subject, and names are checked again.
+    public static (string Subject, string Html) Invitation(string inviter, string workspace, string role, string email, string url, bool reminder = false) =>
+        InvitationFrom(Names.ForMail(inviter, "Someone"), Names.ForMail(workspace, "their team"), role, email, url, reminder);
+
+    private static (string Subject, string Html) InvitationFrom(string inviter, string workspace, string role, string email, string url, bool reminder) => (
+        reminder ? "Your invitation to Project Tracker is still open" : "You are invited to a team on Project Tracker",
         Shell("Invitation", Lavender, "letter", reminder ? $"{First(inviter)} is waiting for you in {workspace}" : $"Join {workspace}", reminder ? "It takes a minute, and there is no password to set." : $"{inviter} invited you to work together on Project Tracker.",
         Paragraph(reminder ? $"{inviter} invited you to {workspace} on Project Tracker a few days ago. The invitation still works." : $"{inviter} invited you to {workspace} on Project Tracker, where the team keeps its projects, tasks, hours and messages.") +
         Facts(("Workspace", workspace), ("Your role", role), ("Sign in with", email)) +
