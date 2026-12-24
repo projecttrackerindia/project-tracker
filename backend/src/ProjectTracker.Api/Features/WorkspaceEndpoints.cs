@@ -394,6 +394,8 @@ public static class WorkspaceEndpoints
             var office = me.Member!.OfficeId;
             var near = await db.Holidays.AsNoTracking().Where(x => (x.OfficeId == null || x.OfficeId == office) && x.Date >= today && x.Date <= today.AddDays(7)).OrderBy(x => x.Date).ToListAsync(ct);
             var off = ws.DisabledFestivals.Split(',');
+            // A workspace without the big festivals in its own list (one brought over from the earlier product, for example) goes by the national one.
+            near = [.. near.Concat(HolidayLists.Festivals(today, today.AddDays(7)).Where(f => !near.Any(n => n.FestivalKey == f.FestivalKey)).Select(f => new Holiday { Name = f.Name, Date = f.Date, IsDayOff = false, FestivalKey = f.FestivalKey })).OrderBy(x => x.Date)];
             var h = near.FirstOrDefault(x => FestivalCatalog.Find(x.FestivalKey) is { } k && !off.Contains(k.Key) && WorkCalendar.FestivalShows(ws.WorkDays, x.Date, near.Where(d => d.IsDayOff).Select(d => d.Date).ToHashSet(), today));
             if (FestivalCatalog.Find(h?.FestivalKey) is not { } f) return Results.Ok<ThemeDto?>(null);
             return Results.Ok<ThemeDto?>(new ThemeDto(f.Key, f.Name, f.Background, f.Pattern, f.Garland, f.Accent, f.Greeting));

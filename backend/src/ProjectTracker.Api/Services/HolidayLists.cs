@@ -12,6 +12,12 @@ public static class HolidayLists
 {
     public sealed record List(string Code, string Name, int Year, string Source, ListedHoliday[] Days);
 
+    /// <summary>Festivals with a look of their own that the whole country knows: Christmas every year, the others from the central list of that year.</summary>
+    public static IEnumerable<ListedHoliday> Festivals(DateOnly from, DateOnly to) =>
+        All.Where(l => l.Code == "IN").SelectMany(l => l.Days).Where(d => d.FestivalKey is not null and not "christmas")
+            .Concat(Enumerable.Range(from.Year, to.Year - from.Year + 1).Select(y => new ListedHoliday("Christmas", new(y, 12, 25), false, "christmas")))
+            .Where(d => d.Date >= from && d.Date <= to);
+
     private static ListedHoliday F(int m, int d, string name, string? theme = null) => new(name, new(2027, m, d), false, theme);
     private static ListedHoliday C(int m, int d, string name, string? theme = null) => new(name, new(2027, m, d), true, theme);
 

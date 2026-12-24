@@ -74,6 +74,9 @@ test('mentions from the list, answers with a quote, pins and drafts', async ({ p
   expect(await option.evaluate(o => { (o as HTMLElement).click(); return document.querySelector<HTMLTextAreaElement>('.composer-wrap textarea')!.selectionStart })).toBe('Ask @Arjun Singh '.length)
   await expect(box).toHaveValue('Ask @Arjun Singh today'); await box.fill('')
 
+  // One's own short message is as low as anybody else's: another page's styles once made it as tall as the window.
+  expect((await page.locator('.msg.own', { hasText: 'please' }).boundingBox())!.height).toBeLessThan(120)
+
   // Answering: the quote stands over the box, goes along, and leads back.
   const row = other.locator('.msg', { hasText: 'please' })
   await row.hover(); await row.getByRole('button', { name: 'Reply', exact: true }).click()

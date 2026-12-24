@@ -36,8 +36,8 @@ const WHY = 'Each code opens this console once if you lose your passkey. Print t
 
 /* ---------------- Getting in ---------------- */
 function Card({ title, text, children }: { title: string; text?: ReactNode; children: ReactNode }) {
-  return <main id="main" className="own-gate"><div className="own-card">
-    <span className="own-brand"><Logo size={34} /><b>Project Tracker</b><Pill tone="yellow">Owner</Pill></span>
+  return <main id="main" className="oc-gate"><div className="oc-card">
+    <span className="oc-brand"><Logo size={34} /><b>Project Tracker</b><Pill tone="yellow">Owner</Pill></span>
     <div><h1>{title}</h1>{text && <p className="muted">{text}</p>}</div>{children}</div></main>
 }
 
@@ -55,7 +55,7 @@ function Gate({ s, again }: { s: State; again: () => void }) {
     <button className="btn" disabled={busy} autoFocus onClick={() => go(async () => { const c = await addPasskey(); if (c.length) setCodes(c); else again() })}><Icon name="lock" size={16} />{busy ? 'Waiting for your device…' : 'Add a passkey'}</button>{leave}</Card>
   if (step === 'key') return <Card title={s.state === 'key' ? 'Set up the owner sign-in' : 'Use a key from the server'} text="Your email alone doesn't open this console. For the first passkey, make a one-time key on the server. It works for 15 minutes.">
     <form onSubmit={(e: FormEvent) => { e.preventDefault(); go(async () => { await post('/platform/session/setup', { code: text }); again() }) }}>{wrong}
-      <Field label="In Google Cloud Shell, run">{() => <code className="own-cmd">cd ~/pt2 && ./deploy/side-by-side/owner-key.sh</code>}</Field>
+      <Field label="In Google Cloud Shell, run">{() => <code className="oc-cmd">cd ~/pt2 && ./deploy/side-by-side/owner-key.sh</code>}</Field>
       <Field label="The key it prints">{i => <input id={i} className="input" value={text} onChange={e => setText(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} required autoFocus placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" />}</Field>
       <button className="btn" disabled={busy || !text.trim()}>{busy ? 'Checking…' : 'Go on'}</button></form>
     {s.state === 'passkey' ? <button className="link-btn" onClick={() => { setStep(''); setError(''); setText('') }}>Back</button> : leave}</Card>
@@ -63,10 +63,10 @@ function Gate({ s, again }: { s: State; again: () => void }) {
     <form onSubmit={(e: FormEvent) => { e.preventDefault(); go(async () => { await post('/platform/session/recover', { code: text }); again() }) }}>{wrong}
       <Field label="Recovery code">{i => <input id={i} className="input" value={text} onChange={e => setText(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} required autoFocus placeholder="XXXX-XXXX-XXXX-XXXX" />}</Field>
       <button className="btn" disabled={busy || !text.trim()}>{busy ? 'Checking…' : 'Open the console'}</button></form>
-    <span className="own-links"><button className="link-btn" onClick={() => { setStep(''); setError(''); setText('') }}>Back</button><button className="link-btn" onClick={() => { setStep('key'); setError(''); setText('') }}>I have no codes either</button></span></Card>
+    <span className="oc-links"><button className="link-btn" onClick={() => { setStep(''); setError(''); setText('') }}>Back</button><button className="link-btn" onClick={() => { setStep('key'); setError(''); setText('') }}>I have no codes either</button></span></Card>
   return <Card title="Confirm it's you" text={<>The code for <strong>{s.email}</strong> was right. Now use your passkey: fingerprint, face or the PIN of this device.</>}>{wrong}
     <button className="btn" disabled={busy} autoFocus onClick={() => go(async () => { await usePasskey(); again() })}><Icon name="lock" size={16} />{busy ? 'Waiting for your device…' : 'Use my passkey'}</button>
-    <span className="own-links"><button className="link-btn" onClick={() => { setStep('recover'); setError('') }}>I don't have my passkey</button>{leave}</span></Card>
+    <span className="oc-links"><button className="link-btn" onClick={() => { setStep('recover'); setError('') }}>I don't have my passkey</button>{leave}</span></Card>
 }
 
 /* ---------------- The console ---------------- */
@@ -105,16 +105,16 @@ function Console({ s }: { s: State }) {
   useEffect(() => { prefetch(['/platform/overview', '/platform/workspaces?q=&plan=&page=0', '/platform/users?q=', '/platform/payments', '/platform/privacy-requests', '/platform/settings', '/platform/meet', '/platform/audit', '/platform/security']) }, [])
   useEffect(() => { document.title = `${title} · Owner console` }, [title])
   useLayoutEffect(() => { window.scrollTo(0, 0) }, [at, id]) // the menu stays where it is, so a section starts at its top
-  return <div className="own">
+  return <div className="oc">
     <a href="#main" className="skip">Skip to content</a>
-    <aside className="own-side">
-      <Link to="/admin" className="own-brand" aria-label="Owner console"><Logo size={32} /><b>Project Tracker</b><Pill tone="yellow">Owner</Pill></Link>
+    <aside className="oc-side">
+      <Link to="/admin" className="oc-brand" aria-label="Owner console"><Logo size={32} /><b>Project Tracker</b><Pill tone="yellow">Owner</Pill></Link>
       {small ? <Select label="Section" value={at} onChange={k => nav(`/admin${k ? '/' + k : ''}`)} options={TABS.map(([value, label, icon]) => ({ value, label, icon: <Icon name={icon} size={18} /> }))} />
         : <nav aria-label="Owner console" className="set-group">{TABS.map(([k, l, icon]) => <NavLink key={k} to={`/admin${k ? '/' + k : ''}`} end={k === ''} className={({ isActive }) => (isActive ? 'on' : '')}><Icon name={icon} size={18} /><span className="set-name">{l}</span></NavLink>)}</nav>}
-      <div className="own-me"><span title={s.email}>{s.email}</span><button className="btn small ghost" onClick={out}><Icon name="signout" size={15} />Sign out</button></div>
+      <div className="oc-me"><span title={s.email}>{s.email}</span><button className="btn small ghost" onClick={out}><Icon name="signout" size={15} />Sign out</button></div>
     </aside>
-    <main id="main" className="own-main">
-      <header>{id && <Link to="/admin/workspaces" className="own-back"><Icon name="back" size={15} />All workspaces</Link>}<h1>{id ? 'Workspace' : title}</h1>
+    <main id="main" className="oc-main">
+      <header>{id && <Link to="/admin/workspaces" className="oc-back"><Icon name="back" size={15} />All workspaces</Link>}<h1>{id ? 'Workspace' : title}</h1>
         {at === '' && <p className="muted">Accounts, plans and health. What customers write is never shown here.</p>}</header>
       <div className="set-body">{at === 'security' ? <Security /> : adminPage(at, id) ?? <Empty title="There's no such section" action={<Link to="/admin" className="btn">Overview</Link>}>The link may be old.</Empty>}</div>
     </main>
@@ -127,8 +127,8 @@ export default function Owner({ meet }: { meet?: boolean }) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 401)) location.replace('/owner'); else setError(e instanceof ApiError ? e : new ApiError(0, 'Network problem. Check your connection.')) }) }, [])
   useEffect(load, [load])
   useEffect(() => { const over = () => { forgetPages(); location.replace('/owner') }; addEventListener('pt:owner-out', over); const off = onStepUp(usePasskey); return () => { removeEventListener('pt:owner-out', over); off() } }, [])
-  if (error) return <div className="own-gate"><ErrorState error={error} retry={load} /></div>
-  if (!s) return <div className="own-gate"><Loading rows={1} /></div>
+  if (error) return <div className="oc-gate"><ErrorState error={error} retry={load} /></div>
+  if (!s) return <div className="oc-gate"><Loading rows={1} /></div>
   if (s.state !== 'in') return <Gate key={s.state + s.mayAdd} s={s} again={load} />
   return meet ? <MeetBack /> : <Console s={s} />
 }
@@ -143,5 +143,5 @@ function MeetBack() {
     if (!code || !state) { nav('/admin/controls', { replace: true }); return }
     run(() => post('/platform/meet/connect', { code, state }), 'Google connected. One press starts a call now.').finally(() => nav('/admin/controls', { replace: true }))
   }, [params, nav, run])
-  return <div className="own-gate"><Loading rows={1} /></div>
+  return <div className="oc-gate"><Loading rows={1} /></div>
 }

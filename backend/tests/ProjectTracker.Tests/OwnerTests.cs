@@ -209,6 +209,15 @@ public sealed class OwnerTests(ApiFactory factory) : IClassFixture<ApiFactory>, 
         Assert.True(await Db(db => db.OutboxEmails.AnyAsync(e => e.To == "p@acme.in" && e.Subject.Contains("Support removed"))));
     }
 
+    [Fact]
+    public void Christmas_and_the_national_festivals_are_known_without_a_list_of_ones_own()
+    {
+        DateOnly D(string s) => DateOnly.Parse(s);
+        Assert.Equal("christmas", Assert.Single(ProjectTracker.Api.Services.HolidayLists.Festivals(D("2026-12-24"), D("2026-12-31"))).FestivalKey);
+        Assert.Equal("christmas", Assert.Single(ProjectTracker.Api.Services.HolidayLists.Festivals(D("2027-12-24"), D("2027-12-31"))).FestivalKey);
+        Assert.Equal("diwali", Assert.Single(ProjectTracker.Api.Services.HolidayLists.Festivals(D("2027-10-28"), D("2027-11-04"))).FestivalKey);
+    }
+
     [Theory]
     [InlineData("2026-12-25", "2026-12-24", true)]  // Friday: Thursday is a working day
     [InlineData("2026-12-25", "2026-12-23", false)]
