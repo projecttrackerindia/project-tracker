@@ -35,3 +35,6 @@ updates:
   - package-ecosystem: docker
     directory: /deploy/scanner
     schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
+    directory: /deploy/side-by-side
+    schedule: { interval: weekly }

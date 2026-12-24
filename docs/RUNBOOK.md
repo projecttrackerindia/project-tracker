@@ -35,8 +35,62 @@ The rest of this page is about the bigger setup in `infra/terraform`. For the se
   ```
 - **Once, alerts** (free now): Monitoring > Uptime checks for `https://app.projecttracker.in/health` and `https://projecttracker.in`, and
   log-based alerts to support@projecttracker.in for `logName:"pt2-backup" severity>=ERROR` and for many answers with status 401 or 429.
+- **The daily check:** log name `pt2-daily`, one line a day; an email comes only when something is wrong. By hand: `sudo bash /opt/pt2/daily-check.sh show`.
+- **After restoring a backup:** `sudo bash /opt/pt2/local-db.sh roles` gives the API's login its rights again.
+- **Firewall rules** (connection limits, metadata server): `sudo bash /opt/pt2/firewall.sh off` takes them away, `on` puts them back.
 - **Break-in on the server:** take a snapshot of its disk first (evidence), then close it off with the firewall. Then replace what it could read:
   every value in `/opt/pt2/api.env`, the database password, and the keys in Secret Manager. Follow "Security incident" below.
+
+### Close SSH to the internet
+
+Everything below is in Cloud Shell. `P` is the project ID. The scripts look up where the server is; here: `Z=$(gcloud compute instances list --project $P --filter=name=pt-app --format='value(zone.basename())')`.
+
+1. Open the way through Google's tunnel, and try it. This changes nothing for the normal way:
+
+   ```bash
+   gcloud services enable iap.googleapis.com --project $P
+   gcloud compute firewall-rules create pt-ssh-iap --project $P --network default --allow tcp:22 --source-ranges 35.235.240.0/20 --target-tags pt-web
+   gcloud projects add-iam-policy-binding $P --member "user:$(gcloud config get-value account)" --role roles/iap.tunnelResourceAccessor --condition None
+   gcloud compute ssh pt-app --project $P --zone $Z --tunnel-through-iap --command true && echo WORKS
+   ```
+2. Only after WORKS: let the scripts use it (`echo on > ~/.pt-iap`), then see which rules open port 22 to everyone and switch those off:
+
+   ```bash
+   gcloud compute firewall-rules list --project $P --filter 'sourceRanges:0.0.0.0/0' --format 'table(name,allowed[].map().firewall_rule().list(),disabled)'
+   gcloud compute firewall-rules update default-allow-ssh --project $P --disabled
+   ```
+   Other servers in the project on that rule lose direct SSH too.
+3. Back: `gcloud compute firewall-rules update default-allow-ssh --project $P --no-disabled` and `rm ~/.pt-iap`.
+
+### Stop the earlier site's releases from reaching the server
+
+The earlier site's GitHub workflows may sign in to Google as `pt-deploy`. Look first: `gcloud iam workload-identity-pools list --location global --project $P`.
+
+```bash
+gcloud iam workload-identity-pools update github --location global --project $P --disabled      # back: --no-disabled
+gcloud iam service-accounts disable pt-deploy@$P.iam.gserviceaccount.com --project $P            # back: enable
+for w in $(gh workflow list -R <owner>/<repo> --json name,path -q '.[] | select(.path|test("deploy|release|rollback|staging|restore-test")) | .path'); do gh workflow disable $(basename $w) -R <owner>/<repo>; done   # back: gh workflow enable
+```
+The same for the pool `github-staging` if the list shows it.
+
+### Roles the server no longer needs
+
+Look first. A role may only go when its use is really gone:
+
+```bash
+SA=serviceAccount:pt-app@$P.iam.gserviceaccount.com
+gcloud projects get-iam-policy $P --flatten bindings --filter "bindings.members:$SA" --format 'value(bindings.role)'
+gcloud sql instances list --project $P                      # must be empty before the next line
+gcloud projects remove-iam-policy-binding $P --member $SA --role roles/cloudsql.client --condition None
+gcloud projects remove-iam-policy-binding $P --member $SA --role roles/aiplatform.user --condition None   # only the earlier site used it
+gcloud storage hmac list --project $P --service-account pt-app@$P.iam.gserviceaccount.com                 # the earlier site's file key; ACTIVE ones work from anywhere
+gcloud storage hmac update <access-id> --deactivate --project $P                                          # back: --activate
+# backups: add and read, not delete
+for r in objectCreator objectViewer; do gcloud storage buckets add-iam-policy-binding gs://$P-pt2-backups --member $SA --role roles/storage.$r; done
+gcloud storage buckets remove-iam-policy-binding gs://$P-pt2-backups --member $SA --role roles/storage.objectUser
+```
+To go back, use `add-iam-policy-binding` with the same role. Keep `artifactregistry.reader`, `logging.logWriter` and `monitoring.metricWriter`, the key's
+`cryptoKeyEncrypterDecrypter`, `objectUser` on the files bucket, and `run.invoker` on the scanner.
 
 ## Deploy
 
