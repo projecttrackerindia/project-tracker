@@ -44,7 +44,10 @@ typing the workspace name.
 - **Hidden projects**: the middleware works out which projects and chats this person may not see, and a database query filter named `visible`
   leaves them out of every query: lists, search, dashboard, report, AI facts, export, chats, files. New endpoints are covered without doing anything.
   `IgnoreQueryFilters(AppDbContext.AlsoHidden)` is for bookkeeping only (unique keys, blockers, storage quota); never show what it returns.
-- **Handled separately**: notices to people outside, old notices, time rows ("Private project"), blockers in a hidden project, tasks shared in a chat,
+- **Notices** say which project, task and chat they are about (`Notifier`, `About`) and are left out once that is hidden (`Viewer.NoticesAsync`). One that points
+  at a task or project without saying so stays hidden. Notices about someone's hours or time off show only while the reader decides about that person.
+- **Changes to people** in a workspace wait for each other and look again at who is asking (`PeopleTurn`). A removal or a new role ends open connections.
+- **Handled separately**: notices to people outside, time rows ("Private project"), blockers in a hidden project (only "Blocked"), tasks shared in a chat,
   open chat connections, and the weekly email (one per reader).
 - **App**: `/me` returns `can`, `managesPeople` and `ask` (whom to ask). Screens hide or explain; the server decides.
 
@@ -66,9 +69,9 @@ Everything on a team-only project is also limited to people who can see it (othe
 | `GET /tasks/{id}/history`, `/projects/{id}/deleted-tasks` | new | Anyone who sees the project. Names of hidden projects are left out |
 | `POST /tasks/bulk` | new | Each task by its own rule above; the answer lists the ones left alone and why |
 | `POST /tasks/{id}/duplicate` | new | Create tasks |
-| `POST /tasks/{id}/move` | new | Task people, with Create tasks in the other project. An assignee who may not be let in there is taken off |
+| `POST /tasks/{id}/move` | new | Task people, with Create tasks in the other project. Out of a team-only project: only who may edit that project. An assignee who may not be let in there is taken off |
 | `PUT`, `DELETE /tasks/{id}/repeat`; `PUT /tasks/{id}/labels` | new | Task people |
-| `POST /labels`; `PUT`, `DELETE /labels/{id}` | new | Create tasks; Edit other people's tasks. Never guests |
+| `POST /labels`; `PUT`, `DELETE /labels/{id}` | new | Create tasks; Edit other people's tasks. Never guests. Guests read only labels on tasks they see |
 | `GET /tasks/export.csv`, `.xlsx` | new | The tasks they see; the hours column needs Download hours |
 | `PATCH`, `DELETE /comments/{id}` | new | Its author; deleting also the project lead, owners and admins |
 | `POST /tasks/{id}/comments` | Any member | Anyone who sees the project |
@@ -97,9 +100,11 @@ Everything on a team-only project is also limited to people who can see it (othe
 | `PUT /ai/enabled`, `PUT /workspace` | Admins | Workspace settings; who sees hours: owners and admins only |
 | `GET /workspace`, `/holidays`, `/festivals`, `/theme`, `/ai/status` | Any member | The same |
 | `GET /members`, `/teams`, `/offices` | Any member | Staff; guests get names of people they work with, and no teams or offices |
-| `POST /members/invite` | Admins | Invite people, up to their own role |
-| `PUT /members/{id}` | Admins | Manage people, not above themselves; the line for title and hours when allowed |
-| `DELETE /members/{id}` | Admins, owners only by owners | Manage people, not above themselves |
+| `POST /members/invite` | Admins | Invite people, up to their own role. The answer has the address and role only. Until someone joins, others see "Invited" and the address (guests: "Invited person"), never the name on their account |
+| `PUT /members/{id}` | Admins | Manage people, not above themselves; the line for title and hours when allowed. Only owners and admins may change who they themselves or people above them report to, or make themselves or their own team someone's manager or stand-in |
+| `DELETE /members/{id}` | Admins, owners only by owners | Manage people, not above themselves. They leave every project and chat; coming back, they start with what they are given then |
+| `GET /leave/rules` | new | Staff |
+| `GET /files/space` | new | Everyone; how much is used only for staff |
 | Teams, offices, holidays: add, change, remove | Admins | Manage teams, offices and holidays |
 | `GET /audit` | Admins | Owners and admins |
 | `/roles`, `/roles/projects` | new | Owners and admins |
@@ -121,6 +126,8 @@ Everything on a team-only project is also limited to people who can see it (othe
 
 ## Known limits
 
-- A task's total hours are visible to everyone who sees the task. With one assignee, that total is that person's hours on it.
+- Hours on a task or project are left out when someone worked on it whose hours the reader may not see. So a lead without "See everyone's hours" gets
+  no hours total and no budget warning for a project with people outside their line. That hours are left out also says that there are some.
+- Whoever was asked to approve a timesheet or time off keeps that request until it is decided, also when the person gets another manager meanwhile.
 - With several API servers, an open chat connection on another server is dropped when it next reconnects, not at once.
 - Emails already sent before a project was made team-only can't be taken back.

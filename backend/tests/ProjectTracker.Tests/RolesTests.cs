@@ -180,7 +180,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/tasks/bulk", Everyone, async _ => ("/api/tasks/bulk", new { ids = new[] { await NewTask(open) }, priority = "High" })), // each task has its own answer: see TaskTests
             R("POST /api/tasks/bulk #into a team-only project", sees, async _ => ("/api/tasks/bulk", new { ids = new[] { await NewTask(open) }, projectId = closed })),
             R("POST " + task + "/duplicate", Everyone, _ => T(open, "/duplicate")), R("POST " + task + "/duplicate #team-only", sees, _ => T(closed, "/duplicate")),
-            R("POST " + task + "/move", "OAJD", _ => T(open, "/move", new { projectId = closed })), R("POST " + task + "/move #out of a team-only project", "OAJD", _ => T(closed, "/move", new { projectId = open })),
+            R("POST " + task + "/move", "OAJD", _ => T(open, "/move", new { projectId = closed })), R("POST " + task + "/move #out of a team-only project", "OAJ", _ => T(closed, "/move", new { projectId = open })),
             R("PUT " + task + "/repeat", edits, _ => T(open, "/repeat", new { every = "Week", days = 1 })), R("PUT " + task + "/repeat #team-only", "OAJD", _ => T(closed, "/repeat", new { every = "Week", days = 1 })),
             R("DELETE " + task + "/repeat", edits, _ => T(open, "/repeat")), R("DELETE " + task + "/repeat #team-only", "OAJD", _ => T(closed, "/repeat")),
             R("GET /api/labels", Everyone), R("POST /api/labels", Staff, body: new { name = "Bug" }),
@@ -211,7 +211,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/leave/{id:guid}/approve", approves, async _ => ($"/api/leave/{await NewLeave()}/approve", note)),
             R("POST /api/leave/{id:guid}/decline", approves, async _ => ($"/api/leave/{await NewLeave()}/decline", note)),
             R("POST /api/leave/{id:guid}/cancel", "D", async _ => ($"/api/leave/{await NewLeave()}/cancel", null)),
-            R("GET /api/leave/rules", Everyone), R("PUT /api/leave/rules", Admins, body: new { on = false, yearStartMonth = 1 }), R("POST /api/leave/adjust", Admins, body: new { memberId = id['D'], kind = "Paid", days = 1, note = "x" }),
+            R("GET /api/leave/rules", Staff), R("PUT /api/leave/rules", Admins, body: new { on = false, yearStartMonth = 1 }), R("POST /api/leave/adjust", Admins, body: new { memberId = id['D'], kind = "Paid", days = 1, note = "x" }),
             R("GET /api/leave/balances", Everyone), R("GET /api/leave/balances #of someone", line, $"/api/leave/balances?memberId={id['D']}"), R("GET /api/leave/team", Everyone),
             R("GET /api/leave/export.csv", Admins, $"/api/leave/export.csv?from={Week:yyyy-MM-dd}&to={Today:yyyy-MM-dd}"),
             R("POST /api/leave #for someone else", Admins, async _ => ("/api/leave", new { type = "Leave", startDate = Today.AddDays(400), endDate = Today.AddDays(400), onBehalfOf = await NewPerson() })),
@@ -454,9 +454,9 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         // The hours still count, without saying on what. Its own people and the managers above them see all of it.
         Assert.Contains("Private project", await (await http['L'].GetAsync(places.First(p => p.Contains("time/export.csv")))).Content.ReadAsStringAsync());
         Assert.Contains("Private project", await (await http['L'].GetAsync(places.First(p => p.Contains("/time/week")))).Content.ReadAsStringAsync());
-        Assert.Equal(1, (await Json(await http['P'].GetAsync($"/api/tasks/{opened}"))).GetProperty("hiddenBlockers").GetInt32());
+        Assert.True((await Json(await http['P'].GetAsync($"/api/tasks/{opened}"))).GetProperty("blocked").GetBoolean()); // that it waits, and nothing about for what
         var blocked = await http['P'].PatchAsJsonAsync($"/api/tasks/{opened}", new { status = "Done" });
-        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode); Assert.DoesNotContain(Secret, await blocked.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode); Assert.Contains("Blocked. This task can't start yet.", await blocked.Content.ReadAsStringAsync()); Assert.DoesNotContain("project", await blocked.Content.ReadAsStringAsync());
         foreach (var who in "OAJDMB") Assert.Contains(Secret, await (await http[who].GetAsync("/api/projects")).Content.ReadAsStringAsync());
 
         // No new notices went to people outside, and one of its tasks can't be passed on in a chat where not everyone may see it.
@@ -586,12 +586,12 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         async Task<string> Type(char who) => (await Json(await http[who].GetAsync($"/api/leave?year={Today.Year}&month={Today.Month}"))).GetProperty("leave").EnumerateArray().Where(l => l.GetProperty("id").GetGuid() == away).Select(l => l.GetProperty("type").GetString()!).FirstOrDefault("hidden");
         Assert.Equal("Sick", await Type('M')); Assert.Equal("Sick", await Type('B')); Assert.Equal("Leave", await Type('L')); Assert.Equal("hidden", await Type('G'));
 
-        // On an open project, who logged what follows the hours setting; the total stays.
+        // On an open project, who logged what follows the hours setting, and so does the total.
         var task = await NewTask(open);
         await Add(new TimeEntry { MemberId = id['D'], TaskId = task, ProjectId = open, Date = Today, Minutes = 60, Note = "x" }, e => e.Id);
         var seen = await Json(await http['L'].GetAsync($"/api/tasks/{task}"));
-        Assert.Equal(1, seen.GetProperty("task").GetProperty("loggedHours").GetDecimal()); Assert.Empty(seen.GetProperty("timeLog").EnumerateArray());
-        Assert.Single((await Json(await http['B'].GetAsync($"/api/tasks/{task}"))).GetProperty("timeLog").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, seen.GetProperty("task").GetProperty("loggedHours").ValueKind); Assert.Equal(JsonValueKind.Null, seen.GetProperty("hoursWithSubtasks").ValueKind); Assert.Empty(seen.GetProperty("timeLog").EnumerateArray());
+        var boss = await Json(await http['B'].GetAsync($"/api/tasks/{task}")); Assert.Single(boss.GetProperty("timeLog").EnumerateArray()); Assert.Equal(1, boss.GetProperty("task").GetProperty("loggedHours").GetDecimal());
 
         var people = await (await http['G'].GetAsync("/api/members")).Content.ReadAsStringAsync();
         Assert.Contains("Dev Worker", people); Assert.DoesNotContain("Mira Manager", people); Assert.DoesNotContain("d@roles.test", people);

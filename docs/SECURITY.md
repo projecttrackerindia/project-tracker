@@ -33,7 +33,9 @@ Where each layer stands:
 
 ## Details
 
-**Tenant isolation.** Every table that holds company data has a `WorkspaceId`. EF Core global query filters add `WHERE WorkspaceId = <current workspace>` to every query, and default to *no rows* when no workspace is set. A save-time guard refuses to write a row belonging to another workspace (`Cross-workspace write blocked`). Integration tests cover cross-company reads.
+**Tenant isolation.** Every table that holds company data has a `WorkspaceId`. EF Core global query filters add `WHERE WorkspaceId = <current workspace>` to every query, and default to *no rows* when no workspace is set. A save-time guard refuses to write a row belonging to another workspace (`Cross-workspace write blocked`). A test calls every route as every role and as another company, and fails if marked data shows up; it takes the routes from the app itself, so new ones are covered.
+
+**Links between tables.** The database itself refuses a row that points at a person, project, task or chat of another workspace: foreign keys on `(WorkspaceId, ...)`, checked when a transaction ends. The list is in the migration `SecAccess`; a new column of that kind needs one too, and a test says so. If that migration stops with "These rows point at something that is missing or in another workspace", nothing was changed. `tools/check-links.sql` lists the same rows and only reads: look at each one and correct it by hand. Without a key, because old rows may point at something deleted since: tasks shown under a message, what a notice is about, and who asked to be erased.
 
 **Field encryption.** `Security/Encryption.cs`. Each workspace gets a random 256-bit data key, stored only in wrapped form (wrapped by Cloud KMS in production, or by a local master key in development). Ciphertext format: `version (1) | keyId (16) | nonce (12) | tag (16) | ciphertext`. The workspace ID and key ID are bound in as additional authenticated data, so ciphertext copied into another workspace fails to decrypt. Encrypted fields: comment bodies, message bodies and leave reasons.
 

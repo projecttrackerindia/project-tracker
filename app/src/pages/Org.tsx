@@ -109,7 +109,7 @@ function PersonModal({ m, team, onClose, onOpen, onSaved }: { m: Member; team?: 
     <Link to={`/tasks?assignee=${m.id}`} className="btn ghost">See tasks</Link>
     {can(me, 'people.manage') && !above(m.role, me?.role) ? <button className="btn" onClick={() => setMoving(true)}>Change manager</button>
       : m.id !== me?.memberId && <button className="btn" disabled={busy} onClick={() => run(async () => { const c = await post<{ id: string }>('/conversations/direct', { memberId: m.id }); nav(`/messages?c=${c.id}`) })}>Message</button>}</>}>
-    <div className="profile-head"><Face id={m.id} quiet name={m.name} color={m.avatarColor} size={60} /><span className="s-cut"><b className="s-cut">{m.title || m.role}</b><span className="small muted s-cut"><PresenceLine id={m.id} /></span><a className="small s-cut" href={`mailto:${m.email}`}>{m.email}</a></span>{m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}</div>
+    <div className="profile-head"><Face id={m.id} quiet name={m.name} color={m.avatarColor} size={60} /><span className="s-cut"><b className="s-cut">{m.title || m.role}</b><span className="small muted s-cut"><PresenceLine id={m.id} /></span>{m.name !== m.email && <a className="small s-cut" href={`mailto:${m.email}`}>{m.email}</a>}</span>{m.status === 'Invited' && <Pill tone="yellow">Invited</Pill>}</div>
     <dl className="facts">
       <dt>Reports to</dt><dd>{who(boss)}</dd>
       {reports.length > 0 && <><dt>Reports</dt><dd className="org-links">{reports.map(r => <span key={r.id}>{who(r)}</span>)}</dd></>}

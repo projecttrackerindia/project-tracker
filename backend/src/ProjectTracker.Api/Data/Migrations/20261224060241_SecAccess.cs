@@ -18,8 +18,8 @@ namespace ProjectTracker.Api.Data.Migrations
         {
             ["Members"] = """
                 ProjectMembers.MemberId Projects.LeadMemberId Tasks.AssigneeMemberId Tasks.CreatedByMemberId Tasks.DeletedByMemberId Comments.AuthorMemberId TimeEntries.MemberId RunningTimers.MemberId
-                Timesheets.MemberId Timesheets.ReviewerMemberId LeaveRequests.MemberId LeaveRequests.ApproverMemberId LeaveLines.MemberId LeaveLines.ByMemberId ConversationMembers.MemberId Conversations.LeftMemberId Messages.AuthorMemberId
-                MessageReactions.MemberId MessageMentions.MemberId ThreadSeen.MemberId Attachments.UploaderMemberId Notifications.RecipientMemberId Members.ReportsToMemberId Members.BackupApproverMemberId Teams.HeadMemberId
+                Timesheets.MemberId Timesheets.ReviewerMemberId LeaveRequests.MemberId LeaveRequests.ApproverMemberId LeaveLines.MemberId LeaveLines.ByMemberId ConversationMembers.MemberId Conversations.LeftMemberId Conversations.CreatedByMemberId Messages.AuthorMemberId Messages.PinnedByMemberId
+                MessageReactions.MemberId MessageMentions.MemberId ThreadSeen.MemberId Attachments.UploaderMemberId Notifications.RecipientMemberId Members.ReportsToMemberId Members.BackupApproverMemberId Members.InvitedByMemberId Teams.HeadMemberId
                 TaskRepeats.AssigneeMemberId TaskRepeats.CreatedByMemberId PushDevices.MemberId PresenceChoices.MemberId AlertChoices.MemberId ReturnWatches.WatcherMemberId ReturnWatches.TargetMemberId MeetConnections.MemberId AiUsage.MemberId
                 """,
             ["Projects"] = """

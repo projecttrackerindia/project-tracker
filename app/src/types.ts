@@ -21,7 +21,7 @@ export interface Member {
 export type Visibility = 'Everyone' | 'Team'
 export interface Project {
   id: string; name: string; key: string; goal: string; color: string; leadMemberId: string | null; memberIds: string[]
-  startDate: string | null; endDate: string | null; hoursBudget: number | null; loggedHours: number; openTasks: number
+  startDate: string | null; endDate: string | null; hoursBudget: number | null; /** Empty when it holds hours of someone this person may not see. */ loggedHours: number | null; openTasks: number
   doneTasks: number; progress: number; health: 'Late' | 'AtRisk' | 'OnTrack'; budgetWarning: boolean
   /** Team: only its team, the managers above them, owners and admins. */ visibility: Visibility
 }
@@ -29,7 +29,7 @@ export interface Project {
 export interface Task {
   id: string; key: string; projectId: string; projectName: string; projectColor: string; title: string; description: string
   status: TaskStatus; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null
-  estimateHours: number | null; loggedHours: number; checklistDone: number; checklistTotal: number; isLate: boolean
+  estimateHours: number | null; /** Empty when it holds hours of someone this person may not see. */ loggedHours: number | null; checklistDone: number; checklistTotal: number; isLate: boolean
   daysLate: number; sortOrder: number; completedAt: string | null
   createdByMemberId: string; /** The server's own rule: assignee, creator, project lead, leads and admins. */ canEdit: boolean; fileCount: number
   /** The bigger task it is part of. */ parentTaskId: string | null; parentTitle: string | null; subtasksDone: number; subtasksTotal: number
@@ -41,8 +41,8 @@ export interface TimeLog { id: string; memberId: string; date: string; hours: nu
 export interface Dependency { taskId: string; key: string; title: string; status: TaskStatus; direction: 'NeedsFirst' | 'WaitingOnThis' }
 export interface TaskDetail {
   task: Task; createdByMemberId: string; checklist: ChecklistItem[]; comments: Comment[]; timeLog: TimeLog[]
-  dependencies: Dependency[]; canEdit: boolean; canDelete: boolean; canAssign: boolean; /** Unfinished tasks it waits for in projects this person can't see. */ hiddenBlockers: number
-  subtasks: Task[]; hoursWithSubtasks: number; repeat: Repeat | null
+  dependencies: Dependency[]; canEdit: boolean; canDelete: boolean; canAssign: boolean; /** It waits for something unfinished, which may be somewhere this person can't see. */ blocked: boolean
+  subtasks: Task[]; hoursWithSubtasks: number | null; repeat: Repeat | null
 }
 export interface Repeat { every: 'Day' | 'Week' | 'Month'; /** Monday = 1 ... Sunday = 64. */ days: number; /** 0: the last work day. */ monthDay: number; leadDays: number; next: string }
 export interface Label { id: string; name: string; color: string }
@@ -97,7 +97,7 @@ export interface Attachment {
 /** Something about a file changed, sent to everyone who may have it on screen. */
 export interface FileNews { conversationId: string | null; messageId: string | null; taskId: string | null; file: Attachment }
 export interface FileRow { file: Attachment; place: string; link: string; canRemove: boolean }
-export interface FileSpace { used: number; files: number; quota: number; maxFile: number; programs: 'NotAllowed' | 'LockedZipOnly' | 'Warn'; antivirus: boolean }
+export interface FileSpace { /** Empty for guests, like files and quota. */ used: number | null; files: number | null; quota: number | null; maxFile: number; programs: 'NotAllowed' | 'LockedZipOnly' | 'Warn'; antivirus: boolean }
 /** The message being answered, as it is now. */
 export interface Quote { id: string; authorMemberId: string; text: string; deleted: boolean; parentMessageId: string | null }
 export interface Reaction { emoji: string; memberIds: string[] }

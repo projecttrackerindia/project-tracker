@@ -1,57 +1,71 @@
--- Only reads. Run on a copy or the live database BEFORE the release with the migration SecAccess: any row it lists would stop that migration.
--- The same list is in the migration (Links). No rows means all is well.
-select * from (
-select 'ProjectMembers.MemberId' as at, count(*) as n from "ProjectMembers" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Projects.LeadMemberId' as at, count(*) as n from "Projects" x where x."LeadMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."LeadMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Tasks.AssigneeMemberId' as at, count(*) as n from "Tasks" x where x."AssigneeMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."AssigneeMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Tasks.CreatedByMemberId' as at, count(*) as n from "Tasks" x where x."CreatedByMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."CreatedByMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Tasks.DeletedByMemberId' as at, count(*) as n from "Tasks" x where x."DeletedByMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."DeletedByMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Comments.AuthorMemberId' as at, count(*) as n from "Comments" x where x."AuthorMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."AuthorMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TimeEntries.MemberId' as at, count(*) as n from "TimeEntries" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'RunningTimers.MemberId' as at, count(*) as n from "RunningTimers" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Timesheets.MemberId' as at, count(*) as n from "Timesheets" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Timesheets.ReviewerMemberId' as at, count(*) as n from "Timesheets" x where x."ReviewerMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."ReviewerMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'LeaveRequests.MemberId' as at, count(*) as n from "LeaveRequests" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'LeaveRequests.ApproverMemberId' as at, count(*) as n from "LeaveRequests" x where x."ApproverMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."ApproverMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'LeaveLines.MemberId' as at, count(*) as n from "LeaveLines" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'LeaveLines.ByMemberId' as at, count(*) as n from "LeaveLines" x where x."ByMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."ByMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ConversationMembers.MemberId' as at, count(*) as n from "ConversationMembers" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Messages.AuthorMemberId' as at, count(*) as n from "Messages" x where x."AuthorMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."AuthorMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'MessageReactions.MemberId' as at, count(*) as n from "MessageReactions" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'MessageMentions.MemberId' as at, count(*) as n from "MessageMentions" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ThreadSeen.MemberId' as at, count(*) as n from "ThreadSeen" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Attachments.UploaderMemberId' as at, count(*) as n from "Attachments" x where x."UploaderMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."UploaderMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Notifications.RecipientMemberId' as at, count(*) as n from "Notifications" x where x."RecipientMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."RecipientMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Members.ReportsToMemberId' as at, count(*) as n from "Members" x where x."ReportsToMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."ReportsToMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Members.BackupApproverMemberId' as at, count(*) as n from "Members" x where x."BackupApproverMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."BackupApproverMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Teams.HeadMemberId' as at, count(*) as n from "Teams" x where x."HeadMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."HeadMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TaskRepeats.AssigneeMemberId' as at, count(*) as n from "TaskRepeats" x where x."AssigneeMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."AssigneeMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TaskRepeats.CreatedByMemberId' as at, count(*) as n from "TaskRepeats" x where x."CreatedByMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."CreatedByMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'PushDevices.MemberId' as at, count(*) as n from "PushDevices" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'PresenceChoices.MemberId' as at, count(*) as n from "PresenceChoices" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'AlertChoices.MemberId' as at, count(*) as n from "AlertChoices" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ReturnWatches.WatcherMemberId' as at, count(*) as n from "ReturnWatches" x where x."WatcherMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."WatcherMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ReturnWatches.TargetMemberId' as at, count(*) as n from "ReturnWatches" x where x."TargetMemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."TargetMemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'MeetConnections.MemberId' as at, count(*) as n from "MeetConnections" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'AiUsage.MemberId' as at, count(*) as n from "AiUsage" x where x."MemberId" is not null and not exists (select 1 from "Members" p where p."Id" = x."MemberId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ProjectMembers.ProjectId' as at, count(*) as n from "ProjectMembers" x where x."ProjectId" is not null and not exists (select 1 from "Projects" p where p."Id" = x."ProjectId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Tasks.ProjectId' as at, count(*) as n from "Tasks" x where x."ProjectId" is not null and not exists (select 1 from "Projects" p where p."Id" = x."ProjectId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TimeEntries.ProjectId' as at, count(*) as n from "TimeEntries" x where x."ProjectId" is not null and not exists (select 1 from "Projects" p where p."Id" = x."ProjectId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TaskRepeats.ProjectId' as at, count(*) as n from "TaskRepeats" x where x."ProjectId" is not null and not exists (select 1 from "Projects" p where p."Id" = x."ProjectId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Conversations.ProjectId' as at, count(*) as n from "Conversations" x where x."ProjectId" is not null and not exists (select 1 from "Projects" p where p."Id" = x."ProjectId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ChecklistItems.TaskId' as at, count(*) as n from "ChecklistItems" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Comments.TaskId' as at, count(*) as n from "Comments" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TaskDependencies.TaskId' as at, count(*) as n from "TaskDependencies" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TaskDependencies.DependsOnTaskId' as at, count(*) as n from "TaskDependencies" x where x."DependsOnTaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."DependsOnTaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TimeEntries.TaskId' as at, count(*) as n from "TimeEntries" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'RunningTimers.TaskId' as at, count(*) as n from "RunningTimers" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TaskEvents.TaskId' as at, count(*) as n from "TaskEvents" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'TaskLabels.TaskId' as at, count(*) as n from "TaskLabels" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Attachments.TaskId' as at, count(*) as n from "Attachments" x where x."TaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."TaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Tasks.ParentTaskId' as at, count(*) as n from "Tasks" x where x."ParentTaskId" is not null and not exists (select 1 from "Tasks" p where p."Id" = x."ParentTaskId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ConversationMembers.ConversationId' as at, count(*) as n from "ConversationMembers" x where x."ConversationId" is not null and not exists (select 1 from "Conversations" p where p."Id" = x."ConversationId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Messages.ConversationId' as at, count(*) as n from "Messages" x where x."ConversationId" is not null and not exists (select 1 from "Conversations" p where p."Id" = x."ConversationId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'MessageMentions.ConversationId' as at, count(*) as n from "MessageMentions" x where x."ConversationId" is not null and not exists (select 1 from "Conversations" p where p."Id" = x."ConversationId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'ThreadSeen.ConversationId' as at, count(*) as n from "ThreadSeen" x where x."ConversationId" is not null and not exists (select 1 from "Conversations" p where p."Id" = x."ConversationId" and p."WorkspaceId" = x."WorkspaceId") union all
-select 'Attachments.ConversationId' as at, count(*) as n from "Attachments" x where x."ConversationId" is not null and not exists (select 1 from "Conversations" p where p."Id" = x."ConversationId" and p."WorkspaceId" = x."WorkspaceId")
-) b where n > 0 order by at;
+-- Only reads. Run it on the live database BEFORE the release with the migration SecAccess: any row it finds would stop that migration.
+-- The same list is in the migration (Links). Columns that this database doesn't have yet are skipped.
+do $$
+declare l text; p text[]; n bigint; bad int := 0;
+begin
+  foreach l in array array[
+    'ProjectMembers.MemberId.Members',
+    'Projects.LeadMemberId.Members',
+    'Tasks.AssigneeMemberId.Members',
+    'Tasks.CreatedByMemberId.Members',
+    'Tasks.DeletedByMemberId.Members',
+    'Comments.AuthorMemberId.Members',
+    'TimeEntries.MemberId.Members',
+    'RunningTimers.MemberId.Members',
+    'Timesheets.MemberId.Members',
+    'Timesheets.ReviewerMemberId.Members',
+    'LeaveRequests.MemberId.Members',
+    'LeaveRequests.ApproverMemberId.Members',
+    'LeaveLines.MemberId.Members',
+    'LeaveLines.ByMemberId.Members',
+    'ConversationMembers.MemberId.Members',
+    'Conversations.LeftMemberId.Members',
+    'Conversations.CreatedByMemberId.Members',
+    'Messages.AuthorMemberId.Members',
+    'Messages.PinnedByMemberId.Members',
+    'MessageReactions.MemberId.Members',
+    'MessageMentions.MemberId.Members',
+    'ThreadSeen.MemberId.Members',
+    'Attachments.UploaderMemberId.Members',
+    'Notifications.RecipientMemberId.Members',
+    'Members.ReportsToMemberId.Members',
+    'Members.BackupApproverMemberId.Members',
+    'Members.InvitedByMemberId.Members',
+    'Teams.HeadMemberId.Members',
+    'TaskRepeats.AssigneeMemberId.Members',
+    'TaskRepeats.CreatedByMemberId.Members',
+    'PushDevices.MemberId.Members',
+    'PresenceChoices.MemberId.Members',
+    'AlertChoices.MemberId.Members',
+    'ReturnWatches.WatcherMemberId.Members',
+    'ReturnWatches.TargetMemberId.Members',
+    'MeetConnections.MemberId.Members',
+    'AiUsage.MemberId.Members',
+    'ProjectMembers.ProjectId.Projects',
+    'Tasks.ProjectId.Projects',
+    'TimeEntries.ProjectId.Projects',
+    'TaskRepeats.ProjectId.Projects',
+    'Conversations.ProjectId.Projects',
+    'ChecklistItems.TaskId.Tasks',
+    'Comments.TaskId.Tasks',
+    'TaskDependencies.TaskId.Tasks',
+    'TaskDependencies.DependsOnTaskId.Tasks',
+    'TimeEntries.TaskId.Tasks',
+    'RunningTimers.TaskId.Tasks',
+    'TaskEvents.TaskId.Tasks',
+    'TaskLabels.TaskId.Tasks',
+    'Attachments.TaskId.Tasks',
+    'Tasks.ParentTaskId.Tasks',
+    'ConversationMembers.ConversationId.Conversations',
+    'Messages.ConversationId.Conversations',
+    'MessageMentions.ConversationId.Conversations',
+    'ThreadSeen.ConversationId.Conversations',
+    'Attachments.ConversationId.Conversations']
+  loop
+    p := string_to_array(l, '.'); -- table, column, what it points at
+    continue when not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = p[1] and column_name = p[2]);
+    execute format('select count(*) from %I x where x.%I is not null and not exists (select 1 from %I y where y."Id" = x.%I and y."WorkspaceId" = x."WorkspaceId")', p[1], p[2], p[3], p[2]) into n;
+    if n > 0 then bad := bad + 1; raise notice '%.%: % rows point at something in % that is missing or in another workspace', p[1], p[2], n, p[3]; end if;
+  end loop;
+  raise notice '%', case when bad = 0 then 'All links are fine.' else 'The migration would stop.' end;
+end $$;

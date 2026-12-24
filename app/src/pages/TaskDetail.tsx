@@ -131,8 +131,8 @@ function TaskPage({ id }: { id: string }) {
               <Prop name="Project" plain>{() => <Link to={`/tasks?project=${t.projectId}`} className="prop-link"><Dot color={t.projectColor} />{t.projectName}</Link>}</Prop>
             </dl>
             <div className="prop-time">
-              <div className="spread"><span><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}{d.hoursWithSubtasks > t.loggedHours && <span className="muted"> · {hrs(d.hoursWithSubtasks)} with sub-tasks</span>}</span>{t.status !== 'Done' && t.dueDate && due.tone !== 'sand' && <Pill tone={due.tone}>{due.text}</Pill>}</div>
-              {t.estimateHours ? <div className="tline-bar" aria-hidden="true"><span className={t.loggedHours > t.estimateHours ? 'coral' : 'lavender'} style={{ width: `${Math.min(100, (t.loggedHours / t.estimateHours) * 100)}%` }} /></div> : null}
+              <div className="spread"><span>{t.loggedHours !== null && <><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}{d.hoursWithSubtasks !== null && d.hoursWithSubtasks > t.loggedHours && <span className="muted"> · {hrs(d.hoursWithSubtasks)} with sub-tasks</span>}</>}</span>{t.status !== 'Done' && t.dueDate && due.tone !== 'sand' && <Pill tone={due.tone}>{due.text}</Pill>}</div>
+              {t.estimateHours && t.loggedHours !== null ? <div className="tline-bar" aria-hidden="true"><span className={t.loggedHours > t.estimateHours ? 'coral' : 'lavender'} style={{ width: `${Math.min(100, (t.loggedHours / t.estimateHours) * 100)}%` }} /></div> : null}
             </div>
             {can && (t.status === 'Done' ? <button type="button" className="btn ghost" onClick={() => setStatus('ToDo')}>Open it again</button> : <button type="button" className="btn" onClick={() => setStatus('Done')}><Icon name="check" />Mark done</button>)}
           </section>
@@ -254,20 +254,18 @@ function TimeLogged({ d, reload, onLog }: { d: Detail; reload: () => void; onLog
   const confirm = useConfirm()
   const [all, setAll] = useState(false)
   const list = all ? d.timeLog : d.timeLog.slice(0, 5)
-  const others = Math.round((d.task.loggedHours - d.timeLog.reduce((a, l) => a + l.hours, 0)) * 10) / 10 // hours this person may only see as a total
   const remove = async (l: Detail['timeLog'][0]) => {
     if (await confirm({ title: `Remove ${hrs(l.hours)} on ${fmtDate(l.date)}?`, body: 'It leaves your timesheet for that week too.', confirm: 'Remove', danger: true })) run(async () => { await del(`/time/${l.id}`); reload() }, 'Time removed.')
   }
   return (
     <Section title="Time logged" white action={<button type="button" className="text-btn" onClick={onLog}><Icon name="plus" size={15} />Add time</button>}>
-      {d.timeLog.length === 0 ? <p className="muted flat">{others > 0 ? `${hrs(others)} logged by others. Who worked when is only for them and their managers.` : 'No time yet.'}</p> : <ul className="log">{list.map(l => { const m = byId(l.memberId); return (
+      {d.timeLog.length === 0 ? <p className="muted flat">{d.task.loggedHours === null ? 'Nothing here for you to see. Hours are only for the people who worked them and their managers.' : 'No time yet.'}</p> : <ul className="log">{list.map(l => { const m = byId(l.memberId); return (
         <li key={l.id}><Avatar name={m?.name} color={m?.avatarColor} size={28} />
           <span className="log-what"><b>{firstName(m?.name) || 'Someone'}</b> <span className="small muted">{fmtDate(l.date)}{l.source === 'Timer' ? ' · timer' : ''}</span>{l.note && <span className="small log-note">{l.note}</span>}</span>
           <b className="log-h">{hrs(l.hours)}</b>
           {l.memberId === me?.memberId ? <button type="button" className="tiny-btn" aria-label={`Remove ${hrs(l.hours)} on ${fmtDate(l.date)}`} title="Remove" onClick={() => remove(l)}><Icon name="x" size={15} /></button> : <span className="tiny-gap" />}
         </li>) })}</ul>}
       {d.timeLog.length > 5 && <button type="button" className="text-btn start" onClick={() => setAll(a => !a)}>{all ? 'Show fewer' : `Show all ${d.timeLog.length}`}</button>}
-      {d.timeLog.length > 0 && others > 0 && <p className="small muted flat">And {hrs(others)} by others.</p>}
     </Section>
   )
 }
@@ -276,11 +274,13 @@ function DependsOn({ d, siblings, reload }: { d: Detail; siblings: Task[]; reloa
   const { run } = useAction()
   const linked = new Set(d.dependencies.map(x => x.taskId))
   const options = siblings.filter(x => x.id !== d.task.id && x.status !== 'Done' && !linked.has(x.id)).map(x => ({ value: x.id, label: x.title, hint: x.key }))
-  if (!d.dependencies.length && !d.canEdit && !d.hiddenBlockers) return null
+  // It waits for something this person can't see: only that is said.
+  const elsewhere = d.blocked && !d.dependencies.some(x => x.direction === 'NeedsFirst' && x.status !== 'Done')
+  if (!d.dependencies.length && !d.canEdit && !elsewhere) return null
   return (
     <Section title="Depends on">
-      {d.hiddenBlockers > 0 && <p className="small flat">Also waits for {d.hiddenBlockers === 1 ? 'a task' : `${d.hiddenBlockers} tasks`} in a project you can't see.</p>}
-      {d.dependencies.length === 0 && !d.hiddenBlockers && <p className="muted small flat">Add a task here if this one can't start until that one is done.</p>}
+      {elsewhere && <p className="flat"><Pill tone="yellow">Blocked</Pill></p>}
+      {d.dependencies.length === 0 && !elsewhere && <p className="muted small flat">Add a task here if this one can't start until that one is done.</p>}
       {d.dependencies.map(x => (
         <div key={x.taskId + x.direction} className="dep">
           <Link to={`/tasks/${x.taskId}`}><span className="small muted">{x.direction === 'NeedsFirst' ? 'Needs first' : 'Waiting on this'} · {x.key}</span><span>{x.title}</span></Link>
