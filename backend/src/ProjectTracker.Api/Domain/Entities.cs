@@ -480,6 +480,14 @@ public class OutboxEmail
     public string GroupKey { get; set; } = "";
     public string Data { get; set; } = "";
     public string UnsubscribeUrl { get; set; } = "";
+    /// <summary>1 for sign-in and confirmation codes, which have a lane of their own. 0 for everything else.</summary>
+    public int Priority { get; set; }
+    /// <summary>Of no use after this time: dropped, not sent. For codes.</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
+    /// <summary>What it is, where that is counted: "invite" for the daily limits. Empty for the rest.</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>The workspace it comes from, so that workspaces take turns. Named this way because the row outlives the workspace.</summary>
+    public Guid? FromWorkspace { get; set; }
     /// <summary>Not before this time. Empty: at once.</summary>
     public DateTimeOffset? SendAfter { get; set; }
     public int Attempts { get; set; }

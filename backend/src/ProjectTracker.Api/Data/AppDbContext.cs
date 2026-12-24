@@ -90,6 +90,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<TaskItem>().HasOne(x => x.Project).WithMany().HasForeignKey(x => x.ProjectId);
         b.Entity<TaskItem>().HasMany(x => x.Checklist).WithOne().HasForeignKey(x => x.TaskId);
         b.Entity<TaskItem>().Property(x => x.Title).HasMaxLength(300);
+        // Infinity and NaN fit in a double but not in JSON: one of them would break every list of tasks. The same limit is in Services/Numbers.cs.
+        b.Entity<TaskItem>().ToTable(t => t.HasCheckConstraint("CK_Tasks_SortOrder", "\"SortOrder\" between -1000000000000 and 1000000000000"));
         b.Entity<TaskDependency>().HasKey(x => new { x.TaskId, x.DependsOnTaskId });
 
         b.Entity<TimeEntry>().HasIndex(x => new { x.WorkspaceId, x.MemberId, x.Date });
@@ -133,6 +135,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.Entity<OutboxEmail>().Property(x => x.GroupKey).HasMaxLength(120).HasDefaultValue("");
         b.Entity<OutboxEmail>().Property(x => x.Data).HasDefaultValue("");
         b.Entity<OutboxEmail>().Property(x => x.UnsubscribeUrl).HasDefaultValue("");
+        b.Entity<OutboxEmail>().Property(x => x.Priority).HasDefaultValue(0);
+        b.Entity<OutboxEmail>().Property(x => x.Kind).HasMaxLength(20).HasDefaultValue("");
+        b.Entity<OutboxEmail>().HasIndex(x => new { x.To, x.CreatedAt });
+        b.Entity<OutboxEmail>().HasIndex(x => new { x.FromWorkspace, x.CreatedAt }).HasFilter("\"Kind\" <> ''");
         b.Entity<Member>().Property(x => x.EmailOff).HasDefaultValue(EmailTopic.None);
         b.Entity<AuditLog>().HasIndex(x => new { x.WorkspaceId, x.CreatedAt });
 

@@ -170,6 +170,7 @@ public static class WorkEndpoints
     internal static async Task<(TaskItem? task, IResult? bad)> AddTaskAsync(TaskRequest req, CurrentMember me, AppDbContext db, CancellationToken ct)
     {
         if (req.ProjectId is null) return (null, Refs.Invalid("projectId", "Pick a project."));
+        if (Choices.Wrong(req) is { } odd) return (null, odd.Result);
         if (Validation.Required(req.Title, "title", "Say what needs doing.") is { } bad) return (null, bad);
         var p = await db.Projects.FirstOrDefaultAsync(x => x.Id == req.ProjectId && x.ArchivedAt == null, ct);
         if (p is null) return (null, Results.NotFound());
@@ -190,7 +191,7 @@ public static class WorkEndpoints
             AssigneeMemberId = req.AssigneeMemberId, CreatedByMemberId = me.Id,
             StartDate = req.StartDate, DueDate = req.DueDate,
             EstimateHours = req.EstimateHours is > 0 ? Math.Min(req.EstimateHours.Value, 1000) : null,
-            SortOrder = req.SortOrder ?? last + 1, ParentTaskId = req.ParentTaskId,
+            SortOrder = req.SortOrder ?? Numbers.After(last), ParentTaskId = req.ParentTaskId,
         };
         if (t.AssigneeMemberId is { } add && await JoinAsync(db, me, p, add, ct) is { } no) return (null, Refs.Invalid("assigneeMemberId", no));
         db.Tasks.Add(t);
@@ -216,6 +217,7 @@ public static class WorkEndpoints
     internal static async Task<No?> ChangeAsync(TaskItem t, TaskRequest req, CurrentMember me, AppDbContext db, CancellationToken ct)
     {
         if (!CanEdit(me, t, t.Project!)) return new(403, "Only the assignee, the creator, the project lead or a lead can change this task.");
+        if (Choices.Wrong(req) is { } odd) return odd;
         if (req.Title is not null) t.Title = Validation.Clean(req.Title, 300) is { Length: > 0 } title ? title : t.Title;
         if (req.Description is not null) t.Description = Validation.Clean(req.Description, 10_000);
         if (Enum.TryParse<TaskStatus>(req.Status, out var st) && st != t.Status)
@@ -287,7 +289,8 @@ public static class WorkEndpoints
 
             if (!await Refs.MemberAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "That person isn't in this workspace.");
             if (await IsGuestAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "A guest can't lead a project.");
-            var name = Validation.Clean(req.Name, 120);
+            if (Names.Refuse(req.Name, "name") is { } badName) return badName;
+            var name = Names.Clean(req.Name, 120);
             if (name.Length == 0) return Refs.Invalid("name", "Give the project a name.");
             var baseKey = new string(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]))
                 .Where(char.IsAsciiLetterOrDigit).Take(3).ToArray());
@@ -325,7 +328,8 @@ public static class WorkEndpoints
             if (!me.CanIn(p.LeadMemberId, Perm.EditProjects)) return Perm.Denied(Perm.EditProjects);
             if (!await Refs.MemberAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "That person isn't in this workspace.");
             if (req.LeadMemberId != p.LeadMemberId && await IsGuestAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "A guest can't lead a project.");
-            if (Validation.Clean(req.Name, 120) is { Length: > 0 } newName) p.Name = newName;
+            if (Names.Refuse(req.Name, "name", p.Name) is { } badName) return badName;
+            if (Names.Clean(req.Name, 120) is { Length: > 0 } newName) p.Name = newName;
             p.Goal = Validation.Clean(req.Goal ?? p.Goal, 300);
             p.Color = Validation.Color(req.Color, p.Color);
             var (hadLead, had) = (p.LeadMemberId, p.Members.Select(m => m.MemberId).ToHashSet());

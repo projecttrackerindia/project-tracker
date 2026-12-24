@@ -131,29 +131,34 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
             ids = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Workspaces.AsNoTracking().Where(w => w.SuspendedAt == null).Select(w => w.Id).ToListAsync(ct);
 
         foreach (var id in ids)
-        {
-            using var scope = scopes.CreateScope();
-            var sp = scope.ServiceProvider;
-            sp.GetRequiredService<TenantContext>().Set(id);
-            var db = sp.GetRequiredService<AppDbContext>();
-            var ws = await db.Workspaces.FirstAsync(w => w.Id == id, ct);
-            var now = WorkCalendar.LocalNow(ws, clock);
-            var today = DateOnly.FromDateTime(now.DateTime);
-            var weekStart = WorkCalendar.WeekStart(today);
-            var time = TimeOnly.FromDateTime(now.DateTime);
+            // One workspace in trouble must not keep the others from their reports and reminders.
+            try { await WorkspaceAsync(id, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { log.LogError(ex, "Scheduler failed for workspace {Ws}", id); }
+    }
 
-            if (ws.WeeklyReportEnabled && today.DayOfWeek == ws.WeeklyReportDay && time >= ws.WeeklyReportTime && ws.LastWeeklyReportWeek != weekStart)
-                await SendWeeklyAsync(sp, db, ws, weekStart, today, ct);
+    private async Task WorkspaceAsync(Guid id, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var sp = scope.ServiceProvider;
+        sp.GetRequiredService<TenantContext>().Set(id);
+        var db = sp.GetRequiredService<AppDbContext>();
+        var ws = await db.Workspaces.FirstAsync(w => w.Id == id, ct);
+        var now = WorkCalendar.LocalNow(ws, clock);
+        var today = DateOnly.FromDateTime(now.DateTime);
+        var weekStart = WorkCalendar.WeekStart(today);
+        var time = TimeOnly.FromDateTime(now.DateTime);
 
-            if (today.DayOfWeek == ws.TimesheetDueDay && time >= ws.TimesheetDueTime.AddHours(-2) && time < ws.TimesheetDueTime)
-                await RemindTimesheetsAsync(sp, db, ws, weekStart, ct);
+        if (ws.WeeklyReportEnabled && today.DayOfWeek == ws.WeeklyReportDay && time >= ws.WeeklyReportTime && ws.LastWeeklyReportWeek != weekStart)
+            await SendWeeklyAsync(sp, db, ws, weekStart, today, ct);
 
-            // Mornings only: after a long stop, yesterday's list isn't sent at night.
-            if (time >= DigestTime && time < DigestTime.AddHours(4) && ws.LastDigestDate != today && WorkCalendar.IsWorkDay(ws, today))
-                await SendDigestsAsync(sp, db, ws, today, ct);
-            if (time >= DigestTime && time < DigestTime.AddHours(9) && WorkCalendar.IsWorkDay(ws, today)) await RemindInvitedAsync(sp, db, ws, ct);
-            if (time >= Repeats.From) await Repeats.MakeAsync(scopes, id, today, log, ct);
-        }
+        if (today.DayOfWeek == ws.TimesheetDueDay && time >= ws.TimesheetDueTime.AddHours(-2) && time < ws.TimesheetDueTime)
+            await RemindTimesheetsAsync(sp, db, ws, weekStart, ct);
+
+        // Mornings only: after a long stop, yesterday's list isn't sent at night.
+        if (time >= DigestTime && time < DigestTime.AddHours(4) && ws.LastDigestDate != today && WorkCalendar.IsWorkDay(ws, today))
+            await SendDigestsAsync(sp, db, ws, today, ct);
+        if (time >= DigestTime && time < DigestTime.AddHours(9) && WorkCalendar.IsWorkDay(ws, today)) await RemindInvitedAsync(sp, db, ws, ct);
+        if (time >= Repeats.From) await Repeats.MakeAsync(scopes, id, today, log, ct);
     }
 
     private static readonly TimeOnly DigestTime = new(8, 30);

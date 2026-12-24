@@ -141,12 +141,24 @@ public static partial class FileEndpoints
         return now is null ? Results.NotFound() : Results.Ok(await ToDto(now, cipher, ct));
     }
 
-    /// <summary>"Locked" skips the check, so it has to really be one of our locked files.</summary>
+    /// <summary>
+    /// "Locked" skips the check, so it has to really be one of our locked files: the size has to be exactly what locking makes of the size
+    /// written in it, and no program may find an archive in it. What is inside a real one is looked at in the browser that opens it.
+    /// </summary>
     private static async Task<bool> LooksLockedAsync(FileVault vault, Attachment a, List<FilePart> parts, CancellationToken ct)
     {
+        const int Piece = 4 * 1024 * 1024, Head = 7 + 16 + 8; // as in app/src/chat/secure.ts: name, salt and size, then 28 bytes more for each piece
         if (a.Size < 52) return false;
-        var start = new byte[7];
-        return await vault.CopyToAsync(a, parts, new MemoryStream(start), 0, 7, ct) && (start.AsSpan().SequenceEqual("PTLOCK1"u8) || start.AsSpan().SequenceEqual("PTLOCK2"u8));
+        var start = new byte[Head];
+        if (!await vault.CopyToAsync(a, parts, new MemoryStream(start), 0, Head, ct)) return false;
+        if (start.AsSpan().StartsWith("PTLOCK2"u8))
+        {
+            var plain = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(start.AsSpan(23));
+            if (plain is 0 or > MaxBytes || a.Size != Head + (long)plain + ((long)plain + Piece - 1) / Piece * 28) return false;
+        }
+        else if (!start.AsSpan().StartsWith("PTLOCK1"u8)) return false; // the first layout, from tabs opened long ago, doesn't say its size
+        await using var file = await vault.OpenAsync(a, parts, ct);
+        return file is not null && await Archives.ZipAsync(new FileReader(file, a.Size), ct) is not { Entries.Count: > 0 };
     }
 
     public static void Map(WebApplication app)
@@ -281,11 +293,10 @@ public static partial class FileEndpoints
             return Results.Empty;
         }).RequireRateLimiting("downloads");
 
-        g.MapGet("/attachments/{id:guid}/thumb", async (Guid id, HttpContext http, CurrentMember me, AppDbContext db, FileVault vault, CancellationToken ct) =>
+        g.MapGet("/attachments/{id:guid}/thumb", async (Guid id, CurrentMember me, AppDbContext db, FileVault vault, CancellationToken ct) =>
         {
             var a = await Seen(db, me.Id).AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.HasThumb && (x.State == FileState.Ready || x.State == FileState.Careful || x.State == FileState.Checking && x.UploaderMemberId == me.Id), ct);
             if (a is null || a.ExpiresAt <= DateTimeOffset.UtcNow || await vault.GetThumbAsync(a, ct) is not { } jpeg) return Results.NotFound();
-            http.Response.Headers.CacheControl = "private, max-age=3600";
             return Results.File(jpeg, "image/jpeg");
         });
 

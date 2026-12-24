@@ -70,7 +70,8 @@ export default function SignIn({ initial = 'signin' }: { initial?: Mode }) {
       if (err instanceof ApiError && err.code === 'NO_ACCOUNT') {
         const text = "There's no account for this email yet. Add your name and team to create one."
         setStep('details'); setError(text); nav('/sign-up', { state: { email, error: text } satisfies Carried })
-      } else { say(err); setCode('') }
+      } else if (err instanceof ApiError && (err.fields.name || err.fields.workspaceName)) { say(err); if (mode === 'signup') setStep('details') } // the code wasn't used
+      else { say(err); setCode('') }
     } finally { setBusy(false) }
   }
 

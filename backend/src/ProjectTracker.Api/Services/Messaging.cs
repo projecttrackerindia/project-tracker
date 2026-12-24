@@ -104,11 +104,18 @@ public sealed class EmailLinks(AuthOptions auth, IConfiguration config)
 }
 
 /// <summary>Emails go through an outbox, so a slow mail server never slows a request and failures are retried.</summary>
-public sealed class EmailOutbox(AppDbContext db, EmailLinks links)
+public sealed class EmailOutbox(AppDbContext db, EmailLinks links, TenantContext tenant, AuthOptions auth)
 {
+    private Guid? From => tenant.HasTenant ? tenant.WorkspaceId : null;
+
     /// <summary>Codes, invitations, billing and privacy: always sent.</summary>
-    public void Queue(string to, string subject, string html) =>
-        db.OutboxEmails.Add(new OutboxEmail { To = to, Subject = subject, HtmlBody = html });
+    /// <param name="kind">"invite" counts for the daily limits (InviteLimits).</param>
+    public void Queue(string to, string subject, string html, string kind = "")
+    {
+        // Seen from the email itself, so no place that sends a code can forget to say so. What people typed is encoded and can't look like this.
+        var code = EmailTemplates.HasCode(html);
+        db.OutboxEmails.Add(new OutboxEmail { To = to, Subject = subject, HtmlBody = html, Kind = kind, FromWorkspace = From, Priority = code ? 1 : 0, ExpiresAt = code ? DateTimeOffset.UtcNow.AddMinutes(auth.CodeMinutes) : null });
+    }
 
     /// <summary>Everything a person can turn off. Does nothing if they did, or if they haven't joined or have left.</summary>
     public bool Queue(Member to, Mail mail)
@@ -116,7 +123,7 @@ public sealed class EmailOutbox(AppDbContext db, EmailLinks links)
         if (to.Status != MemberStatus.Active || to.User is null || to.EmailOff.HasFlag(mail.Topic)) return false;
         db.OutboxEmails.Add(new OutboxEmail
         {
-            To = to.User.Email, Subject = mail.Subject, UnsubscribeUrl = links.OneClick(to.Id, mail.Topic),
+            To = to.User.Email, Subject = mail.Subject, FromWorkspace = From, UnsubscribeUrl = links.OneClick(to.Id, mail.Topic),
             HtmlBody = EmailTemplates.WithChoices(mail.Html, mail.Topic, links.Page(to.Id, mail.Topic), links.App),
             GroupKey = mail.Group.Length == 0 ? "" : $"{mail.Group}:{to.Id}", Data = mail.Data,
             SendAfter = mail.Wait == default ? null : DateTimeOffset.UtcNow + mail.Wait,
@@ -181,57 +188,101 @@ public sealed class MailGroups(AppDbContext db, EmailLinks links)
     }
 }
 
+/// <summary>
+/// Sends what waits, in two lanes that don't wait for each other: codes, and everything else. Someone who can't sign in notices every
+/// second; a pile of invitations or a slow mail server must never hold a code back.
+/// </summary>
 public sealed class OutboxWorker(IServiceScopeFactory scopes, IEmailSender sender, ILogger<OutboxWorker> log) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stop)
+    private const int Batch = 20, CodesAtOnce = 5, MaxAttempts = 8;
+
+    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(
+        LaneAsync("codes", TimeSpan.FromSeconds(1), ct => CodesAsync(CodesAtOnce, ct), stop),
+        LaneAsync("mail", TimeSpan.FromSeconds(5), MailAsync, stop));
+
+    private async Task LaneAsync(string name, TimeSpan pause, Func<CancellationToken, Task> round, CancellationToken stop)
     {
         while (!stop.IsCancellationRequested)
         {
-            try { await RunOnceAsync(stop); }
-            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Outbox round failed"); }
-            await Task.Delay(TimeSpan.FromSeconds(5), stop).ContinueWith(_ => { });
+            try { await round(stop); }
+            catch (Exception ex) when (!stop.IsCancellationRequested) { log.LogError(ex, "Outbox round failed ({Lane})", name); }
+            await Task.Delay(pause, stop).ContinueWith(_ => { });
         }
     }
 
-    public async Task RunOnceAsync(CancellationToken ct)
+    /// <summary>One round of each lane, one after the other. For tests.</summary>
+    public async Task RunOnceAsync(CancellationToken ct) { await CodesAsync(1, ct); await MailAsync(ct); }
+
+    private async Task CodesAsync(int atOnce, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        List<Guid> ids;
+        using (var scope = scopes.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            // A code that no longer works only confuses whoever gets it.
+            await db.OutboxEmails.Where(e => e.SentAt == null && e.ExpiresAt != null && e.ExpiresAt <= now).ExecuteDeleteAsync(ct);
+            ids = await db.OutboxEmails.Where(e => e.Priority > 0 && e.SentAt == null && e.Attempts < MaxAttempts && (e.SendAfter == null || e.SendAfter <= now))
+                .OrderBy(e => e.CreatedAt).Take(100).Select(e => e.Id).ToListAsync(ct);
+        }
+        // Each with its own database connection, so one slow address holds up only itself.
+        await Parallel.ForEachAsync(ids, new ParallelOptions { MaxDegreeOfParallelism = atOnce, CancellationToken = ct }, async (id, token) =>
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            if (await db.OutboxEmails.FirstOrDefaultAsync(e => e.Id == id && e.SentAt == null && (e.ExpiresAt == null || e.ExpiresAt > DateTimeOffset.UtcNow), token) is { } e) await SendAsync(db, scope.ServiceProvider, e, [e], token);
+        });
+    }
+
+    private async Task MailAsync(CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var groups = scope.ServiceProvider.GetRequiredService<MailGroups>();
         var now = DateTimeOffset.UtcNow;
-        var batch = await db.OutboxEmails.Where(e => e.SentAt == null && e.Attempts < 8 && (e.SendAfter == null || e.SendAfter <= now))
-            .OrderBy(e => e.CreatedAt).Take(20).ToListAsync(ct);
+        // The first one of every workspace, then the second one of each, and so on: a workspace with hundreds waiting delays mostly itself.
+        var ids = await db.Database.SqlQuery<Guid>($"""
+            select w."Id" as "Value" from (
+              select "Id", "CreatedAt", row_number() over (partition by "FromWorkspace" order by "CreatedAt") as turn from "OutboxEmails"
+              where "SentAt" is null and "Priority" = 0 and "Attempts" < {MaxAttempts} and ("SendAfter" is null or "SendAfter" <= {now})) w
+            order by w.turn, w."CreatedAt" limit {Batch}
+            """).ToListAsync(ct);
+        var batch = (await db.OutboxEmails.Where(e => ids.Contains(e.Id)).ToListAsync(ct)).OrderBy(e => ids.IndexOf(e.Id)).ToList();
         var handled = new HashSet<Guid>();
         foreach (var e in batch)
         {
             if (handled.Contains(e.Id)) continue;
             // Everything waiting in the same group goes now, as one email.
             var rows = e.GroupKey.Length == 0 ? [e]
-                : await db.OutboxEmails.Where(x => x.GroupKey == e.GroupKey && x.SentAt == null && x.Attempts < 8).OrderBy(x => x.CreatedAt).ToListAsync(ct);
+                : await db.OutboxEmails.Where(x => x.GroupKey == e.GroupKey && x.SentAt == null && x.Attempts < MaxAttempts).OrderBy(x => x.CreatedAt).ToListAsync(ct);
             handled.UnionWith(rows.Select(r => r.Id));
-            try
-            {
-                var (subject, html) = (e.Subject, e.HtmlBody);
-                if (e.GroupKey.Length > 0)
-                {
-                    if (await groups.ComposeAsync(e.GroupKey, rows, ct) is not { } mail) { db.OutboxEmails.RemoveRange(rows); await db.SaveChangesAsync(ct); continue; }
-                    (subject, html) = mail;
-                }
-                await sender.SendAsync(e.To, subject, html, e.UnsubscribeUrl, ct);
-                foreach (var r in rows) { r.SentAt = DateTimeOffset.UtcNow; r.HtmlBody = ""; r.Data = ""; } // body erased once delivered: it can hold sign-in codes and reports
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                foreach (var r in rows)
-                {
-                    r.Attempts++; r.LastError = Validation.Clean(ex.Message, 300);
-                    r.SendAfter = DateTimeOffset.UtcNow.AddSeconds(5 * Math.Pow(3, r.Attempts - 1)); // 5 seconds, then longer each time: about 90 minutes in all
-                    if (r.Attempts >= 8) r.HtmlBody = ""; // given up: don't keep a body that may hold a code
-                }
-                log.LogWarning(ex, "Email {Id} failed (attempt {Attempt})", e.Id, e.Attempts); // no address in logs
-            }
-            await db.SaveChangesAsync(ct); // one at a time, so a crash can't send the whole batch again
+            await SendAsync(db, scope.ServiceProvider, e, rows, ct);
         }
+    }
+
+    private async Task SendAsync(AppDbContext db, IServiceProvider sp, OutboxEmail e, List<OutboxEmail> rows, CancellationToken ct)
+    {
+        try
+        {
+            var (subject, html) = (e.Subject, e.HtmlBody);
+            if (e.GroupKey.Length > 0)
+            {
+                if (await sp.GetRequiredService<MailGroups>().ComposeAsync(e.GroupKey, rows, ct) is not { } mail) { db.OutboxEmails.RemoveRange(rows); await db.SaveChangesAsync(ct); return; }
+                (subject, html) = mail;
+            }
+            await sender.SendAsync(e.To, subject, html, e.UnsubscribeUrl, ct);
+            foreach (var r in rows) { r.SentAt = DateTimeOffset.UtcNow; r.HtmlBody = ""; r.Data = ""; } // body erased once delivered: it can hold sign-in codes and reports
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            foreach (var r in rows)
+            {
+                r.Attempts++; r.LastError = Validation.Clean(ex.Message, 300);
+                r.SendAfter = DateTimeOffset.UtcNow.AddSeconds(5 * Math.Pow(3, r.Attempts - 1)); // 5 seconds, then longer each time: about 90 minutes in all
+                if (r.Attempts >= MaxAttempts) r.HtmlBody = ""; // given up: don't keep a body that may hold a code
+            }
+            log.LogWarning(ex, "Email {Id} failed (attempt {Attempt})", e.Id, e.Attempts); // no address in logs
+        }
+        await db.SaveChangesAsync(ct); // one at a time, so a crash can't send the whole batch again
     }
 }
 

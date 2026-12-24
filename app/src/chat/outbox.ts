@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react'
 import { ApiError, del, post } from '../api'
-import { beforeSignOut } from '../lib'
 import type { Attachment, Message, Quote } from '../types'
 
 /** A message on its way, or one that didn't make it. It lives outside the page, so leaving Messages doesn't stop or lose it. */
@@ -18,7 +17,7 @@ function set(next: Pending[]) {
 const change = (id: string, p: Partial<Pending>) => set(list.map(x => (x.clientId === id ? { ...x, ...p } : x)))
 const listen = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } }
 export const useOutbox = () => useSyncExternalStore(listen, () => list)
-beforeSignOut.push(async () => set([]))
+addEventListener('pt:signed-out', () => set([]))
 
 const told = new Set<(m: Message) => void>()
 /** The page adds the finished message itself; the waiting copy steps aside as soon as it is there. */

@@ -165,7 +165,7 @@ public static class ExtrasEndpoints
                     else errors.Add($"Row {row}: couldn't read the date \"{dueText}\".");
                 }
                 decimal? est = decimal.TryParse(cells.ElementAtOrDefault(3), NumberStyles.Number, CultureInfo.InvariantCulture, out var h) && h is > 0 and <= 1000 ? h : null;
-                var pri = Enum.TryParse<TaskPriority>(cells.ElementAtOrDefault(4)?.Trim(), true, out var pr) ? pr : TaskPriority.Normal;
+                var pri = Enum.TryParse<TaskPriority>(cells.ElementAtOrDefault(4)?.Trim(), true, out var pr) && Enum.IsDefined(pr) ? pr : TaskPriority.Normal;
                 var item = new TaskItem
                 {
                     ProjectId = project.Id, Project = project, Number = project.NextTaskNumber++, Title = title, AssigneeMemberId = assignee,
