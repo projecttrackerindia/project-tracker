@@ -168,7 +168,7 @@ UNIT
 stop_old() { # the earlier site stops and stays off: the server starts everything in /opt/pt at boot, so it is taken out of that list
   local off=(web api meetbot redis); [ ! -e "$NEW/db-local" ] || off+=(cloudsql)
   { echo "# Made by local-db.sh: these stay off. Delete this file and run docker compose up -d to bring them back."; echo "services:"
-    sed -n -e 's/^  caddy: { depends_on: !reset \[\], /  caddy: { /' -e 's/^  caddy: { /  caddy: { depends_on: !reset [], /p' "$OLD/docker-compose.override.yml" 2>/dev/null | grep . || echo "  caddy: { depends_on: !reset [] }"; for s in "${off[@]}"; do echo "  $s: { profiles: [earlier-site] }"; done; grep '^networks: { pt2-front:' "$OLD/docker-compose.override.yml" 2>/dev/null || true; } > "$OLD/docker-compose.override.yml.new"
+    sed -n -e 's/^  caddy: { depends_on: !reset \[\], /  caddy: { /' -e 's/^  caddy: { /  caddy: { depends_on: !reset [], /p' "$OLD/docker-compose.override.yml" 2>/dev/null | grep . || echo "  caddy: { depends_on: !reset [] }"; for s in "${off[@]}"; do echo "  $s: { profiles: [earlier-site] }"; done; grep '^networks: { web-pt2:' "$OLD/docker-compose.override.yml" 2>/dev/null || true; } > "$OLD/docker-compose.override.yml.new"
   (cd "$OLD" && docker compose -f docker-compose.yml -f docker-compose.override.yml.new config --services) > /tmp/left
   grep -qx caddy /tmp/left && ! grep -qx api /tmp/left || { rm -f "$OLD/docker-compose.override.yml.new"; echo "Could not take the earlier site out of the start list." >&2; exit 1; }
   (cd "$OLD" && docker compose stop "${off[@]}"); mv "$OLD/docker-compose.override.yml.new" "$OLD/docker-compose.override.yml"

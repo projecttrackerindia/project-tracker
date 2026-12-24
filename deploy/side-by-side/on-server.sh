@@ -9,7 +9,7 @@ if [ -e "$NEW/db-local" ]; then export COMPOSE_FILE=docker-compose.yml:docker-co
 
 settings() { # makes api.env once; later runs keep every key
   mkdir -p "$NEW"; chmod 700 "$NEW"
-  local net; net=$(docker inspect "$(old ps -q caddy)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' | grep . | grep -v '^pt2-' | head -1)
+  local net; net=$(docker inspect "$(old ps -q caddy)" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' | grep . | grep -vx web-pt2 | head -1)
   # The release that runs now, to go back to. After this, start() keeps it up to date.
   [ -e "$NEW/last-good" ] || sed -n 's/^TAG=//p' "$NEW/.env" 2>/dev/null > "$NEW/last-good"
   printf 'IMAGES=%s\nTAG=%s\nSITE_NETWORK=%s\n' "$IMAGES" "$TAG" "$net" > "$NEW/.env"
@@ -190,15 +190,15 @@ caddy_settings() { # [settings]: writes Caddy's line in the earlier site's overr
   [ -s "$file" ] || echo "services:" > "$file"
   ! grep -q '^  caddy: {.*!reset' "$file" || reset='depends_on: !reset [], '
   [ -n "$own" ] || own=$(sed -n 's/^  caddy: {.*\(image: .*pids_limit: 256\).*/, \1/p' "$file")
-  sed -i -e '/^  caddy: {/d' -e '/^networks: { pt2-front:/d' "$file"
-  sed -i "/^services:/a\\  caddy: { ${reset}networks: [default, pt2-front]$own }" "$file"
-  echo 'networks: { pt2-front: { external: true } }' >> "$file"
+  sed -i -e '/^  caddy: {/d' -e '/^networks: { web-pt2:/d' "$file"
+  sed -i "/^services:/a\\  caddy: { ${reset}networks: [default, web-pt2]$own }" "$file"
+  echo 'networks: { web-pt2: { external: true } }' >> "$file"
 }
 
 front() { # the inner network that Caddy shares with the app. Caddy is added while it runs, without a restart.
   local file="$OLD/docker-compose.override.yml" saved; saved=$(mktemp); [ ! -e "$file" ] || cp -p "$file" "$saved"
-  docker network inspect pt2-front >/dev/null 2>&1 || docker network create --internal pt2-front >/dev/null
-  docker network connect pt2-front "$(old ps -q caddy)" 2>/dev/null || true # it is there already
+  docker network inspect web-pt2 >/dev/null 2>&1 || docker network create --internal web-pt2 >/dev/null
+  docker network connect web-pt2 "$(old ps -q caddy)" 2>/dev/null || true # it is there already
   caddy_settings
   old config -q || { if [ -s "$saved" ]; then cat "$saved" > "$file"; else rm -f "$file"; fi; echo "Could not add Caddy to the inner network for good." >&2; exit 1; }
   rm -f "$saved"

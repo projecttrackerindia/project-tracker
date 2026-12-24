@@ -20,7 +20,7 @@ c=$(grep -h '^ConnectionStrings__Default=' /opt/pt/api.env | tail -1 | cut -d= -
 v() { tr ';' '\n' <<<"$c" | grep -i "^ *$1=" | head -1 | cut -d= -f2-; }
 u=$(v Username); [ -n "$u" ] || u=$(v 'User Id')
 export PGPASSWORD="$(v Password)" PGOPTIONS='-c default_transaction_read_only=on'
-net=$(docker inspect pt-caddy-1 --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' | grep . | grep -v '^pt2-' | head -1)
+net=$(docker inspect pt-caddy-1 --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' | grep . | grep -vx web-pt2 | head -1)
 docker run --rm -i --network "$net" -e PGPASSWORD -e PGOPTIONS mirror.gcr.io/library/postgres:18-alpine psql -h cloudsql -U "$u" -d projectmanagement -At -F ' | ' 2>&1 <<'SQL'
 select 'people', count(*), 'signed in last 30 days', count(*) filter (where "LastLoginAt" > now() - interval '30 days') from "Users";
 select 'workspace', left(t."Name", 40), 'people ' || (select count(*) from "TenantMembers" m where m."TenantId" = t."Id"), 'last sign-in ' || coalesce((select max(u."LastLoginAt")::date::text from "TenantMembers" m join "Users" u on u."Id" = m."UserId" where m."TenantId" = t."Id"), 'never'), 'items ' || (select count(*) from "WorkItems" w where w."TenantId" = t."Id") from "Tenants" t order by t."CreatedAt" limit 60;

@@ -46,7 +46,8 @@ services:
 
 networks:
   # Caddy, the app and the website: no way out, so also no way to Google's metadata server (which gives out the server's own identity).
-  front: { name: pt2-front, external: true } # made by on-server.sh, because Caddy belongs to the earlier site's set
+  # Made by on-server.sh, because Caddy belongs to the earlier site's set. The name sorts after the earlier network: older releases take the first one they see.
+  front: { name: web-pt2, external: true }
   # The API's own way out. firewall.sh knows it by this name and lets only this one reach the metadata server.
   out:
     name: pt2-out

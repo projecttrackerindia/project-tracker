@@ -41,6 +41,16 @@ The rest of this page is about the bigger setup in `infra/terraform`. For the se
 - **Break-in on the server:** take a snapshot of its disk first (evidence), then close it off with the firewall. Then replace what it could read:
   every value in `/opt/pt2/api.env`, the database password, and the keys in Secret Manager. Follow "Security incident" below.
 
+### Go back to a release from before the limited database login
+
+A release that doesn't start goes back by itself. To go back by hand to a commit older than `firewall.sh`: on the server run the two lines below, then in
+Cloud Shell check out that commit and run its `go-live.sh`. The app is off for about 20 seconds. No data is touched.
+
+```bash
+sudo systemctl disable --now pt2-firewall.service; sudo bash /opt/pt2/firewall.sh off
+sudo bash -c 'cd /opt/pt2 && grep ^Conn owner.env | bash on-server.sh extras'     # the owner's database login again
+```
+
 ### Close SSH to the internet
 
 Everything below is in Cloud Shell. `P` is the project ID. The scripts look up where the server is; here: `Z=$(gcloud compute instances list --project $P --filter=name=pt-app --format='value(zone.basename())')`.
