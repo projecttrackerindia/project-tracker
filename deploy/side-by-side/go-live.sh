@@ -7,6 +7,8 @@
 #     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh off      take the new app off again (data is kept)
 #     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh clean    free disk space: removes old release images
 #                                                                          nobody uses, keeping the 3 newest of each
+#     PROJECT_ID=your-project-id ./deploy/side-by-side/go-live.sh edge     once: a current Caddy (post-quantum HTTPS) with few rights. Both
+#                                                                          addresses are off for some seconds; it goes back by itself if it fails
 #   Options, set in front of the command:
 #     ADMINS=a@x.in,b@x.in   who may open the owner admin panel (default support@projecttracker.in)
 #     SITE=on | SITE=off     put the new public website on projecttracker.in, or give that address back to the earlier site
@@ -28,11 +30,12 @@ G=(gcloud --project "$PROJECT_ID" --quiet)
 server() { "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command "sudo HOST='$HOST' IMAGES='$IMAGES' TAG='$TAG' BUCKET='$BUCKET' KMS_KEY='$KMS_KEY' FORCE='${FORCE:-}' SITE='${SITE:-}' SITE_HOST='$SITE_HOST' bash /opt/pt2/on-server.sh $1"; }
 
 upload() {
-  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site on-server.sh local-db.sh "$VM":/tmp/
-  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site on-server.sh local-db.sh /opt/pt2/'
+  "${G[@]}" compute scp --zone "$ZONE" docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site Caddyfile.log on-server.sh local-db.sh "$VM":/tmp/
+  "${G[@]}" compute ssh "$VM" --zone "$ZONE" --command 'sudo mkdir -p /opt/pt2 && sudo chmod 700 /opt/pt2 && cd /tmp && sudo mv docker-compose.yml docker-compose.db.yml Caddyfile.app Caddyfile.site Caddyfile.log on-server.sh local-db.sh /opt/pt2/'
 }
 if [ "${1:-}" = off ]; then server off; exit 0; fi
 if [ "${1:-}" = clean ]; then upload; server clean; exit 0; fi
+if [ "${1:-}" = edge ]; then upload; server edge; exit 0; fi
 
 echo "== 1/6 Checking the current server"
 "${G[@]}" compute instances describe "$VM" --zone "$ZONE" --format='value(status)'
@@ -51,6 +54,10 @@ fi
 "${G[@]}" kms keyrings describe projecttracker --location "$REGION" >/dev/null 2>&1 || "${G[@]}" kms keyrings create projecttracker --location "$REGION"
 "${G[@]}" kms keys describe pt2-workspaces --keyring projecttracker --location "$REGION" >/dev/null 2>&1 || \
   "${G[@]}" kms keys create pt2-workspaces --keyring projecttracker --location "$REGION" --purpose encryption
+# A new version every 90 days. Older versions stay, because older workspace keys are locked with them: never destroy one.
+[ -n "$("${G[@]}" kms keys describe pt2-workspaces --keyring projecttracker --location "$REGION" --format='value(rotationPeriod)')" ] || \
+  "${G[@]}" kms keys update pt2-workspaces --keyring projecttracker --location "$REGION" --rotation-period=90d --next-rotation-time="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)" || \
+  echo "Could not switch on the rotation of the encryption key. Nothing else is affected." >&2
 "${G[@]}" kms keys add-iam-policy-binding pt2-workspaces --keyring projecttracker --location "$REGION" \
   --member "serviceAccount:$SA" --role roles/cloudkms.cryptoKeyEncrypterDecrypter >/dev/null
 "${G[@]}" storage buckets describe "gs://$BUCKET" >/dev/null 2>&1 || \

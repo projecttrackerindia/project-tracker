@@ -10,13 +10,18 @@ x-safe: &safe
   security_opt: ["no-new-privileges:true"]
   networks: [site]
   logging: *log
+  pids_limit: 256 # a runaway or hostile process can't fill the server
 
 services:
   pt2-api:
     <<: *safe
     image: ${IMAGES}/pt2-api:${TAG}
     env_file: [api.env]
+    environment:
+      # Otherwise every outgoing request is logged with its address, and the address of a push service identifies a person's browser.
+      Logging__LogLevel__System.Net.Http.HttpClient: Warning
     tmpfs: ["/tmp"]
+    pids_limit: 512
     mem_limit: 700m # never starve the current site
   pt2-app:
     <<: *safe
