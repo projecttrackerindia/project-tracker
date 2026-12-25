@@ -234,7 +234,7 @@ function TabBar({ chats }: { chats: number }) {
 }
 
 // Loaded only on festival days, so it costs nothing the rest of the year.
-const FestivalScene = lazy(() => import('./FestivalArt').then(m => ({ default: m.FestivalScene })))
+const Landscape = lazy(() => import('./Landscape').then(m => ({ default: m.Landscape })))
 
 /* ---------------- Scrolling ---------------- */
 /** Views of the same thing: moving between them keeps your place. */
@@ -281,6 +281,27 @@ function useSteadyScroll() {
 // Presence, alerts, the call ring and receipts. Brings the live connection with it, so it loads after the page itself.
 const LiveApp = lazy(() => import('./live-app'))
 
+/** The line under the open page in the menu. One line that slides from place to place. */
+function useSlidingLine(on: string | undefined, count: number) {
+  const nav = useRef<HTMLElement>(null), line = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const box = nav.current, el = line.current
+    if (!box || !el) return
+    const place = () => {
+      const a = box.querySelector<HTMLElement>('a.on')
+      el.style.opacity = a ? '1' : '0'
+      if (!a || !a.offsetWidth) return
+      const first = !el.style.width; if (first) el.style.transition = 'none' // appears in its place, and slides only from there
+      el.style.width = `${a.offsetWidth}px`; el.style.transform = `translateX(${a.offsetLeft}px)`
+      if (first) { void el.offsetWidth; el.style.transition = '' }
+    }
+    place()
+    const watch = new ResizeObserver(place); watch.observe(box)
+    return () => watch.disconnect()
+  }, [on, count])
+  return { nav, line }
+}
+
 /* ---------------- The frame around every page ---------------- */
 interface Frame { slot: HTMLElement | null; setChatting: (v: boolean) => void; still: boolean; toggleStill: () => void }
 const FrameCtx = createContext<Frame | null>(null)
@@ -301,26 +322,23 @@ export function Layout() {
   const frame = useMemo<Frame>(() => ({ slot, setChatting, still, toggleStill }), [slot, setChatting, still, toggleStill])
   useSteadyScroll()
   const ahead = useAhead()
+  const { nav, line } = useSlidingLine(tabs.find(t => lit(at, t))?.to, tabs.length)
   return (
     <FrameCtx.Provider value={frame}>
       <a href="#main" className="skip">Skip to content</a>
       <header className={'hdr' + (festival ? ' festive' : '') + (chatting ? ' chatting' : '')}>
-        {festival && <>
-          <div className="festival-pattern" style={{ backgroundImage: `radial-gradient(${festival.pattern} 2px, transparent 2.5px)`, backgroundSize: '26px 26px' }} />
-          <div className="garland" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <span key={i} style={{ background: festival.garland[i % festival.garland.length] }} />)}</div>
-          <Suspense fallback={null}><FestivalScene festivalKey={festival.key} paused={still} /></Suspense>
-        </>}
+        {festival && <Suspense fallback={null}><Landscape festival={festival.key} paused={still} /></Suspense>}
         {!festival && <DailyArt />}
         <div className="hdr-in">
           <div className="hdr-row">
             <Link to="/" className="brand" aria-label="Project Tracker home"><Logo /><span className="brand-name">Project Tracker</span></Link>
-            <nav className="nav" aria-label="Main">{tabs.map(t => <NavLink key={t.to} to={t.to} end={t.end} {...ahead(t.to)} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
-              {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}</nav>
+            <nav ref={nav} className="nav" aria-label="Main">{tabs.map(t => <NavLink key={t.to} to={t.to} end={t.end} {...ahead(t.to)} aria-current={lit(at, t) ? 'page' : undefined} className={lit(at, t) ? 'on' : ''}>
+              {t.label}{t.to === '/messages' && unread.chats > 0 && <span className="count" aria-label={`${unread.chats} unread`}>{unread.chats > 99 ? '99+' : unread.chats}</span>}</NavLink>)}<i ref={line} className="nav-line" aria-hidden="true" /></nav>
             <div className="hdr-right">
               <Search />
-              <Menu button={<><Icon name="plus" size={16} /><span>New</span></>} label="Create" className="new-btn" items={useNewItems()} />
-              {ai?.available && (aiOn || can(me, 'workspace.settings')) && <Link to="/assistant" className={'icon-btn ai-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="AI agents" title="AI agents"><Icon name="spark" /><span>AI</span></Link>}
+              {ai?.available && (aiOn || can(me, 'workspace.settings')) && <Link to="/assistant" className={'icon-btn ai-btn hide-phone' + (pathname.startsWith('/assistant') ? ' on' : '')} aria-label="AI agents" title="AI agents"><Icon name="spark" /></Link>}
               <Bell unread={unread.notes} />
+              <Menu button={<><Icon name="plus" size={16} /><span>New</span></>} label="Create" className="new-btn" items={useNewItems()} />
               <MeMenu />
             </div>
           </div>
@@ -335,11 +353,27 @@ export function Layout() {
   )
 }
 
+export interface Fact { label: string; /** Undefined while loading. */ value?: number; on: boolean; onClick: () => void; /** Coral when it isn't zero. */ alarm?: boolean }
+/** Counts up once, when the number first arrives. Later changes just show. */
+function CountUp({ to }: { to?: number }) {
+  const [n, setN] = useState<number | undefined>(), done = useRef(false)
+  useEffect(() => {
+    if (to === undefined) return
+    if (done.current || to < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) { done.current = true; setN(to); return }
+    let frame = 0; const from = performance.now()
+    const step = (now: number) => { const p = Math.min(1, Math.max(0, now - from) / 650); setN(Math.round(to * (1 - (1 - p) ** 3))); if (p < 1) frame = requestAnimationFrame(step); else done.current = true }
+    frame = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(frame)
+  }, [to])
+  return <>{n ?? '\u00a0'}</>
+}
+
 /** The date belongs to pages about days. Anywhere else the title is enough. */
 const DATED = /^\/($|my-work|calendar)/
 /** A page's title area and content: the title, one quiet line under it, and the page's own actions on the right.
     `back` shows where the page belongs and leads there; use it on every page that isn't in the main menu. */
-export function Page({ eyebrow, back, title, subtitle, actions, children, chatting }: {
+export function Page({ eyebrow, back, title, subtitle, actions, facts, children, chatting }: {
+  /** Big numbers on the right that say how things stand. Pressing one shows only those. */ facts?: Fact[]
   eyebrow?: ReactNode; back?: { to: string; label: string }; title?: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; /** Older pages pass it; every page has the same header now. */ compact?: boolean; chatting?: boolean
 }) {
   const frame = useContext(FrameCtx)
@@ -350,16 +384,19 @@ export function Page({ eyebrow, back, title, subtitle, actions, children, chatti
   // Long names get smaller letters, so the header stays as tall as it is.
   const size = typeof title !== 'string' || title.length <= 24 ? '' : title.length <= 48 ? 'mid' : 'long'
   const first = back ? <Link to={back.to} state={{ back: true }} className="eyebrow back"><Icon name="back" size={14} />{back.label}</Link>
-    : festival && frame ? <span className="eyebrow greeting"><span className="dot" />{festival.greeting}
-      <button type="button" onClick={frame.toggleStill} aria-label={frame.still ? 'Play festival animation' : 'Pause festival animation'} title={frame.still ? 'Play animation' : 'Pause animation'}>
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">{frame.still ? <path d="M2 0.5 9 5 2 9.5Z" /> : <path d="M1.5 0.5h2.4v9H1.5zM6.1 0.5h2.4v9H6.1z" />}</svg></button></span>
+    : festival && frame ? <span className="eyebrow greeting">{festival.greeting}</span>
       : eyebrow && DATED.test(pathname) ? <span className="eyebrow" title={lookName}><Icon name="calendar" size={14} />{eyebrow}</span> : null
+  // Whatever moves by itself for long can be stopped.
+  const pause = festival && frame && !back &&
+      <button type="button" className="still" onClick={frame.toggleStill} aria-label={frame.still ? 'Play festival animation' : 'Pause festival animation'} title={frame.still ? 'Play animation' : 'Pause animation'}>
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">{frame.still ? <path d="M2 0.5 9 5 2 9.5Z" /> : <path d="M1.5 0.5h2.4v9H1.5zM6.1 0.5h2.4v9H6.1z" />}</svg></button>
   const hero = (
     <div className="hero">
       <div className="hero-text">
         {title ? <h1 className={size} title={size && typeof title === 'string' ? title : undefined}><span>{title}</span></h1> : <span className="hero-wait" aria-hidden="true" />}
-        <div className="hero-line">{first}{subtitle && <p>{subtitle}</p>}</div>
+        <div className="hero-line">{first}{subtitle && <p>{subtitle}</p>}{pause}</div>
       </div>
+      {facts && <div className="hero-actions nums" role="group" aria-label="Show only">{facts.map(f => <button key={f.label} type="button" aria-pressed={f.on} aria-label={`${f.value ?? 0} ${f.label}`} className={(f.on ? 'on' : '') + (f.alarm && f.value ? ' alarm' : '')} onClick={f.onClick}><b><CountUp to={f.value} /></b><span>{f.label}</span></button>)}</div>}
       {actions && <div className="hero-actions">{actions}</div>}
     </div>
   )

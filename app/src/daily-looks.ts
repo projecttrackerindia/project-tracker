@@ -77,5 +77,7 @@ export function paint(look: Look, part: Part) {
   const btn = dark ? mix(mid, '#000000', .42) : mix(mid, '#ffffff', .78)
   let soft = ink
   for (let s = .4; s > 0; s -= .02) { const c = mix(ink, mid, s); if ([...bg, chip].every(b => contrast(c, b) >= 5.4)) { soft = c; break } }
-  return { bg1: bg[0], bg2: bg[1], ink, soft, chip, btn, solid: dark ? '#ffffff' : ink, 'solid-ink': dark ? '#111111' : '#ffffff' }
+  // Late things, in large numbers: coral where it reads well on today's colours, the plain colour where it doesn't.
+  const alarm = ['#ff9c7c', '#b3360b'].find(c => bg.every(b => contrast(c, b) >= 3.4)) ?? ink
+  return { bg1: bg[0], bg2: bg[1], alarm, ink, soft, chip, btn, solid: dark ? '#ffffff' : ink, 'solid-ink': dark ? '#111111' : '#ffffff' }
 }

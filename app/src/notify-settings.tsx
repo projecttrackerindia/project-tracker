@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { ApiError, put } from './api'
 import { Checkbox, Segmented, TimePicker } from './controls'
 import { useAction, useData, useToast } from './lib'
-import { play, setHere, soundFor, test, turnOff, turnOn, useHere, usePermission, type Kind, type Tested } from './notify'
+import { play, setHere, soundFor, test, subscribe, turnOff, turnOn, useHere, useReach, usePermission, type Kind, type Tested } from './notify'
 import { ReceiptsSwitch } from './chat/receipts'
 import { setWorkHours, ShareSwitch, useWorkHours } from './presence'
 import { SetRow } from './settings-ui'
@@ -36,7 +36,7 @@ function howTo() {
 /** Settings: what reaches you in the app and on this computer. Emails have their own part beside it. */
 export function NotificationSettings() {
   const { data, setData, error } = useData<Choice>('/alerts')
-  const here = useHere(), may = usePermission(), hours = useWorkHours()
+  const here = useHere(), may = usePermission(), reach = useReach(), hours = useWorkHours()
   const toast = useToast()
   const { run, busy } = useAction()
   const [tested, setTested] = useState<Tested | null>(null)
@@ -47,16 +47,18 @@ export function NotificationSettings() {
     try { setData(await put<Choice>('/alerts', next)) } catch (e) { setData(data); toast(e instanceof ApiError ? e.message : "That didn't save. Please try again.", true) }
   }
   const flip = <T,>(list: T[], x: T, off: boolean) => (off ? [...list.filter(y => y !== x), x] : list.filter(y => y !== x))
-  const on = may === 'granted' && here.desktop
+  const on = may === 'granted' && here.desktop, small = matchMedia('(max-width: 760px)').matches
   return <>
-    <Section title={matchMedia('(max-width: 760px)').matches ? 'On this phone' : 'On this computer'} white><div className="set-rows">
+    <Section title={small ? 'On this phone' : 'On this computer'} white><div className="set-rows">
       {may === 'unsupported' ? <div className="set-row act"><span><b>{inApp() ? 'Notifications on this phone' : 'Desktop notifications'}</b><small>{inApp() ? phoneAlerts() ? "They aren't available yet. Important news also reaches you by email." : 'Install the newest version of this app to get them. Until then, important news also reaches you by email.' : "This browser can't show them."}</small></span></div>
         : may === 'install' ? <div className="set-row act"><span><b>Notifications on this phone</b><small>Tap Share, then Add to Home Screen, and open Project Tracker from there. Then turn them on here.</small></span></div>
-          : <SwitchRow title={inApp() ? 'Notifications on this phone' : 'Desktop notifications'} desc={may === 'denied' ? `Your ${inApp() ? 'phone' : 'browser'} is blocking them.` : inApp() ? 'Also when the app is closed. Only your phone can read them.' : 'Even when Project Tracker is in the background or closed.'} checked={on}
-            onChange={v => { void run(async () => { if (!v) await turnOff(); else if (await turnOn() === 'granted') toast(inApp() ? 'Notifications are on.' : 'Desktop notifications are on.') }) }} />}
+          : <SwitchRow title={inApp() || small ? 'Notifications on this phone' : 'Desktop notifications'} desc={may === 'denied' ? `Your ${inApp() ? 'phone' : 'browser'} is blocking them.` : inApp() ? 'Also when the app is closed. Only your phone can read them.' : 'Even when Project Tracker is in the background or closed.'} checked={on}
+            onChange={v => { void run(async () => { if (!v) await turnOff(); else if (await turnOn() === 'granted') toast('Notifications are on.') }) }} />}
       {may === 'denied' && inApp() && <div className="set-row act"><span><b>Allow them on your phone</b><small>Open the phone's settings for this app and turn on Notifications.</small></span><button type="button" className="btn small ghost" onClick={() => void phoneAlerts()?.openSettings()}>Open settings</button></div>}
       {may === 'denied' && !inApp() && <div className="blocked" role="note"><Icon name="lock" size={17} /><span>To allow them, press the icon to the left of the web address, find Notifications and choose Allow. Then come back here.</span></div>}
-      {on && <div className="set-row act"><span><b>Try it</b><small role="status">{tested ? (inApp() ? PHONE : SAYS)[tested] : `Sends one to this ${inApp() ? 'phone' : 'computer'} now.`}</small></span>
+      {on && reach === 'no' && <div className="set-row act"><span><b>Not finished yet</b><small role="status">This {small ? 'phone' : 'browser'} couldn't be registered, so nothing arrives while Project Tracker is closed. Check your connection{/Android/.test(navigator.userAgent) ? ', use Chrome,' : ''} and try again.</small></span>
+        <button type="button" className="btn small" disabled={busy} onClick={() => run(async () => { try { await subscribe(); toast('Done. It reaches you when the app is closed too.') } catch { toast("It still didn't work.", true) } })}>Try again</button></div>}
+      {on && <div className="set-row act"><span><b>Try it</b><small role="status">{tested ? (inApp() ? PHONE : SAYS)[tested] : `Sends one to this ${inApp() || small ? 'phone' : 'computer'} now.`}</small></span>
         <button type="button" className="btn small ghost" disabled={busy} onClick={() => run(async () => { setTested(null); setTested(await test()) })}>{busy ? 'Checking' : 'Send a test'}</button></div>}
       {on && tested === 'hidden' && !inApp() && <div className="blocked" role="note"><Icon name="bell" size={17} /><span>{howTo()}</span></div>}
       <SetRow label="Sound" hint="Our own short chimes. One at a time, never for what you do yourself.">{id => <Segmented id={id} label="Sound" value={here.sound} onChange={sound => { setHere({ sound }); void play('message', sound) }} options={[{ value: 'off', label: 'Off' }, { value: 'soft', label: 'Soft' }, { value: 'normal', label: 'Normal' }]} />}</SetRow>
@@ -98,6 +100,6 @@ export function WorkHoursRow() {
   const { run } = useAction()
   if (!hours) return null
   const save = (p: Partial<typeof hours>) => { const next = { ...hours, ...p }; setWorkHours(next); void run(async () => { try { setWorkHours(await put('/work-hours', next)) } catch (e) { setWorkHours(hours); throw e } }, 'Work hours saved.') }
-  return <div className="set-row wide"><div className="field"><span className="label">Work hours</span><span className="hint">Notifications are quiet outside them, unless someone chooses otherwise.</span>
+  return <div className="set-row wide"><div className="field"><span className="label">Work hours</span><span className="hint">For people who choose to have quiet notifications after work.</span>
     <div className="set-ctl quiet-times"><TimePicker label="Work starts" value={hours.start} onChange={start => save({ start })} />to<TimePicker label="Work ends" value={hours.end} onChange={end => save({ end })} /></div></div></div>
 }

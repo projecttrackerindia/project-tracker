@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactElement, ReactNode } from 'react'
 
-/* Festival scenes for the dark page header. Everything is drawn here as SVG: no image downloads, nothing third-party.
+/* Festival scenes for the holidays page and chat stickers. The page header has its own, calmer ones: Landscape.tsx.
+   Everything is drawn here as SVG: no image downloads, nothing third-party.
    Motion uses only transform and opacity, stops when paused, and is off for people who ask their device for less motion. */
 
 const at = (x: number, y: number, s = 1, r = 0) => `translate(${x} ${y}) scale(${s}) rotate(${r})`
@@ -163,38 +164,22 @@ const Eid = () => <>
 </>
 
 /* ---------------- Catalogue ---------------- */
-type Drift = 'snow' | 'petal' | 'spark' | 'powder'
-const SCENES: Record<string, { Art: () => ReactElement; bg: string; drift: Drift; colors: string[] }> = {
-  christmas: { Art: Christmas, bg: '#0A140E', drift: 'snow', colors: ['#fff'] },
-  diwali: { Art: Diwali, bg: '#17110A', drift: 'spark', colors: ['#FFD23F', '#FF9F1C', '#FFE9A8'] },
-  holi: { Art: Holi, bg: '#14101A', drift: 'powder', colors: ['#FF4D9D', '#3DA5FF', '#FFD23F', '#7FB800'] },
-  onam: { Art: Onam, bg: '#0F1A12', drift: 'petal', colors: ['#FFD23F', '#FF8A3D', '#FFF3D0'] },
-  pongal: { Art: Pongal, bg: '#16120A', drift: 'spark', colors: ['#FFC83C', '#FFE9A8'] },
-  ganesh: { Art: Ganesh, bg: '#1A0F0A', drift: 'petal', colors: ['#FF6B35', '#FFD23F', '#E0283C'] },
-  ugadi: { Art: Ugadi, bg: '#0F160A', drift: 'petal', colors: ['#7FB800', '#FFB400', '#fff'] },
-  durga: { Art: Durga, bg: '#1A0A0C', drift: 'petal', colors: ['#D62828', '#FFD23F', '#FF8FB8'] },
-  bihu: { Art: Bihu, bg: '#0F140A', drift: 'petal', colors: ['#C1440E', '#FFD23F', '#F6A6C8'] },
-  eid: { Art: Eid, bg: '#0A1410', drift: 'spark', colors: ['#FFE9A8', '#9BD770'] },
+const SCENES: Record<string, { Art: () => ReactElement; bg: string }> = {
+  christmas: { Art: Christmas, bg: '#0A140E' },
+  diwali: { Art: Diwali, bg: '#17110A' },
+  holi: { Art: Holi, bg: '#14101A' },
+  onam: { Art: Onam, bg: '#0F1A12' },
+  pongal: { Art: Pongal, bg: '#16120A' },
+  ganesh: { Art: Ganesh, bg: '#1A0F0A' },
+  ugadi: { Art: Ugadi, bg: '#0F160A' },
+  durga: { Art: Durga, bg: '#1A0A0C' },
+  bihu: { Art: Bihu, bg: '#0F140A' },
+  eid: { Art: Eid, bg: '#0A1410' },
 }
 
 const Scene = ({ k, fit }: { k: string; fit: string }) => {
   const { Art } = SCENES[k]
   return <svg viewBox="0 -56 720 326" preserveAspectRatio={fit} focusable="false"><Art /></svg>
-}
-
-/** The scene behind the page title, plus snow, petals, sparks or powder drifting across the whole header. */
-export function FestivalScene({ festivalKey, paused }: { festivalKey: string; paused: boolean }) {
-  const s = SCENES[festivalKey]
-  if (!s) return null
-  return (
-    <div className={'fa' + (paused ? ' paused' : '')} aria-hidden="true" data-festival={festivalKey}>
-      <div className="fa-scene"><Scene k={festivalKey} fit="xMaxYMax meet" /></div>
-      {Array.from({ length: 26 }, (_, i) => {
-        const size = s.drift === 'snow' ? 3 + (i % 4) * 1.5 : s.drift === 'petal' ? 9 + (i % 3) * 2 : 3 + (i % 3) * 1.5
-        return <i key={i} className={`fa-drift ${s.drift}`} style={{ left: `${(i * 37.7) % 100}%`, width: size, height: s.drift === 'petal' ? size * 0.6 : size, background: s.colors[i % s.colors.length], ...wait((i * 1.83) % 13, 9 + (i % 6)) }} />
-      })}
-    </div>
-  )
 }
 
 /** A still thumbnail for the holidays page. It plays when pointed at. */

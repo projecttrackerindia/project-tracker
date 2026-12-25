@@ -8,7 +8,7 @@ From general knowledge of these products, not a fresh study of each.
 | States | Active, away, do not disturb | Available, busy, do not disturb, away, offline | Active, away, do not disturb | Available, away, focus, in a call, on leave, offline |
 | Away | No activity for a while | Idle or locked computer | No activity | 10 minutes without using **this app** |
 | Reason | You type a status | Calendar | Calendar | Approved leave, half day and home days: automatic, because we already hold them |
-| Quiet | Notification schedule | Quiet hours | Do not disturb | After work hours by default, in focus, and on leave |
+| Quiet | Notification schedule | Quiet hours | Do not disturb | 10 pm to 8 am by default, in focus, and on leave. After work hours if you choose it |
 | Hide | Set yourself away | Appear offline | Set as away | Appear offline, or switch sharing off |
 
 We take a small set of states, a status that clears itself, and quiet hours as the default. We leave out calendar-busy (we have no

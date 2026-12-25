@@ -136,7 +136,7 @@ public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush pu
             // Phones always get it: Android puts an app to sleep without telling us, and the app itself says nothing while it is in front.
             if (PhonePush.Is(d)
                 ? await phone.SendAsync(d, a.Id, a.Kind, group, title, body, a.Link, note.tag, ct) == PhonePush.Result.Gone
-                : !presence.DeviceOpen(a.WorkspaceId, a.Recipient, d.Device) && !await push.SendAsync(d, note, note.tag, group == "calls", ct))
+                : !presence.DeviceOpen(a.WorkspaceId, a.Recipient, d.Device) && !await push.SendAsync(d, note, note.tag, group, ct))
                 await db.Set<PushDevice>().Where(x => x.Id == d.Id).ExecuteDeleteAsync(ct);
     }
 }
@@ -227,15 +227,16 @@ public sealed class WebPush(IHttpClientFactory http, IServiceScopeFactory scopes
     }
 
     /// <summary>False when that browser is gone for good and its address should be deleted.</summary>
-    public async Task<bool> SendAsync(PushDevice d, object note, string tag, bool call, CancellationToken ct)
+    public async Task<bool> SendAsync(PushDevice d, object note, string tag, string group, CancellationToken ct)
     {
         if (!Allowed(d.Endpoint)) return false;
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, d.Endpoint) { Content = new ByteArrayContent(Encrypt(JsonSerializer.SerializeToUtf8Bytes(note), d.PublicKey, d.Auth)) };
             req.Content.Headers.ContentType = new("application/octet-stream"); req.Content.Headers.ContentEncoding.Add("aes128gcm");
-            req.Headers.TryAddWithoutValidation("TTL", call ? "60" : "43200");
-            req.Headers.TryAddWithoutValidation("Urgency", call ? "high" : "normal");
+            req.Headers.TryAddWithoutValidation("TTL", group == "calls" ? "60" : "43200");
+            // A phone that lies still keeps "normal" ones back, sometimes for an hour. Someone writing to you shouldn't wait that long.
+            req.Headers.TryAddWithoutValidation("Urgency", group is "calls" or "messages" or "mentions" or "test" ? "high" : "normal");
             // A newer alert for the same chat replaces one still waiting. Hashed: the push service learns nothing from it.
             req.Headers.TryAddWithoutValidation("Topic", Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(d.Id + tag)))[..32]);
             var origin = new Uri(d.Endpoint).GetLeftPart(UriPartial.Authority);

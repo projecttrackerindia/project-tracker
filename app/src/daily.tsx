@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { Select } from './controls'
 import { CALM, dayNumber, lookFor, mix, paint, partOf, type Look, type Part, type SceneName } from './daily-looks'
+import { FEST } from './festival-looks'
 import { todayIso } from './lib'
 import type { Theme } from './types'
 
@@ -37,7 +38,9 @@ const useLook = () => useSyncExternalStore(f => { listeners.add(f); return () =>
 /** Remembers today's festival, so the header opens in its colours instead of changing to them. */
 export function useRememberedFestival(data: Theme | null, loading: boolean) {
   const [day, kept] = useMemo<[string, Theme | null]>(() => { try { return JSON.parse(read('pt:festival') ?? '["",null]') } catch { return ['', null] } }, [])
-  const theme = data ?? (loading && day === todayIso() ? kept : null)
+  const known = data ?? (loading && day === todayIso() ? kept : null)
+  // The colours live here, next to the picture they belong to.
+  const theme = useMemo(() => { const look = known && FEST[known.key]; return look ? { ...known, background: look.bg, accent: look.accent } : known }, [known])
   useEffect(() => { if (!loading) store('pt:festival', JSON.stringify([todayIso(), data])) }, [data, loading])
   const look = useLook()
   useLayoutEffect(() => { bar(theme && /^#[0-9a-f]{6}$/i.test(theme.background) ? theme.background : theme ? '#111111' : null) }, [theme, look])

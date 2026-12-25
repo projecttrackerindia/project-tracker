@@ -53,8 +53,6 @@
 .less-sure { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: #fff0bd; font-weight: 600; }
 
 /* The header button: words on wide screens, the star alone where room is short. */
-@media (min-width: 1280px) { .hdr .ai-btn { width: auto; padding: 0 16px 0 12px; border-radius: 999px; display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; } }
-@media (max-width: 1279px) { .hdr .ai-btn > span { display: none; } }
 
 @media (max-width: 1200px) { .agents { grid-template-columns: repeat(2, minmax(0, 1fr)); } .agent { min-height: 220px; } }
 @media (max-width: 1040px) { .risk-fix, .risk-fix:has(.risk-parts) { grid-template-columns: minmax(0, 1fr); justify-items: start; } .risk-fix > *, .risk-parts { max-width: 100%; } .risk-fix .select-btn, .risk-fix .date-box, .risk-parts { width: 100%; } }

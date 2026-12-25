@@ -18,6 +18,7 @@ import './daily'
 import './css/presence.css'
 import './css/roles.css'
 import './css/tasks.css'
+import './css/header.css'
 import App from './App'
 import { startPhone } from './phone'
 

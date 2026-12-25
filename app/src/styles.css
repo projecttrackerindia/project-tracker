@@ -64,12 +64,8 @@ html.no-scroll body { overscroll-behavior: contain; }
 .hero p a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
 .hero-actions { flex: none; display: flex; align-items: center; gap: var(--s2); }
 .hero-actions .btn { height: 40px; padding: 0 18px; font-size: 14px; }
-.festival-pattern { position: absolute; inset: 0; opacity: .5; pointer-events: none; border-radius: inherit; }
-.garland { position: absolute; top: 0; left: 0; right: 0; height: 14px; display: flex; z-index: 2; pointer-events: none; overflow: hidden; }
-.garland span { flex: 1; height: 14px; border-radius: 0 0 50% 50%; }
-.greeting .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.greeting button { display: grid; place-items: center; width: 24px; height: 24px; margin: 0; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; }
-.greeting button:hover { background: rgba(255,255,255,.24); }
+.hero-line .still { display: grid; place-items: center; width: 24px; height: 24px; margin: 0; border: 0; border-radius: 50%; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; }
+.hero-line .still:hover { background: rgba(255,255,255,.24); }
 
 /* ---------- Layout ---------- */
 .main { padding: var(--s5) var(--side) 64px; display: flex; flex-direction: column; gap: var(--s4); max-width: var(--page); margin: 0 auto; min-height: 60vh; }
@@ -226,13 +222,8 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
 }
 /* ---------------- Festival scenes ---------------- */
 .fa { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
-.fa-scene { position: absolute; right: 0; bottom: 0; height: calc(100% - 12px); aspect-ratio: 720 / 326; max-width: 64%; -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%); mask-image: linear-gradient(90deg, transparent, #000 30%); }
-.fa-scene svg, .fa-thumb svg { display: block; width: 100%; height: 100%; }
-.fa-scene svg { overflow: visible; }
+.fa-thumb svg { display: block; width: 100%; height: 100%; }
 .fa-thumb { height: 132px; border-radius: 14px; overflow: hidden; margin-bottom: 10px; }
-.fa-drift { position: absolute; top: -16px; border-radius: 50%; opacity: 0; animation: fa-fall 11s linear infinite; }
-.fa-drift.petal { border-radius: 100% 0 100% 0; }
-.fa-drift.spark { top: auto; bottom: -10px; animation-name: fa-rise; }
 .fa svg [class^='fa-'], .fa-thumb svg [class^='fa-'] { transform-box: fill-box; }
 .fa-twinkle { animation: fa-twinkle 2.8s ease-in-out infinite; }
 .fa-glow { transform-origin: center; animation: fa-glow 3.2s ease-in-out infinite; }
@@ -253,8 +244,6 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
 .fa-fly { animation: fa-fly 26s linear infinite; }
 .fa.paused *, .fa-thumb * { animation-play-state: paused !important; }
 .fa-thumb:hover *, .fa-thumb.on * { animation-play-state: running !important; }
-@keyframes fa-fall { 0% { transform: translate3d(0, 0, 0) rotate(0); opacity: 0; } 8% { opacity: .85; } 50% { transform: translate3d(22px, 200px, 0) rotate(160deg); } 85% { opacity: .7; } 100% { transform: translate3d(-8px, 400px, 0) rotate(320deg); opacity: 0; } }
-@keyframes fa-rise { 0% { transform: translate3d(0, 0, 0); opacity: 0; } 15% { opacity: .8; } 100% { transform: translate3d(18px, -300px, 0); opacity: 0; } }
 @keyframes fa-twinkle { 50% { opacity: .25; } }
 @keyframes fa-glow { 50% { transform: scale(1.14); } }
 @keyframes fa-warm { 50% { opacity: .72; } }
@@ -270,15 +259,7 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
 @keyframes fa-row { 0%, 100% { transform: rotate(16deg); } 50% { transform: rotate(-18deg); } }
 @keyframes fa-wave { to { transform: translateX(80px); } }
 @keyframes fa-fly { 0% { transform: translate(-40px, 22px); } 50% { transform: translate(400px, -12px); } 100% { transform: translate(860px, 10px); } }
-@media (max-width: 1100px) { .fa-scene { max-width: 72%; opacity: .75; } }
-/* Phones: the scene gets its own strip under the buttons on main pages; inner pages keep just the garland and drift. */
-@media (max-width: 760px) {
-  .hdr.festive .hdr-in { padding-bottom: 26px; }
-  /* Phones: a quiet picture in the corner, so the header keeps its height. */
-  .fa-scene { max-width: none; width: 74%; height: 130px; aspect-ratio: auto; opacity: .4; -webkit-mask-image: linear-gradient(90deg, transparent 5%, #000 70%); mask-image: linear-gradient(90deg, transparent 5%, #000 70%); }
-  .fa-drift:nth-child(2n) { display: none; }
-}
-@media (prefers-reduced-motion: reduce) { .greeting button { display: none; } .fa-burst { opacity: .9; } }
+@media (prefers-reduced-motion: reduce) { .hero-line .still { display: none; } .fa-burst { opacity: .9; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (min-width: 761px) { .phone-only { display: none !important; } }
 /* Panels in a vertical stack size to their content (the 360px basis is only for side-by-side rows). */

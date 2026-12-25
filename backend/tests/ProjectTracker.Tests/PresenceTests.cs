@@ -96,7 +96,11 @@ public sealed class PresenceRulesTests
     {
         var night = Now.AddHours(10);
         bool Quiet(SpaceFacts f, DateTimeOffset at, string kind = "assigned") => AlertRules.Quiet(f, Who, kind, AlertRules.Group(kind, ""), at);
-        Assert.False(Quiet(Facts(), Now)); Assert.True(Quiet(Facts(), night)); Assert.True(Quiet(Facts(), Now.AddDays(3))); // Saturday
+        // Without a choice: only the night is quiet. An evening, a Saturday and a holiday are not.
+        var xmas = Facts(holidays: [new Holiday { Name = "Christmas", Date = new(2026, 12, 25) }]);
+        Assert.False(Quiet(Facts(), Now)); Assert.False(Quiet(Facts(), night)); Assert.False(Quiet(Facts(), Now.AddDays(3))); Assert.False(Quiet(xmas, Now.AddDays(2))); Assert.True(Quiet(Facts(), Now.AddHours(12)));
+        var work = new AlertChoice { Quiet = QuietMode.AfterWork };
+        Assert.False(Quiet(Facts(alerts: work), Now)); Assert.True(Quiet(Facts(alerts: work), night)); Assert.True(Quiet(Facts(alerts: work), Now.AddDays(3)));
         Assert.False(Quiet(Facts(alerts: new AlertChoice { Quiet = QuietMode.Never }), night));
         var own = new AlertChoice { Quiet = QuietMode.Custom, QuietFrom = new(22, 0), QuietTo = new(7, 0), CallsThrough = true };
         Assert.False(Quiet(Facts(alerts: own), night)); Assert.True(Quiet(Facts(alerts: own), Now.AddHours(12)));
@@ -221,6 +225,11 @@ public sealed class PresenceApiTests(ApiFactory factory) : IClassFixture<ApiFact
         Assert.Equal("focus", (await PersonAsync(a.Client, m.Id)).GetProperty("state").GetString());
         (await a.Client.PostAsJsonAsync($"/api/conversations/{chat}/messages", new { body = "hello" })).EnsureSuccessStatusCode();
         Assert.True((await Next()).GetProperty("quiet").GetBoolean());
+
+        // A phone put away: the line is still open, but pushes go out from now on, until the app is in front again.
+        var live = factory.Services.GetRequiredService<IPresence>(); var ws = Guid.Parse(new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(m.Token).Claims.First(c => c.Type == ProjectTracker.Api.Security.Claims.Workspace).Value);
+        Assert.True(live.DeviceOpen(ws, m.Id, "pc-1")); await hub.InvokeAsync("Hidden"); Assert.False(live.DeviceOpen(ws, m.Id, "pc-1"));
+        await hub.InvokeAsync("Here", "pc-1", true); Assert.True(live.DeviceOpen(ws, m.Id, "pc-1"));
 
         // "Tell me when they're back" is told once.
         (await a.Client.PutAsJsonAsync($"/api/presence/{m.Id}/watch", new { on = true })).EnsureSuccessStatusCode();

@@ -12,7 +12,7 @@ import { h } from '../hours'
 import { finished, When } from '../week'
 import { mayManage, ProjectMenu, Team } from './Tasks'
 
-type Show = 'all' | 'mine' | 'late' | 'archived'
+type Show = 'all' | 'mine' | Part | 'archived'
 const SORTS: Record<string, { label: string; by: (a: Project, b: Project) => number }> = {
   name: { label: 'Name', by: (a, b) => a.name.localeCompare(b.name) },
   finish: { label: 'Finish date', by: (a, b) => (a.endDate ?? '9999').localeCompare(b.endDate ?? '9999') },
@@ -28,7 +28,7 @@ export default function Projects() {
   const [params, setParams] = useSearchParams()
   const { me } = useAuth()
   const { data, error, reload } = useData<Project[]>('/projects')
-  const show = (['mine', 'late', 'archived'].find(x => x === params.get('show')) ?? 'all') as Show
+  const show = (['mine', 'late', 'active', 'finished', 'archived'].find(x => x === params.get('show')) ?? 'all') as Show
   const archived = useData<Project[]>(show === 'archived' ? '/projects?archived=true' : null)
   const view = params.get('view') === 'list' ? 'list' : 'cards', sort = SORTS[params.get('sort') ?? ''] ? params.get('sort')! : 'name'
   const [q, setQ] = useState(params.get('q') ?? '')
@@ -40,24 +40,25 @@ export default function Projects() {
   const found = useMemo(() => {
     const s = q.trim().toLowerCase()
     return (list ?? []).filter(p => s.split(/\s+/).every(w => `${p.name} ${p.key} ${p.goal}`.toLowerCase().includes(w)))
-      .filter(p => show === 'mine' ? p.leadMemberId === me?.memberId || p.memberIds.includes(me?.memberId ?? '') : show === 'late' ? partOf(p) === 'late' : true)
+      .filter(p => show === 'mine' ? p.leadMemberId === me?.memberId || p.memberIds.includes(me?.memberId ?? '') : show === 'late' || show === 'active' || show === 'finished' ? partOf(p) === show : true)
       // Late first, finished last; the chosen order counts inside each part.
       .sort((a, b) => (show === 'archived' ? 0 : ORDER[partOf(a)] - ORDER[partOf(b)]) || SORTS[sort].by(a, b) || a.name.localeCompare(b.name))
   }, [list, q, show, sort, me?.memberId])
   const [shown, more] = useShown(found, 48, `${show} ${sort} ${q}`, 'projects')
   const count = (part: Part, l = found) => l.filter(p => partOf(p) === part).length
-  const facts = data && [[count('late', data), 'late'], [count('active', data), 'active'], [count('finished', data), 'finished']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ')
+  // The numbers in the header choose a group; pressing the chosen one again shows all.
+  const facts = PARTS.map(([part, label]) => ({ label, value: data ? count(part, data) : undefined, on: show === part, alarm: part === 'late', onClick: () => set('show', show === part ? null : part) }))
   const only = PARTS.filter(([k]) => count(k)).length === 1
   // Finished projects stay folded until asked for, or until a search finds one.
   const unfolded = params.get('finished') === '1' || !!q.trim() || only
   const failed = show === 'archived' ? archived.error : error
 
   return (
-    <Page title="Projects" subtitle={facts || (data ? 'None yet' : '\u00a0')}>
+    <Page title="Projects" facts={facts}>
       <div className="proj-bar">
         <label className="find"><Icon name="search" size={16} /><input value={q} onChange={e => search(e.target.value)} placeholder="Find a project" aria-label="Find a project" />
           {q && <button type="button" aria-label="Clear search" onClick={() => search('')}><Icon name="x" size={14} /></button>}</label>
-        <Segmented<Show> label="Show" value={show} onChange={v => set('show', v === 'all' ? null : v)} options={[{ value: 'all', label: 'All' }, { value: 'mine', label: 'Mine' }, { value: 'late', label: 'Late' }, { value: 'archived', label: 'Archived' }]} />
+        <Segmented<Show> label="Show" value={show} onChange={v => set('show', v === 'all' ? null : v)} options={[{ value: 'all', label: 'All' }, { value: 'mine', label: 'Mine' }, { value: 'archived', label: 'Archived' }]} />
         <span className="proj-bar-end">
           <Select small label="Sort by" align="end" className="sort-by" value={sort} onChange={v => set('sort', v === 'name' ? null : v)} options={Object.entries(SORTS).map(([value, s]) => ({ value, label: s.label }))} />
           <Segmented label="View" value={view} onChange={v => set('view', v === 'cards' ? null : v)} options={[{ value: 'cards', label: 'Cards', icon: 'board' }, { value: 'list', label: 'List', icon: 'list' }]} />
@@ -109,6 +110,7 @@ function None({ show, q, any, onClear }: { show: Show; q: string; any: boolean; 
   if (q.trim()) return <Empty title="No project matches" action={all}>Nothing is called “{q.trim()}” here.</Empty>
   if (show === 'archived') return <Empty title="Nothing archived" action={all}>Archived projects keep their tasks and hours, and can be brought back from here.</Empty>
   if (show === 'late' && any) return <Empty title="Nothing is late" action={all}>Every project is inside its dates.</Empty>
+  if ((show === 'active' || show === 'finished') && any) return <Empty title={show === 'active' ? 'Nothing is in progress' : 'Nothing is finished yet'} action={all}>{show === 'active' ? 'Every project is late or finished.' : 'A project moves here when its last task is done.'}</Empty>
   if (show === 'mine' && any) return <Empty title="You aren't in a project yet" action={all}>Ask a project's lead to add you to its team.</Empty>
   return can(me, 'projects.create')
     ? <Empty title="Create your first project" action={<div className="chips"><button type="button" className="btn" onClick={create.project}><Icon name="plus" />New project</button><Link to="/welcome" className="btn ghost">Set up with a sample</Link></div>}>A project holds its tasks, dates, hours and team chat in one place.</Empty>

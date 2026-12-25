@@ -225,7 +225,7 @@ a.tm-row:hover + *, .tm-person:hover + *, a.tm-row:hover, .tm-person:hover { bor
 }
 @media print {
   @page { margin: 14mm; }
-  .hdr { background: #fff !important; color: #111 !important; } .hdr-row, .hero-actions, .tabbar, .tm-tools, .festival-pattern, .garland, .fa, .greeting, .toast { display: none !important; }
+  .hdr { background: #fff !important; color: #111 !important; } .hdr-row, .hero-actions, .tabbar, .tm-tools, .fa, .greeting, .toast { display: none !important; }
   .hdr-in, .main { padding: 0 0 12px !important; } .hero p, .eyebrow { color: #444 !important; background: none !important; padding: 0 !important; }
   .tm-stat, .panel, .tm-row, .tm-grid tr { break-inside: avoid; } .tm-stat, .pill, .bar > span, .bar { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .tm-stats { grid-template-columns: repeat(4, 1fr); }
   .main:has(.thinking) .thinking { display: none; } .tm-stat-label svg { display: none; }

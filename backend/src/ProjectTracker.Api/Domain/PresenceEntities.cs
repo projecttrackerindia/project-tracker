@@ -20,14 +20,14 @@ public class PresenceChoice : ITenantOwned
     public DateOnly? LastSeen { get; set; }
 }
 
-/// <summary>When and how one person wants to be told. Without a row: everything on, quiet after work.</summary>
+/// <summary>When and how one person wants to be told. Without a row: everything on, quiet from 22:00 to 8:00. Evenings, weekends and holidays are not quiet: people who switch notifications on expect to get them.</summary>
 public class AlertChoice : ITenantOwned
 {
     public Guid MemberId { get; set; }
     public Guid WorkspaceId { get; set; }
-    public QuietMode Quiet { get; set; } = QuietMode.AfterWork;
-    public TimeOnly QuietFrom { get; set; } = new(19, 0);
-    public TimeOnly QuietTo { get; set; } = new(9, 0);
+    public QuietMode Quiet { get; set; } = QuietMode.Custom;
+    public TimeOnly QuietFrom { get; set; } = new(22, 0);
+    public TimeOnly QuietTo { get; set; } = new(8, 0);
     public bool CallsThrough { get; set; }
     public bool MentionsThrough { get; set; }
     /// <summary>Comma-separated groups (see AlertRules.Groups) that don't count on the bell.</summary>

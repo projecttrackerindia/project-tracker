@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { del, get, post } from './api'
 import { Popover } from './controls'
 import { ago, beforeSignOut, useData, useToast } from './lib'
-import { deviceId } from './presence'
+import { deviceId, handheld } from './presence'
 import { inApp, phoneAlerts } from './phone'
 import type { Notification as Note } from './types'
 import { Icon } from './ui'
@@ -89,7 +89,7 @@ const worker = async () => { await navigator.serviceWorker.register('/sw.js', { 
 const raw = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
 
 /** Lets the server reach this browser while the app is closed. Without it, notifications still work while a tab is open. */
-async function subscribe() {
+async function register() {
   const phone = phoneAlerts()
   if (phone) { await post('/push/phone', { ...await phone.register(await get<object>('/push/phone')), device: deviceId() }); return }
   const reg = await worker()
@@ -101,6 +101,14 @@ async function subscribe() {
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want })
   const { endpoint, keys } = sub.toJSON()
   await post('/push', { endpoint, p256dh: keys!.p256dh, auth: keys!.auth, device: deviceId() })
+}
+/** Whether the server can reach this browser while the app is closed. 'no' is said out loud in Settings, never swallowed. */
+export type Reach = 'asking' | 'yes' | 'no'
+let reach: Reach = 'asking'
+const reached = (r: Reach) => { reach = r; ping() }
+export const useReach = () => useSyncExternalStore(listen, () => reach)
+export async function subscribe() {
+  try { await register(); reached('yes') } catch (e) { reached('no'); throw e }
 }
 async function forget() {
   if (permission() !== 'granted') return
@@ -122,13 +130,14 @@ export async function turnOn(): Promise<Permission> {
   if (!('Notification' in window)) return permission()
   const p = await Notification.requestPermission()
   dispatchEvent(new Event('pt:permission'))
-  if (p === 'granted') { setHere({ desktop: true }); await worker(); subscribe().catch(() => {}) }
+  if (p === 'granted') { setHere({ desktop: true }); await worker(); await subscribe().catch(() => {}) } // the page says it when that fails
   return p
 }
 export async function turnOff() { setHere({ desktop: false }); await forget().catch(() => {}) }
 
 async function show(n: Alert['note'], silent: boolean) {
-  if (inApp() || permission() !== 'granted' || !here.desktop) return // the phone app shows its own
+  // The phone app shows its own, and a phone with its screen off gets it from the server.
+  if (inApp() || permission() !== 'granted' || !here.desktop || (handheld() && document.hidden && reach === 'yes')) return
   const reg = await worker()
   await reg.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, silent, requireInteraction: n.group === 'calls', icon: '/icon-192.png', data: { link: n.link } } as NotificationOptions)
 }
@@ -234,16 +243,21 @@ export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes
     addEventListener('pt:call-answered', hush); addEventListener('pt:suggest', want)
     // Kept fresh on each visit: browsers change these addresses now and then.
     const fresh = () => { if (permission() === 'granted' && here.desktop) subscribe().catch(() => {}) }
+    // Didn't work, on a bad network for instance: tried again whenever the person comes back.
+    const again = () => { if (!document.hidden && reach === 'no') fresh() }
+    document.addEventListener('visibilitychange', again); addEventListener('online', again)
+    // Someone who put the app on their home screen wants to hear from it, and iPhones ask only after a press.
+    const soon = !inApp() && matchMedia('(display-mode: standalone)').matches ? setTimeout(suggest, 2500) : undefined
     if (inApp()) { askPhone().then(fresh).catch(() => {}); hearPhone(link => { if (/^\/(?![/\\])/.test(link)) goTo.current(link) }) } else fresh()
-    return () => { hush(); calls?.close(); navigator.serviceWorker?.removeEventListener('message', open); removeEventListener('pt:call-answered', hush); removeEventListener('pt:suggest', want) }
+    return () => { clearTimeout(soon); document.removeEventListener('visibilitychange', again); removeEventListener('online', again); hush(); calls?.close(); navigator.serviceWorker?.removeEventListener('message', open); removeEventListener('pt:call-answered', hush); removeEventListener('pt:suggest', want) }
   }, [nav])
 
   // On a phone it would lie over the message box, so it waits until the chat is closed.
   if (!ask || loc.pathname === '/settings/emails' || (matchMedia('(max-width: 760px)').matches && loc.pathname === '/messages')) return null
   const done = () => { setAsk(false); try { localStorage.setItem('pt:asked', String(Date.now())) } catch { /* may ask again next time */ } }
-  return <aside className="ask-card" aria-label={inApp() ? 'Notifications' : 'Desktop notifications'}><span className="tile-icon lavender"><Icon name="bell" /></span>
-    <span><b>Know when someone needs you</b><small>Get a {inApp() ? '' : 'desktop '}notification for messages, tasks and calls. Quiet after work hours.</small></span>
-    <span className="ask-do"><button type="button" className="btn small" onClick={async () => { done(); const p = await turnOn(); if (p === 'granted') toast(inApp() ? 'Notifications are on.' : 'Desktop notifications are on.'); else if (p === 'denied') toast(inApp() ? 'Your phone blocked them.' : 'Your browser blocked them.', true, { label: 'How to allow', to: '/settings/emails' }) }}>Turn on</button>
+  return <aside className="ask-card" aria-label="Turn on notifications"><span className="tile-icon lavender"><Icon name="bell" /></span>
+    <span><b>Know when someone needs you</b><small>Get a notification for messages, tasks and calls. Quiet from 10 pm to 8 am; you can change that.</small></span>
+    <span className="ask-do"><button type="button" className="btn small" onClick={async () => { done(); const p = await turnOn(); if (p === 'granted') toast('Notifications are on.'); else if (p === 'denied') toast(inApp() ? 'Your phone blocked them.' : 'Your browser blocked them.', true, { label: 'How to allow', to: '/settings/emails' }) }}>Turn on</button>
       <button type="button" className="btn small ghost" onClick={done}>Not now</button></span></aside>
 }
 

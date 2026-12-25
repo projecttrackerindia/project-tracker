@@ -1,0 +1,85 @@
+/* ---------- The header: one quiet row, a small line, a big title, and on festival days one landscape ---------- */
+.hdr { --h1: 40px; --h1-box: 48px; --line-c: var(--hdr-ink); }
+.hdr-in { gap: 18px; padding-bottom: 20px; }
+.hero-slot { min-height: calc(var(--h1-box) + 24px); }
+.hdr.festive { --hdr-soft: color-mix(in srgb, var(--header-bg), #fff 80%); --hdr-chip: color-mix(in srgb, var(--header-bg), #fff 9%); --hdr-btn: color-mix(in srgb, var(--header-bg), #fff 13%); --line-c: var(--accent); }
+
+/* Menu: plain words, and one line that slides to the open page. */
+.hdr .nav { position: relative; background: none; padding: 0; gap: 0; border-radius: 0; }
+.hdr .nav a { height: 40px; padding: 0 11px; border-radius: 10px; transition: color .15s; }
+.hdr .nav a.on { background: none; color: var(--hdr-ink); }
+.nav-line { position: absolute; left: 0; bottom: 0; height: 2px; padding: 0 11px; box-sizing: border-box; background: var(--line-c); background-clip: content-box; border-radius: 2px; opacity: 0; pointer-events: none; transition: transform .32s cubic-bezier(.3,.8,.3,1), width .32s cubic-bezier(.3,.8,.3,1), opacity .15s; }
+.hdr .nav .count { top: -1px; right: -5px; }
+.hdr-right { gap: 6px; }
+.hdr .search, .hdr .new-btn { border-radius: 12px; }
+.hdr-right .icon-btn { border-radius: 12px; background: none; }
+.hdr-right .icon-btn:not(.on):hover { background: var(--hdr-chip); }
+.hdr-right .icon-btn .bell-n { top: 0; right: -2px; }
+.hdr .new-btn { margin: 0 6px; }
+
+/* Title */
+.hero { align-items: flex-end; }
+.hero-text { flex-direction: column-reverse; gap: 0; }
+.hero h1 { letter-spacing: -.03em; }
+.hero h1.mid { font-size: 30px; letter-spacing: -.025em; } .hero h1.long { font-size: 24px; }
+.hdr .greeting { color: var(--accent); font-weight: 600; }
+/* The pause button waits until someone points at the header or reaches it with the keyboard. */
+.hero-line .still { flex: none; opacity: 0; color: var(--hdr-ink); transition: opacity .15s; } .hdr:hover .still, .still:focus-visible { opacity: 1; }
+@media (hover: none) { .hero-line .still { opacity: .6; } }
+
+/* Big numbers that choose a group */
+.nums { gap: 12px; margin-right: -12px; }
+.nums button { display: flex; flex-direction: column; align-items: flex-start; min-width: 88px; padding: 4px 12px 6px; border: 0; border-radius: 14px; background: none; color: var(--hdr-ink); cursor: pointer; text-align: left; transition: background-color .15s, opacity .15s, transform .12s; }
+.nums b { font: 700 34px/38px var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.nums span { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--hdr-soft); }
+.nums button:hover { background: var(--hdr-chip); }
+.nums button.on { background: var(--hdr-btn); } .nums button.on span { color: var(--hdr-ink); }
+.nums:has(.on) button:not(.on) { opacity: .72; }
+.nums .alarm b { color: var(--hdr-alarm); } .hdr.festive { --hdr-alarm: #ff9c7c; }
+
+/* ---------- The landscape ---------- */
+.land svg { position: absolute; left: calc(58% - 790px); bottom: 0; overflow: visible; }
+.land [class^='land-'] { transform-box: fill-box; }
+.land-up { animation: land-up .9s cubic-bezier(.2,.8,.2,1) both; }
+.land-lean { transform-origin: 50% 100%; animation: land-lean 6s ease-in-out infinite; }
+.land g[style*='--sway'] { transition: transform .5s ease-out; }
+.fa.land svg .fa-smoke { animation-name: land-smoke; }
+@keyframes land-up { from { transform: translateY(26px); opacity: 0; } }
+@keyframes land-lean { 0%, 100% { transform: rotate(-1.2deg); } 50% { transform: rotate(1.2deg); } }
+@keyframes land-smoke { 0% { transform: translateY(0) scale(.4); opacity: 0; } 25% { opacity: .2; } 100% { transform: translate(8px, -30px) scale(1.7); opacity: 0; } }
+
+/* On other days the day's picture stands in the same place, clear of the title and of what is on the right. */
+@media (min-width: 761px) { .day-art svg { right: 15%; -webkit-mask-image: linear-gradient(90deg, transparent 24%, #000 58%, #000 72%, transparent 91%); mask-image: linear-gradient(90deg, transparent 24%, #000 58%, #000 72%, transparent 91%); } }
+.day-x { animation-duration: 20s; } .day-y { animation-duration: 9s; } .day-glow { animation-duration: 7s; } .day-turn { animation-duration: 40s; }
+
+/* ---------- Small movements everywhere ----------
+   Short, once, and only on what just appeared or was pressed. Nothing here changes a size or a place in the page. */
+.hero h1 > span, .hero-line > * { animation: ease-in .32s cubic-bezier(.2,.8,.2,1); }
+@keyframes ease-in { from { opacity: 0; transform: translateY(6px); } }
+.proj-grid > .proj-card:not(.skeleton), .proj-list > .proj-row:not(.skeleton), .tile, .stat { animation: come .38s cubic-bezier(.2,.8,.2,1) backwards; }
+:is(.proj-grid, .proj-list) > :nth-child(2), .tile:nth-child(2), .stat:nth-child(2) { animation-delay: 35ms; } :is(.proj-grid, .proj-list) > :nth-child(3), .tile:nth-child(3), .stat:nth-child(3) { animation-delay: 70ms; }
+:is(.proj-grid, .proj-list) > :nth-child(4), .tile:nth-child(4), .stat:nth-child(4) { animation-delay: 105ms; } :is(.proj-grid, .proj-list) > :nth-child(n + 5) { animation-delay: 140ms; }
+@keyframes come { from { opacity: 0; transform: translateY(10px); } }
+.bar > span { transform-origin: 0 50%; animation: grow .7s cubic-bezier(.2,.8,.2,1) backwards; }
+@keyframes grow { from { transform: scaleX(0); } }
+.btn, .new-btn, .icon-btn, .round-btn, .chip, .me-btn { transition: transform .12s, background-color .15s, border-color .15s, color .15s; }
+:is(.btn, .new-btn, .icon-btn, .round-btn, .chip, .me-btn, .nums button):active:not(:disabled) { transform: scale(.96); }
+.segmented button { transition: background-color .18s, color .18s, box-shadow .18s; }
+.bell-n, .nav .count, .tabbar .count { animation: pop-n .35s cubic-bezier(.3,1.6,.5,1); }
+@keyframes pop-n { from { transform: scale(0); } }
+.tabbar > a, .tabbar > button { transition: background-color .18s, color .18s; }
+
+@media (min-width: 1041px) and (max-width: 1300px) { .hdr .nav a { padding: 0 8px; } .nav-line { padding: 0 8px; } }
+@media (max-width: 1100px) { .land svg { opacity: .55; } }
+@media (min-width: 761px) and (max-width: 1040px) { .hdr { --h1: 34px; } .land svg { opacity: .28; } .hero h1.mid { font-size: 25px; } .hero h1.long { font-size: 19px; } }
+@media (max-width: 760px) {
+  .hdr { --h1: 27px; --h1-box: 44px; }
+  .hdr-in, .hdr.festive .hdr-in { gap: 12px; padding-bottom: 16px; }
+  /* A small picture in the corner beside the title. It never lies under words. */
+  .land svg { left: calc(100% - 875px); bottom: 62px; opacity: .6; transform: scale(.8); transform-origin: 790px 100%; }
+  .hdr:has(h1:is(.mid, .long)) .land svg { opacity: .32; }
+  .hdr.chatting .land { display: none; }
+  .nums { margin: 0; gap: 8px; } .hdr:not(.chatting) .nums > button { flex: 1 1 0; flex-direction: row; align-items: center; justify-content: center; gap: 7px; min-width: 0; padding: 0 8px; border-radius: 12px; background: var(--hdr-chip); }
+  .nums b { font-size: 19px; line-height: 24px; } .nums span { font-size: 13px; }
+}
+@media print { .land { display: none; } }

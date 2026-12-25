@@ -33,6 +33,9 @@ export function deviceId() {
   return device
 }
 
+/** A phone or tablet: put away, its pages freeze without a word, so the server has to know in time. */
+export const handheld = () => matchMedia('(hover: none) and (pointer: coarse)').matches
+
 /** Tells the server "I'm here" and keeps everyone's state up to date. Mounted once, in the frame around every page. */
 export function PresenceLink({ hub, version }: { hub: HubConnection | null; version: number }) {
   const { me } = useAuth()
@@ -46,9 +49,12 @@ export function PresenceLink({ hub, version }: { hub: HubConnection | null; vers
     }
     hub.on('presence', changes)
     // Only whether this app was used since the last time. Nothing about what, and nothing outside this page.
-    let used = !document.hidden, last = 0
-    const beat = () => { const active = used; used = false; last = Date.now(); return hub.invoke('Here', deviceId(), active).catch(() => { used ||= active }) }
-    const use = () => { if (document.hidden) return; used = true; if (Date.now() - last > 60_000) void beat() }
+    let used = !document.hidden, last = 0, put = false // put away
+    const beat = () => { if (document.hidden && handheld()) return Promise.resolve(); put = false; const active = used; used = false; last = Date.now(); return hub.invoke('Here', deviceId(), active).catch(() => { used ||= active }) }
+    const use = () => {
+      if (document.hidden) { if (handheld() && !put) { put = true; hub.invoke('Hidden').catch(() => {}) } return }
+      used = true; if (put || Date.now() - last > 60_000) void beat()
+    }
     const load = () => get<Everyone>('/presence').then(r => { store.people = new Map(r.people.map(p => [p.id, p])); store.me = r.me; store.watching = new Set(r.watching); store.hours = r.hours; tell() }).catch(() => {})
     let live = true
     void beat().then(() => { if (live) load() })

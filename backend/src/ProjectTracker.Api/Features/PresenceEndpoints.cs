@@ -43,6 +43,13 @@ public sealed partial class ChatHub
         await Receipts.FetchedAsync(db, who, Context.GetHttpContext()!.RequestServices.GetRequiredService<Receipts>(), null, Context.ConnectionAborted);
     }
 
+    /// <summary>A phone put the app away. The line stays open for a while without anybody hearing it, so from now on this device gets pushes. "Here" undoes it.</summary>
+    public void Hidden()
+    {
+        if (Context.Items.TryGetValue("here", out var h) && h is ValueTuple<Guid, Guid> x)
+            Context.GetHttpContext()!.RequestServices.GetRequiredService<IPresence>().Gone(x.Item1, x.Item2, Context.ConnectionId);
+    }
+
     public override Task OnDisconnectedAsync(Exception? exception)
     {
         LiveChats.Closed(Context.ConnectionId); LiveConnections.Gone(Context.ConnectionId);
@@ -208,7 +215,7 @@ public static class PresenceEndpoints
             const string title = "Notifications work", body = "You'll hear from Project Tracker like this.", link = "/settings/emails";
             var d = await db.Set<PushDevice>().AsNoTracking().FirstOrDefaultAsync(x => x.MemberId == me.Id && x.Device == req.Device, ct);
             var sent = d is not null && (PhonePush.Is(d) ? await phone.SendAsync(d, Guid.NewGuid(), "test", "other", title, body, link, "test", ct) == PhonePush.Result.Sent
-                : await push.SendAsync(d, new { id = Guid.NewGuid(), kind = "test", group = "other", title, body, link, tag = "test" }, "test", false, ct));
+                : await push.SendAsync(d, new { id = Guid.NewGuid(), kind = "test", group = "other", title, body, link, tag = "test" }, "test", "test", ct));
             return Results.Ok(new { sent });
         }).RequireRateLimiting("heavy");
     }
