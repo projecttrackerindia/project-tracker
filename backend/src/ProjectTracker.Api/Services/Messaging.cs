@@ -141,13 +141,14 @@ public sealed record MailItem(Guid TaskId, string By, Guid? NotificationId = nul
 /// <summary>Turns the waiting emails of one group into the one that is sent, from how things are at that moment.</summary>
 public sealed class MailGroups(AppDbContext db, EmailLinks links)
 {
-    public const string Tasks = "tasks", Comments = "comments";
+    public const string Tasks = "tasks", Comments = "comments", Moved = "moved";
 
     /// <returns>Null when there is nothing left to say: given to someone else, finished, or already read in the app.</returns>
     public async Task<(string Subject, string Html)?> ComposeAsync(string groupKey, IEnumerable<OutboxEmail> rows, CancellationToken ct)
     {
         var parts = groupKey.Split(':');
         var memberId = Guid.Parse(parts[^1]);
+        if (parts[0] == Moved) return await MovedAsync(memberId, ct);
         var topic = parts[0] == Tasks ? EmailTopic.Tasks : EmailTopic.Comments;
         var m = await db.Members.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(x => x.Id == memberId, ct);
         if (m is not { Status: MemberStatus.Active } || m.EmailOff.HasFlag(topic)) return null;
@@ -173,6 +174,36 @@ public sealed class MailGroups(AppDbContext db, EmailLinks links)
         }
         return mail is null ? null : (mail.Subject, EmailTemplates.WithChoices(mail.Html, topic, links.Page(memberId, topic), links.App));
     }
+
+    /// <summary>Someone who came over from the earlier product and hasn't signed in since. Looked at again when it is sent: whoever came in or left meanwhile gets nothing.</summary>
+    private async Task<(string Subject, string Html)?> MovedAsync(Guid memberId, CancellationToken ct)
+    {
+        var m = await db.Members.IgnoreQueryFilters().AsNoTracking().Include(x => x.User).FirstOrDefaultAsync(x => x.Id == memberId && x.Status == MemberStatus.Invited && x.InvitedAt == null, ct);
+        if (m?.User is null || await db.Members.IgnoreQueryFilters().AnyAsync(x => x.UserId == m.UserId && x.Status == MemberStatus.Active, ct)) return null;
+        var team = await db.Members.IgnoreQueryFilters().AnyAsync(x => x.WorkspaceId == m.WorkspaceId && x.Status == MemberStatus.Active, ct);
+        return team ? EmailTemplates.MovedTeam(await db.Workspaces.Where(w => w.Id == m.WorkspaceId).Select(w => w.Name).FirstAsync(ct), m.User.Email, links.App) : EmailTemplates.Moved(links.App);
+    }
+
+    /// <summary>Puts one such email in the queue for each address, once in a lifetime, to be sent at that time.</summary>
+    /// <returns>What happened, a line for each address.</returns>
+    public async Task<List<string>> QueueMovedAsync(IEnumerable<string> addresses, DateTimeOffset at, bool write, CancellationToken ct)
+    {
+        List<string> says = [];
+        foreach (var to in addresses.Select(LoginCodeService.Normalize).Distinct())
+        {
+            var m = await db.Members.IgnoreQueryFilters().AsNoTracking().Where(x => x.User!.Email == to && x.Status == MemberStatus.Invited && x.InvitedAt == null).OrderBy(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+            var key = $"{Moved}:{m?.Id}";
+            if (m is null || await MovedAsync(m.Id, ct) is not { } mail) { says.Add($"NO     {to}: no account here that came over and is still unused"); continue; }
+            if (await db.OutboxEmails.AnyAsync(e => e.GroupKey == key, ct)) { says.Add($"TWICE  {to}: already in the queue or sent"); continue; }
+            if (write) db.OutboxEmails.Add(new OutboxEmail { To = to, Subject = mail.Subject, HtmlBody = "", GroupKey = key, SendAfter = at.ToUniversalTime(), FromWorkspace = m.WorkspaceId });
+            says.Add($"{(write ? "QUEUED" : "WOULD ")} {to}: {mail.Subject}");
+        }
+        await db.SaveChangesAsync(ct);
+        return says;
+    }
+
+    /// <summary>Takes back the ones that haven't been sent.</summary>
+    public Task<int> CancelMovedAsync(CancellationToken ct) => db.OutboxEmails.Where(e => e.GroupKey.StartsWith(Moved + ":") && e.SentAt == null).ExecuteDeleteAsync(ct);
 
     public static TaskLine Line(TaskItem t, string app) => new(t.Title, t.Project!.Name, t.Project.Color, t.DueDate, t.Priority, $"{app}/tasks/{t.Id}");
 

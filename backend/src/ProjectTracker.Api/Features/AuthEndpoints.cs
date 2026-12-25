@@ -51,7 +51,8 @@ public static class AuthEndpoints
                 var places = await db.Members.IgnoreQueryFilters().AsNoTracking().Where(m => m.User!.Email == email && m.Status != MemberStatus.Removed)
                     .Join(db.Workspaces, m => m.WorkspaceId, w => w.Id, (m, w) => new { m.Status, m.InvitedAt, w.Name }).ToListAsync(ct);
                 var (subject, html) = places.Count == 0 ? EmailTemplates.SignUpCode(code)
-                    : places.Any(p => p.Status == MemberStatus.Active) ? EmailTemplates.LoginCode(code)
+                    : places.Any(p => p.Status == MemberStatus.Active || p.InvitedAt == null) ? // brought over from the earlier product: they were in already
+                        EmailTemplates.LoginCode(code)
                     : EmailTemplates.JoinCode(code, places.OrderByDescending(p => p.InvitedAt).First().Name);
                 outbox.Queue(email, subject, html);
                 await db.SaveChangesAsync(ct);

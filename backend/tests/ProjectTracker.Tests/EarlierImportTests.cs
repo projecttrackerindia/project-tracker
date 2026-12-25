@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -260,6 +261,39 @@ public sealed class EarlierImportTests(ApiFactory factory) : IClassFixture<ApiFa
         await worker.RunOnceAsync(default);
         Assert.All(await MailsAsync(), m => Assert.StartsWith("mark@example.com", m));
         Assert.NotEmpty(await MailsAsync());
+    }
+
+    private sealed class Sent : IEmailSender
+    {
+        public readonly List<(string To, string Subject, string Html)> All = [];
+        public Task SendAsync(string to, string subject, string html, string unsubscribe, CancellationToken ct) { All.Add((to, subject, html)); return Task.CompletedTask; }
+    }
+
+    [Fact]
+    public async Task People_who_came_over_are_told_once_at_the_time_and_not_if_they_are_in_already()
+    {
+        await ImportAsync(write: true);
+        var waiting = await DbAsync(db => db.Members.IgnoreQueryFilters().Where(m => m.Status == MemberStatus.Invited).Select(m => m.User!.Email).Distinct().OrderBy(e => e).ToListAsync());
+        Assert.Contains("mark@example.com", waiting); Assert.True(waiting.Count > 1);
+        async Task<List<string>> Queue(bool write) { using var s = factory.Services.CreateScope(); return await s.ServiceProvider.GetRequiredService<MailGroups>().QueueMovedAsync([.. waiting, "nobody@example.com"], DateTimeOffset.UtcNow.AddDays(3), write, default); }
+        var sent = new Sent(); var worker = new OutboxWorker(factory.Services.GetRequiredService<IServiceScopeFactory>(), sent, NullLogger<OutboxWorker>.Instance);
+
+        Assert.Equal(waiting.Count, (await Queue(false)).Count(l => l.StartsWith("WOULD"))); Assert.Empty(await MailsAsync());
+        var said = await Queue(true);
+        Assert.Equal(waiting.Count, said.Count(l => l.StartsWith("QUEUED"))); Assert.Single(said, l => l.StartsWith("NO ") && l.Contains("nobody@"));
+        Assert.Equal(waiting.Count, (await Queue(true)).Count(l => l.StartsWith("TWICE")));
+        await worker.RunOnceAsync(default); Assert.Empty(sent.All); // not before its time
+
+        // Mark signs in on the way. His code says it is for signing in, not for an invitation he never got.
+        var (mark, _) = await SignInAsync("mark@example.com"); Assert.Equal(HttpStatusCode.OK, (await mark.GetAsync("/api/me")).StatusCode);
+        await DbAsync(db => db.OutboxEmails.ExecuteUpdateAsync(s => s.SetProperty(e => e.SendAfter, DateTimeOffset.UtcNow.AddMinutes(-1))));
+        await worker.RunOnceAsync(default); await worker.RunOnceAsync(default);
+        var told = sent.All.Where(m => !m.Subject.Contains("code")).ToList();
+        Assert.Equal(waiting.Where(e => e != "mark@example.com"), told.Select(m => m.To).Order(StringComparer.Ordinal)); Assert.All(told, m => Assert.Contains("/sign-in", m.Html));
+        Assert.DoesNotContain(sent.All, m => m.Subject.Contains("join your team"));
+        Assert.Equal(waiting.Count - 1, (await Queue(true)).Count(l => l.StartsWith("TWICE"))); // never again
+
+        using var scope = factory.Services.CreateScope(); Assert.Equal(0, await scope.ServiceProvider.GetRequiredService<MailGroups>().CancelMovedAsync(default));
     }
 
     private sealed class Clock(DateTimeOffset now) : TimeProvider

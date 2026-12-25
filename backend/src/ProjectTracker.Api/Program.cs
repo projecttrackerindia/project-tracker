@@ -230,6 +230,18 @@ if (args is ["name-imported", ..])
     return;
 }
 
+// "moved-mail check|queue <time> <address...>" and "moved-mail cancel": one email to people from the earlier product who haven't signed in since, then exits.
+if (args is ["moved-mail", ..])
+{
+    using var scope = app.Services.CreateScope();
+    var mails = scope.ServiceProvider.GetRequiredService<MailGroups>();
+    if (args is ["moved-mail", "cancel"]) { Console.WriteLine($"{await mails.CancelMovedAsync(default)} taken back"); return; }
+    if (args is not ["moved-mail", "check" or "queue", var when, _, ..] || !DateTimeOffset.TryParse(when, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var at) || at < DateTimeOffset.UtcNow)
+    { Console.Error.WriteLine("Say check or queue, a time to come like 2030-01-31T10:30+05:30, and the addresses; or cancel"); Environment.ExitCode = 1; return; }
+    foreach (var line in await mails.QueueMovedAsync(args[3..], at, args[1] == "queue", default)) Console.WriteLine(line);
+    return;
+}
+
 if (config.GetValue("Database:AutoMigrate", false))
 {
     using var scope = app.Services.CreateScope();

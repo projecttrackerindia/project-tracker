@@ -171,6 +171,23 @@ public static partial class EmailTemplates
         Small("There is no password to set. We email you a code when you sign in."),
         $"You got this because {inviter} entered your email address. If you don't know them, you can ignore it.{(reminder ? " We won't remind you again." : "")}"));
 
+    /// <summary>Once, to someone whose account came over from the earlier product and who hasn't signed in since.</summary>
+    public static (string Subject, string Html) Moved(string app) => ("Your Project Tracker account has moved to the new version", Shell("New version", Mint, "party", "Your workspace is ready", "We have rebuilt Project Tracker, and your account came along.",
+        Paragraph("Hello,") + Paragraph("You created an account on Project Tracker earlier. We have rebuilt it, and your workspace is ready in the new version.") +
+        Paragraph("It now has tasks, timesheets, team chat, leave and a weekly report in one place. It's free for up to 5 people.") +
+        Button("Open my workspace", app + "/sign-in") +
+        Paragraph("Sign in with this email address. We'll send you a code, so there is no password to remember.") +
+        Small("Don't need it any more? Reply \"delete\" and we'll remove your account and data."),
+        "You got this because you have an account on Project Tracker. We won't send another reminder."));
+
+    /// <summary>The same for someone in a team that uses the new version already.</summary>
+    public static (string Subject, string Html) MovedTeam(string workspace, string email, string app) => MovedTeamTo(Names.ForMail(workspace, "your team"), email, app);
+    private static (string Subject, string Html) MovedTeamTo(string workspace, string email, string app) => ("Your team is waiting for you on Project Tracker", Shell("Your team", Mint, "people", $"Your team is waiting for you in {workspace}", "It takes a minute, and there is no password to set.",
+        Paragraph($"Your team at {workspace} now works in the new version of Project Tracker: projects, tasks, hours and messages in one place. Your place is ready, you only need to sign in.") +
+        Facts(("Workspace", workspace), ("Sign in with", email)) + Button("Sign in", app + "/sign-in") +
+        Small("There is no password to set. We email you a code when you sign in."),
+        $"You got this because you are in {workspace} on Project Tracker. We won't remind you again."));
+
     public static (string Subject, string Html) MemberJoined(string name, string workspace, string app) => ($"{name} joined {workspace}", Shell("New in your team", Mint, "people", $"{name} joined {workspace}", "They accepted your invitation.",
         Paragraph($"{First(name)} accepted your invitation and can start now. A first task and a short hello help a new person settle in.") +
         Button("Give them a task", app + "/tasks/new") ,

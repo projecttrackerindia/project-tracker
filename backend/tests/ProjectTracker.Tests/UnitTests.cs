@@ -175,6 +175,7 @@ public class CsvTests
             ["03-join-code"] = EmailTemplates.JoinCode("640042", "Acme & Sons"),
             ["04-welcome"] = EmailTemplates.Welcome("Prasanna", "Acme & Sons", app),
             ["05-joined"] = EmailTemplates.Joined("Meera", "Acme & Sons", "Ananya Rao", ["Website launch", "Mobile app"], 3, app),
+            ["05b-moved"] = EmailTemplates.Moved(app), ["05c-moved-team"] = EmailTemplates.MovedTeam("Acme & Sons", "meera@acme.in", app),
             ["06-member-joined"] = EmailTemplates.MemberJoined("Meera Nair", "Acme & Sons", app),
             ["07-invitation"] = EmailTemplates.Invitation("Ananya Rao", "Acme & Sons", "Member", "karan@acme.in", app + "/sign-in?email=karan%40acme.in"),
             ["08-invitation-reminder"] = EmailTemplates.Invitation("Ananya Rao", "Acme & Sons", "Member", "karan@acme.in", app + "/sign-in?email=karan%40acme.in", reminder: true),
