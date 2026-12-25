@@ -35,8 +35,11 @@ public sealed class AiOptions
     public decimal MonthlyBudgetUsd { get; set; } = 25;
     /// <summary>Free workspaces pause at this part of the budget, so they can't use up what paying customers need.</summary>
     public decimal FreeShareOfBudget { get; set; } = 0.5m;
-    /// <summary>The most one workspace can use of the budget in a month: 1 dollar of 25 on Free, 7.50 on a paid plan. Stopping everyone is the last resort.</summary>
+    /// <summary>What one workspace may cost in a month. Free: 1 dollar of 25. Paid: an amount per person, about a quarter of what the plan brings in, so no
+    /// team costs more than it pays; never less than Free, and never more than 7.50 of the 25, so one company can't stop the others.</summary>
     public decimal FreeWorkspaceShare { get; set; } = 0.04m;
+    public decimal TeamUsdPerPerson { get; set; } = 0.25m;
+    public decimal BusinessUsdPerPerson { get; set; } = 0.50m;
     public decimal PaidWorkspaceShare { get; set; } = 0.3m;
     /// <summary>Requests a month: a fixed number on Free, and a number per person, shared by everyone, on paid plans.</summary>
     public int FreePerMonth { get; set; } = 30;
@@ -57,6 +60,12 @@ public sealed class AiOptions
     {
         "team" => TeamPerPerson * people, "business" => BusinessPerPerson * people, "enterprise" => EnterprisePerPerson * people, _ => FreePerMonth,
     };
+
+    public decimal WorkspaceUsd(string plan, int people)
+    {
+        var free = MonthlyBudgetUsd * FreeWorkspaceShare;
+        return plan == "free" ? free : Math.Min(Math.Max(free, (plan == "team" ? TeamUsdPerPerson : BusinessUsdPerPerson) * people), MonthlyBudgetUsd * PaidWorkspaceShare);
+    }
 
     /// <summary>In millionths of a dollar. A model without a listed price is counted at the dearest one we know.</summary>
     public long CostMicroUsd(string model, AiTokens t)
@@ -201,8 +210,8 @@ public sealed class AiMeter(AppDbContext db, AiOptions options, BillingService b
     private bool OverBudget(long spent, string plan) => spent >= (long)(options.MonthlyBudgetUsd * 1_000_000 * (plan == "free" ? options.FreeShareOfBudget : 1));
 
     /// <summary>What this workspace has used this month reaches its own part of the budget.</summary>
-    private async Task<bool> ShareUsedAsync(string plan, CancellationToken ct) =>
-        (await db.AiUsage.Where(u => u.Day >= MonthStart).SumAsync(u => (long?)u.CostMicroUsd, ct) ?? 0) >= (long)(options.MonthlyBudgetUsd * 1_000_000 * (plan == "free" ? options.FreeWorkspaceShare : options.PaidWorkspaceShare));
+    private async Task<bool> ShareUsedAsync(string plan, int people, CancellationToken ct) =>
+        (await db.AiUsage.Where(u => u.Day >= MonthStart).SumAsync(u => (long?)u.CostMicroUsd, ct) ?? 0) >= (long)(options.WorkspaceUsd(plan, people) * 1_000_000);
 
     public async Task<AiStatus> StatusAsync(Guid workspaceId, CancellationToken ct)
     {
@@ -211,7 +220,7 @@ public sealed class AiMeter(AppDbContext db, AiOptions options, BillingService b
         var people = await db.Members.CountAsync(m => m.Status == MemberStatus.Active, ct);
         var used = await db.AiUsage.Where(u => u.Day >= MonthStart).SumAsync(u => (int?)u.Requests, ct) ?? 0;
         return new(options.Configured, enabled, options.Configured && (await SwitchedOffAsync(ct) || OverBudget(await SpentAsync(ct), plan)),
-            used, options.Allowance(plan, people), plan != "free", MonthStart.AddMonths(1), options.Configured && await ShareUsedAsync(plan, ct));
+            used, options.Allowance(plan, people), plan != "free", MonthStart.AddMonths(1), options.Configured && await ShareUsedAsync(plan, people, ct));
     }
 
     /// <summary>Checks every limit, then counts the request and holds back its likely cost.</summary>

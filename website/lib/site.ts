@@ -30,12 +30,12 @@ export const PLANS: Plan[] = [
     features: ['Unlimited projects and tasks', 'List and board views', 'Timer and timesheets', 'Project chat and direct messages', 'Weekly report by email', 'Works on any phone browser'],
   },
   {
-    id: 'team', name: 'Team', for: 'Growing teams that track hours', yearly: 199, monthly: 249,
+    id: 'team', name: 'Team', for: 'Growing teams that track hours', yearly: 99, monthly: 129,
     cta: 'Start free, upgrade inside', everythingIn: 'Free',
     features: ['Unlimited people', 'Timesheet approvals by manager', 'Leave and holiday calendar', 'Fair hours: targets adjust for leave and holidays', 'Festival themes by office state', 'Import tasks from Excel (CSV)', 'Email support'],
   },
   {
-    id: 'business', name: 'Business', for: 'Companies with managers and offices', yearly: 399, monthly: 499, highlight: true,
+    id: 'business', name: 'Business', for: 'Companies with managers and offices', yearly: 199, monthly: 249, highlight: true,
     cta: 'Start free, upgrade inside', everythingIn: 'Team',
     features: ['Org chart with backup approvers', 'Hours privacy controls', 'Multiple offices and teams', 'WhatsApp timesheet reminders', 'Admin activity log', 'Company-wide hours export', 'Priority support, same working day'],
   },

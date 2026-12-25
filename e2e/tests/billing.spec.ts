@@ -23,13 +23,13 @@ test('buying a plan: price, Razorpay page, and the plan turns on by itself', asy
   let paid = false
   const end = new Date(Date.now() + 365 * 864e5).toISOString()
   const view = () => ({ online: true, testMode: false, gstPercent: 0, sellerGstin: '', freeSeats: 5, maxSeats: 1000, people: 4, billingName: '', gstin: '',
-    plans: [{ id: 'team', name: 'Team', monthly: 249, yearly: 199 }, { id: 'business', name: 'Business', monthly: 499, yearly: 399 }],
+    plans: [{ id: 'team', name: 'Team', monthly: 129, yearly: 99 }, { id: 'business', name: 'Business', monthly: 249, yearly: 199 }],
     current: paid ? { plan: 'team', seats: 8, until: end, source: 'paid' } : { plan: 'free', seats: 5, until: null, source: 'free' },
     subscriptions: paid ? [{ id: 's1', plan: 'team', period: 'yearly', seats: 8, amountPaise: 1910400, status: 'active', startsAt: null, paidThrough: end, cancelAtPeriodEnd: false }] : [],
     payments: paid ? [{ id: 'pay_1', amountPaise: 1910400, paidAt: new Date().toISOString() }] : [] })
   await page.route('**/api/billing', r => r.fulfill({ json: view() }))
   await page.route('**/api/billing/refresh', r => r.fulfill({ json: view() }))
-  await page.route('**/api/billing/quote', r => { const s = r.request().postDataJSON(); const c = s.seats * (s.period === 'yearly' ? 199 * 12 : 249) * 100; return r.fulfill({ json: { cyclePaise: c, dueNowPaise: c, startsAt: null, appliesNow: true } }) })
+  await page.route('**/api/billing/quote', r => { const s = r.request().postDataJSON(); const c = s.seats * (s.period === 'yearly' ? 99 * 12 : 129) * 100; return r.fulfill({ json: { cyclePaise: c, dueNowPaise: c, startsAt: null, appliesNow: true } }) })
   await page.route('**/api/billing/checkout', r => r.fulfill({ json: { url: 'https://rzp.io/i/test' } }))
 
   await signInUI(page, t.emails.owner)
@@ -37,7 +37,7 @@ test('buying a plan: price, Razorpay page, and the plan turns on by itself', asy
   await shot(page, 'billing-free')
   await page.getByRole('button', { name: 'Choose Team' }).click()
   await page.getByLabel('How many people?').fill('8')
-  await expect(page.getByRole('dialog')).toContainText('₹19,104')
+  await expect(page.getByRole('dialog')).toContainText('₹9,504')
   await shot(page, 'billing-checkout')
   await page.getByRole('button', { name: 'Continue to payment' }).click()
   const link = page.getByRole('link', { name: 'Open the payment page' })

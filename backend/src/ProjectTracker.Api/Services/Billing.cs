@@ -30,7 +30,7 @@ public static class PlanCatalog
 {
     public const int FreeSeats = 5;
     public const int MaxSeats = 1000;
-    public static readonly PlanInfo[] Paid = [new("team", "Team", 249, 199), new("business", "Business", 499, 399)];
+    public static readonly PlanInfo[] Paid = [new("team", "Team", 129, 99), new("business", "Business", 249, 199)];
     public static readonly string[] Order = ["free", "team", "business", "enterprise"];
     public static string Name(string id) => char.ToUpperInvariant(id[0]) + id[1..];
     public static PlanInfo? Find(string? id) => Paid.FirstOrDefault(p => p.Id == id);

@@ -405,6 +405,10 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
         await Refused(await Ask((await SignInAsync("o@acme.in", "Ananya", null, spent)).http), HttpStatusCode.Conflict, "AI_PAUSED");
     }
 
+    [Theory] // a workspace never costs more than about a quarter of what it pays, and never gets less than Free
+    [InlineData("free", 5, 1.0), InlineData("team", 1, 1.0), InlineData("team", 6, 1.5), InlineData("team", 10, 2.5), InlineData("team", 200, 7.5), InlineData("business", 10, 5.0), InlineData("business", 40, 7.5)]
+    public void What_a_workspace_may_cost_follows_its_size(string plan, int people, double usd) => Assert.Equal((decimal)usd, new AiOptions().WorkspaceUsd(plan, people));
+
     [Fact]
     public async Task Parallel_requests_cannot_slip_past_the_limit()
     {

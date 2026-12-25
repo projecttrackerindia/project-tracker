@@ -89,14 +89,14 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
 
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync("/api/billing/checkout", Choose("team", "yearly", 4))).StatusCode); // fewer seats than people
         var first = await Ok(await owner.PostAsJsonAsync("/api/billing/checkout", Choose("team", "yearly", 10)));
-        Assert.Equal(199 * 12 * 100, rzp.Plans.Single()); // no GSTIN of ours is set, so no GST is added
-        Assert.Equal(199L * 12 * 100 * 10, first.GetProperty("quote").GetProperty("dueNowPaise").GetInt64());
+        Assert.Equal(99 * 12 * 100, rzp.Plans.Single()); // no GSTIN of ours is set, so no GST is added
+        Assert.Equal(99L * 12 * 100 * 10, first.GetProperty("quote").GetProperty("dueNowPaise").GetInt64());
         // A second click opens the same payment page, not another subscription.
         Assert.Equal(first.GetProperty("url").GetString(), (await Ok(await owner.PostAsJsonAsync("/api/billing/checkout", Choose("team", "yearly", 10)))).GetProperty("url").GetString());
         Assert.Single(rzp.Subs);
         Assert.Equal(("free", (int?)5), await Current(owner)); // not paid yet
 
-        rzp.Pay("sub_1", 2388000, DateTimeOffset.UtcNow.AddDays(365));
+        rzp.Pay("sub_1", 1188000, DateTimeOffset.UtcNow.AddDays(365));
         Assert.Equal(("team", (int?)10), await Current(owner));
         await Ok(await Invite(owner, "e@acme.in"));
         await Current(owner);
@@ -114,11 +114,11 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
     {
         var (owner, _) = await SignInAsync("o@acme.in", "Acme");
         await Ok(await owner.PostAsJsonAsync("/api/billing/checkout", Choose("team", "monthly", 6)));
-        rzp.Pay("sub_1", 6 * 24900, DateTimeOffset.UtcNow.AddDays(15));
+        rzp.Pay("sub_1", 6 * 12900, DateTimeOffset.UtcNow.AddDays(15));
         await Current(owner);
 
         var up = (await Ok(await owner.PostAsJsonAsync("/api/billing/checkout", Choose("team", "monthly", 10)))).GetProperty("quote");
-        Assert.InRange(up.GetProperty("dueNowPaise").GetInt64(), 49700, 49900); // 4 more people, half a month
+        Assert.InRange(up.GetProperty("dueNowPaise").GetInt64(), 25700, 25900); // 4 more people, half a month
         Assert.Equal(("team", (int?)6), await Current(owner));
         rzp.Subs["sub_2"].Status = "authenticated";
         Assert.Equal(("team", (int?)10), await Current(owner));
@@ -138,7 +138,7 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         var (owner, _) = await SignInAsync("o@acme.in", "Acme");
         await Ok(await owner.PostAsJsonAsync("/api/billing/checkout", Choose("business", "monthly", 8)));
         var end = DateTimeOffset.UtcNow.AddDays(20);
-        rzp.Pay("sub_1", 8 * 49900, end);
+        rzp.Pay("sub_1", 8 * 24900, end);
         await Current(owner);
         await Ok(await owner.PostAsJsonAsync("/api/billing/cancel", new { }));
         rzp.Subs["sub_1"].Status = "cancelled";
@@ -167,7 +167,7 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
         Assert.Equal(HttpStatusCode.Forbidden, (await dev.PostAsJsonAsync("/api/billing/checkout", Choose("team", "monthly", 5))).StatusCode);
 
         await Ok(await owner.PostAsJsonAsync("/api/billing/checkout", Choose("team", "monthly", 6)));
-        rzp.Pay("sub_1", 6 * 24900, DateTimeOffset.UtcNow.AddDays(30));
+        rzp.Pay("sub_1", 6 * 12900, DateTimeOffset.UtcNow.AddDays(30));
         async Task<HttpStatusCode> Notice(string id, string secret)
         {
             var body = """{"event":"subscription.charged","payload":{"subscription":{"entity":{"id":"ID"}}}}""".Replace("ID", id);
