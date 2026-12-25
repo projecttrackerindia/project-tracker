@@ -57,6 +57,7 @@ pause at half of it). To change a setting, add a line to `/opt/pt2/api.env` on t
 |---|---|---|
 | `Ai__MonthlyBudgetUsd` | `25` | Budget for all workspaces together, in US dollars |
 | `Ai__FreeShareOfBudget` | `0.5` | Part of the budget that free workspaces may use |
+| `Ai__TeamUsdPerPerson`, `Ai__BusinessUsdPerPerson` | `0.25`, `0.50` | What a paid workspace may cost a month, per person (at least $1, at most $7.50) |
 | `Ai__FreePerMonth` | `30` | Requests a month for a whole free workspace |
 | `Ai__TeamPerPerson`, `Ai__BusinessPerPerson`, `Ai__EnterprisePerPerson` | `25`, `50`, `50` | Requests a month per person, shared by the workspace |
 | `Ai__PerPersonPerDay` | `40` | Most requests one person can make in a day |

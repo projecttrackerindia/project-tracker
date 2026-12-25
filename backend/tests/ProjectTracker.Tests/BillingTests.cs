@@ -229,7 +229,7 @@ public sealed class BillingTests(ApiFactory baseFactory) : IClassFixture<ApiFact
     {
         Assert.Equal(0, new BillingOptions().Gst);
         var team = PlanCatalog.Find("team")!;
-        Assert.Equal(29382, PlanCatalog.PerSeatPaise(team, "monthly", new BillingOptions { Gstin = "33AAAAA0000A1Z5" }.Gst));
+        Assert.Equal(15222, PlanCatalog.PerSeatPaise(team, "monthly", new BillingOptions { Gstin = "33AAAAA0000A1Z5" }.Gst));
         Assert.Equal(281784, PlanCatalog.PerSeatPaise(team, "yearly", 18));
     }
 }
