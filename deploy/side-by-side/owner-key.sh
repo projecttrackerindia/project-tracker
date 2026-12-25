@@ -7,4 +7,7 @@ set -euo pipefail
 MODE="${1:-}"
 case "$MODE" in ""|reset) ;; *) echo "Say nothing, or reset" >&2; exit 1;; esac
 . "$(dirname "${BASH_SOURCE[0]}")/cloud.sh"
-on_vm "sudo bash /opt/pt2/on-server.sh job pt2-owner-key 120 owner-key $MODE" </dev/null | grep -E '^[A-Z0-9]{4}(-[A-Z0-9]{4}){4}$' || { echo "That didn't work. Is the newest release live?" >&2; exit 1; }
+# Two harmless remarks look like errors and are left out: about the tunnel's speed, and about a sign-in library that isn't used. Others are shown.
+QUIET='NumPy|increasing_the_tcp_upload_bandwidth|libgssapi_krb5|^WARNING: *$|^Using private SSH key|^[[:space:]]*$'
+on_vm "sudo bash /opt/pt2/on-server.sh job pt2-owner-key 120 owner-key $MODE" </dev/null 2> >(grep -vE "$QUIET" >&2) | grep -E '^[A-Z0-9]{4}(-[A-Z0-9]{4}){4}$' || { echo "That didn't work. Is the newest release live?" >&2; exit 1; }
+echo "Works once, for 15 minutes. Type it into the page only. Shown to anyone? Run this again: the old one stops working." >&2
