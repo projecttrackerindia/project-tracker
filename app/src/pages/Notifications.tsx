@@ -47,7 +47,7 @@ export default function Notifications() {
   return (
     <Page back={{ to: '/', label: 'Home' }} title={data ? (data.unread ? `${data.unread} new` : 'All caught up') : undefined} subtitle="Mentions, new tasks, approvals and leave."
       actions={<><button className="btn light" disabled={busy || !data?.unread} onClick={readAll}><Icon name="check" />Mark all read</button>
-        <button className="btn light" disabled={!items.length} onClick={clearAll}><Icon name="x" />{show === 'all' ? 'Clear all' : 'Clear these'}</button></>}>
+        <button className="btn light" disabled={!items.length} onClick={clearAll}><Icon name="x" />Clear all</button></>}>
       <div className="tm-tools"><Segmented label="Show" value={show} options={FILTERS} onChange={v => setParams(v === 'all' ? {} : { show: v }, { replace: true })} /></div>
       {!data ? error ? <ErrorState error={error} retry={reload} /> : <div className="skeleton" style={{ height: 420 }} role="group" aria-busy="true" aria-label="Loading" />
         : !items.length ? <Empty title={NONE[show][0]} action={show !== 'all' ? <button className="btn ghost" onClick={() => setParams({}, { replace: true })}>Show all</button> : <Link to="/my-work" className="btn">See my work</Link>}>{NONE[show][1]}</Empty>

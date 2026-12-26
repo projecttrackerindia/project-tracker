@@ -55,7 +55,9 @@ test('many projects, people and tasks: search in pickers, short lists that go on
   await expect(page).toHaveURL(/q=piece/)
 
   // Marking it done moves it and its count without asking for the list again.
+  const kept = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().includes('/api/tasks/'))
   await todo.getByRole('checkbox').click()
+  await kept
   await expect(page.getByRole('region', { name: 'Done', exact: true }).getByRole('button', { name: /^Done/ })).toContainText('1')
 
   // The board shows part of a full column too.

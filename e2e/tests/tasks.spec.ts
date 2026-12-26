@@ -72,7 +72,7 @@ test('choose many: shift, change, undo, and download what is on screen', async (
   await signInUI(page, t.emails.lead)
   await page.goto(`/tasks?project=${t.project.id}`)
   const at = async () => page.locator('.tl-row').evaluateAll(x => x.map(e => { const r = e.getBoundingClientRect(); return [r.y, r.height] }))
-  await expect(page.locator('.tl-row')).toHaveCount(6); const before = await at()
+  await expect(page.locator('.tl-row')).toHaveCount(6); await expect(page.locator('.tl-row').first()).toBeVisible(); const before = await at()
   await page.locator('.work-bar').getByRole('button', { name: 'Select', exact: true }).click()
   expect(await at()).toEqual(before) // nothing moves
   const bar = page.getByRole('toolbar', { name: 'Change the chosen tasks' })
