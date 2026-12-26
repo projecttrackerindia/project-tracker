@@ -97,6 +97,7 @@ export function FilterBar({ projects, view, picked, children }: { projects: Proj
         <Select small label="Priority" className={params.get('priority') ? 'on' : ''} value={params.get('priority') ?? ''} onChange={v => set({ priority: v })} options={[{ value: '', label: 'Any priority' }, ...priorityOptions()]} />
         {flip('mine', 'assignee')('Only mine')}{flip('overdue', 'dueThisWeek')('Late')}{flip('dueThisWeek', 'overdue')('Due this week')}
         {labels.length > 0 && <Select small label="Label" className={'by-label' + (params.get('label') ? ' on' : '')} value={params.get('label') ?? ''} onChange={v => set({ label: v })} options={[{ value: '', label: 'Any label' }, ...labels.map(l => ({ value: l.id, label: l.name, icon: <Dot color={l.color} /> }))]} />}
+        {params.get('overdue') && <Link to={`/late${params.get('mine') ? '?who=me' : ''}`} className="clear-btn">Settle late work</Link>}
         {on.length > 0 && <button type="button" className="clear-btn" onClick={() => set(Object.fromEntries(on.map(k => [k, null])))}><Icon name="x" size={14} />Clear</button>}
         {group('phone-only')}{choose('phone-only')}
       </div>

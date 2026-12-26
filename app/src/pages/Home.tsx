@@ -43,7 +43,8 @@ export default function Home() {
   const shown = projects.slice(0, total ? 5 : 8)
   // The reminder and approval cards lead to the exact list, not just to the Time page.
   const needs = d.needs.map(n => n.kind === 'timesheets' ? { ...n, link: '/time?tab=approve' } : n.kind === 'missing' ? { ...n, action: 'See who', link: '/time?tab=team' } : n)
-  const act = d.headlineLink && <Link to={d.headlineLink}>{d.headlineAction}</Link>
+  // Late work is settled in one place, tasks and projects together.
+  const act = d.overdueCount + lateProjects > 0 ? <Link to="/late">Settle late work</Link> : d.headlineLink && <Link to={d.headlineLink}>{d.headlineAction}</Link>
 
   return (
     <Page eyebrow={fmtDay(d.today)} title={noProjects ? "Let's get started" : d.headline}
