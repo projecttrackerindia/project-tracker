@@ -539,6 +539,7 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
     {
         var t = await TeamAsync();
         async Task<string[]> Hints(HttpClient c) => [.. (await Ok(await c.GetAsync("/api/ai/suggestions"))).EnumerateArray().Select(x => x.GetProperty("agent").GetString()!)];
+        await Db(async db => { await db.Members.IgnoreQueryFilters().ExecuteUpdateAsync(s => s.SetProperty(m => m.CreatedAt, DateTimeOffset.UtcNow)); return 0; }); // they all joined today
         Assert.Equal("plan", (await Hints(t.lead))[0]); // a project without tasks
         await NewTask(t.lead, t.project, "Payment gateway", t.devId, Day(-3));
         Assert.Equal(["risks", "day", "notes"], await Hints(t.dev)); // joined today, so no hours are missing yet

@@ -2,7 +2,7 @@
 .week-days { list-style: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; }
 .week-days li { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 10px 14px; border-radius: 14px; background: #fff; }
 .week-days small { font-size: 12px; color: var(--muted); } .week-days b { font-size: 17px; font-variant-numeric: tabular-nums; } .week-days span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.week-days .bare { background: var(--yellow-soft); } .week-days .bare b, .week-days .bare span { color: var(--yellow-ink); } .week-days .off { background: rgba(255,255,255,.55); } .week-days .new span { color: var(--mint-ink); font-weight: 600; }
+.week-days .bare { background: var(--yellow-soft); } .week-days .bare b, .week-days .bare span { color: var(--yellow-ink); } .day-ask .week-days .off { opacity: 1; background: rgba(255,255,255,.55); } .week-days .off small, .week-days .off span { color: var(--ink-soft); } .week-days .new span { color: var(--mint-ink); font-weight: 600; }
 .week-gap { display: flex; flex-direction: column; gap: 8px; } .week-gap + .week-gap { border-top: 1px solid rgba(17,17,17,.08); padding-top: 14px; }
 .week-gap-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; } .week-gap-head > span:first-child { min-width: 0; display: flex; flex-direction: column; } .week-gap-head small { font-size: 14px; color: var(--ink-soft); }
 .week-gap-do { flex: none; display: flex; gap: 8px; } .week-gap-do .ghost { background: transparent; }
