@@ -1,9 +1,16 @@
-name: Deploy
+name: Deploy to production
 
-# Puts main live on the Google Cloud server, the same steps as deploy/gcp/update.sh in Cloud Shell: build the images in Cloud Build,
-# then pull and restart on the server. It runs by itself after CI passes on main, and can be started by hand (Actions › Deploy).
-# GitHub signs in to Google Cloud with Workload Identity Federation: no key is stored anywhere. Until deploy/gcp/github-deploy-setup.sh
-# has been run once and its three repository variables added, this workflow does nothing.
+# Runs after CI passes on main (or by hand from the Actions tab). The "production" GitHub environment
+# requires a reviewer's approval before anything reaches Google Cloud.
+#
+# One-time setup (docs/GO-LIVE.md): terraform apply prints the values for these variables in the
+# production environment: GCP_PROJECT_ID, GCP_REGION, GCP_WORKLOAD_IDENTITY_PROVIDER,
+# GCP_DEPLOY_SERVICE_ACCOUNT, APP_DOMAIN, SITE_DOMAIN (empty if there is no website).
+#
+# Order: build and scan images → push → run database migrations → roll out API, app, website →
+# smoke test the live domains → if anything fails after rollout, move traffic back to the previous revisions.
+# Settings such as environment variables and secrets stay as Terraform set them; only images change.
+
 on:
   workflow_run:
     workflows: [CI]
@@ -11,101 +18,169 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# One release at a time, in order; a release that has started is never cut off.
-concurrency:
-  group: deploy
-  cancel-in-progress: false
-
 permissions:
   contents: read
-  id-token: write
+  id-token: write # keyless sign-in to Google Cloud: no service account keys are stored anywhere
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false # never stop a deploy half way
 
 jobs:
   deploy:
-    name: Release to the server
-    if: >-
-      vars.GCP_WIF_PROVIDER != '' && (
-        github.event_name == 'workflow_dispatch' ||
-        (github.event.workflow_run.conclusion == 'success' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event))
-      )
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    environment: production
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://${{ vars.APP_DOMAIN }}
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      REGION: ${{ vars.GCP_REGION }}
+      REPO: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/project-tracker
+      APP_DOMAIN: ${{ vars.APP_DOMAIN }}
+      SITE_DOMAIN: ${{ vars.SITE_DOMAIN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: main
-          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ env.SHA }}
 
-      # Only the commit CI passed goes live. If main has moved on since, the newer commit's own CI run deploys it.
-      - name: Check this is the commit that passed
-        id: same
+      - name: Check settings
         run: |
-          passed="${{ github.event.workflow_run.head_sha }}"
-          if [ -n "$passed" ] && [ "$(git rev-parse HEAD)" != "$passed" ]; then
-            echo "main is now $(git rev-parse --short HEAD), not the commit that passed (${passed:0:7}); its own run will deploy it."
-            echo "go=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "go=true" >> "$GITHUB_OUTPUT"
-          fi
+          for v in REGION APP_DOMAIN; do [ -n "${!v}" ] || { echo "::error::Set $v in the production environment"; exit 1; }; done
+          [ -n "${{ vars.GCP_PROJECT_ID }}" ] || { echo "::error::Set GCP_PROJECT_ID in the production environment"; exit 1; }
 
-      - uses: google-github-actions/auth@v2
-        if: steps.same.outputs.go == 'true'
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SA }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
+      - run: gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: google-github-actions/setup-gcloud@v2
-        if: steps.same.outputs.go == 'true'
+      # ---------- Build ----------
+      - name: Build API image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./backend
+          target: api
+          load: true
+          tags: ${{ env.REPO }}/api:${{ env.SHA }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build migrations image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./backend
+          target: migrate
+          load: true
+          tags: ${{ env.REPO }}/migrate:${{ env.SHA }}
+          cache-from: type=gha,scope=api
+      - name: Build web app image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./app
+          load: true
+          tags: ${{ env.REPO }}/app:${{ env.SHA }}
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=max,scope=app
+      - name: Build website image
+        if: env.SITE_DOMAIN != ''
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ./website
+          load: true
+          tags: ${{ env.REPO }}/site:${{ env.SHA }}
+          build-args: |
+            NEXT_PUBLIC_APP_URL=https://${{ env.APP_DOMAIN }}
+            NEXT_PUBLIC_SITE_URL=https://${{ env.SITE_DOMAIN }}
+            NEXT_PUBLIC_SUPPORT_EMAIL=support@projecttracker.in
+          cache-from: type=gha,scope=site
+          cache-to: type=gha,mode=max,scope=site
 
-      - name: Note the release that is live now
-        id: before
-        if: steps.same.outputs.go == 'true'
-        env:
-          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      # ---------- Scan: stop on known critical vulnerabilities that have a fix ----------
+      - name: Scan images
         run: |
-          source deploy/gcp/config.sh
-          prev=$(gcloud compute ssh "$VM_NAME" --zone="$ZONE" --quiet --command='[ -f /opt/pt/vm-release.sh ] && sudo bash /opt/pt/vm-release.sh --current || true' | tr -d '\r' | tail -1)
-          echo "Live before this release: ${prev:-unknown}"
-          echo "tag=$prev" >> "$GITHUB_OUTPUT"
-
-      - name: Build, push and release (migrations run as the API starts; the server rolls itself back if not ready)
-        if: steps.same.outputs.go == 'true'
-        env:
-          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-          GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
-          BING_SITE_VERIFICATION: ${{ vars.BING_SITE_VERIFICATION }}
-          INDEXNOW_KEY: ${{ vars.INDEXNOW_KEY }}
-        run: |
-          # The build reads the website's search-engine tags from the same file Cloud Shell keeps them in.
-          mkdir -p "$HOME/.pt-gcp" && chmod 700 "$HOME/.pt-gcp"
-          {
-            [ -n "$GOOGLE_SITE_VERIFICATION" ] && echo "GOOGLE_SITE_VERIFICATION=$GOOGLE_SITE_VERIFICATION"
-            [ -n "$BING_SITE_VERIFICATION" ] && echo "BING_SITE_VERIFICATION=$BING_SITE_VERIFICATION"
-            [ -n "$INDEXNOW_KEY" ] && echo "INDEXNOW_KEY=$INDEXNOW_KEY"
-            true
-          } > "$HOME/.pt-gcp/railway-web.env"
-          ./deploy/gcp/update.sh
-
-      - name: Check the site answers from outside
-        id: health
-        if: steps.same.outputs.go == 'true'
-        run: |
-          for i in $(seq 30); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' https://projecttracker.in/health/ready || true)
-            if [ "$code" = "200" ]; then echo "Live: $(git rev-parse --short HEAD)"; exit 0; fi
-            sleep 10
+          images="api migrate app"; [ -n "$SITE_DOMAIN" ] && images="$images site"
+          for i in $images; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock mirror.gcr.io/aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image \
+              --quiet --severity CRITICAL --ignore-unfixed --exit-code 1 "$REPO/$i:$SHA"
           done
-          echo "The site did not answer ready within 5 minutes after the restart." >&2
-          exit 1
 
-      # The server already returns to the previous tag when the API itself is not ready; this also covers a release that is
-      # "ready" inside but not reachable from the internet (web/Caddy broken), and a failed release step.
-      - name: Roll back to the release before
-        if: failure() && steps.same.outputs.go == 'true' && steps.before.outputs.tag != ''
-        env:
-          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-          TAG: ${{ steps.before.outputs.tag }}
+      - name: Push images
         run: |
-          echo "::warning::Rolling back to $TAG"
-          SKIP_BUILD=1 ALLOW_BRANCH=1 ./deploy/gcp/update.sh
+          images="api migrate app"; [ -n "$SITE_DOMAIN" ] && images="$images site"
+          for i in $images; do docker push "$REPO/$i:$SHA"; done
+
+      # ---------- Remember what is live now, for rollback ----------
+      - name: Record current revisions
+        id: before
+        run: |
+          rev() { gcloud run services describe "$1" --region "$REGION" --format='value(status.latestReadyRevisionName)'; }
+          echo "api=$(rev pt-api)" >> "$GITHUB_OUTPUT"
+          echo "app=$(rev pt-app)" >> "$GITHUB_OUTPUT"
+          if [ -n "$SITE_DOMAIN" ]; then echo "site=$(rev pt-site)" >> "$GITHUB_OUTPUT"; fi
+
+      # ---------- Database migrations, before any new code gets traffic ----------
+      # Migrations must work with the version still running (add columns/tables first, remove them in a
+      # later release). A failed migration stops the deploy here; nothing has changed for users.
+      - name: Run database migrations
+        run: |
+          gcloud run jobs update pt-migrate --region "$REGION" --image "$REPO/migrate:$SHA" --quiet
+          gcloud run jobs execute pt-migrate --region "$REGION" --wait
+
+      # ---------- Roll out ----------
+      # `services update` keeps every setting Terraform made (env, secrets, scaling, network); only the image
+      # changes. update-traffic --to-latest also undoes any earlier rollback pin.
+      - name: Roll out
+        id: rollout
+        run: |
+          deploy() {
+            gcloud run services update "$1" --region "$REGION" --image "$2" --quiet
+            gcloud run services update-traffic "$1" --region "$REGION" --to-latest --quiet
+          }
+          deploy pt-api "$REPO/api:$SHA"
+          deploy pt-app "$REPO/app:$SHA"
+          if [ -n "$SITE_DOMAIN" ]; then deploy pt-site "$REPO/site:$SHA"; fi
+
+      # ---------- Smoke test through the real load balancer ----------
+      - name: Smoke test
+        id: smoke
+        run: |
+          check() { # url, text expected in the body
+            for i in $(seq 1 12); do
+              body=$(curl -fsS --max-time 10 "$1" 2>/dev/null) && echo "$body" | grep -q "$2" && { echo "ok  $1"; return 0; }
+              sleep 10
+            done
+            echo "::error::$1 did not answer as expected"; return 1
+          }
+          check "https://$APP_DOMAIN/health" "Healthy"
+          check "https://$APP_DOMAIN/" "<div id=\"root\""
+          check "https://$APP_DOMAIN/sign-in" "<div id=\"root\""
+          if [ -n "$SITE_DOMAIN" ]; then
+            check "https://$SITE_DOMAIN/" "Project Tracker"
+            check "https://$SITE_DOMAIN/pricing/" "Project Tracker"
+          fi
+          # Security headers must survive every deploy.
+          curl -fsSI "https://$APP_DOMAIN/" | grep -qi "content-security-policy" || { echo "::error::CSP header missing"; exit 1; }
+
+      # ---------- Automatic rollback ----------
+      - name: Roll back to the previous revisions
+        if: failure() && steps.before.outcome == 'success' && (steps.rollout.outcome != 'skipped')
+        run: |
+          back() { [ -n "$2" ] && gcloud run services update-traffic "$1" --region "$REGION" --to-revisions "$2=100" --quiet; }
+          back pt-api  "${{ steps.before.outputs.api }}"
+          back pt-app  "${{ steps.before.outputs.app }}"
+          back pt-site "${{ steps.before.outputs.site }}"
+          echo "::error::Deploy of $SHA failed and traffic is back on the previous revisions. The database keeps any migration that ran (see docs/RUNBOOK.md)."
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Deploy ${SHA:0:7}: ${{ job.status }}"
+            echo "- App: https://$APP_DOMAIN"
+            [ -n "$SITE_DOMAIN" ] && echo "- Website: https://$SITE_DOMAIN"
+            echo "- Previous API revision: ${{ steps.before.outputs.api }}"
+          } >> "$GITHUB_STEP_SUMMARY"

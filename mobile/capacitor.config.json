@@ -1,0 +1,18 @@
+{
+  "appId": "in.projecttracker.app",
+  "appName": "Project Tracker",
+  "webDir": "www",
+  "backgroundColor": "#ffffff",
+  "appendUserAgent": "ProjectTrackerApp",
+  "server": {
+    "url": "https://app.projecttracker.in",
+    "cleartext": false,
+    "errorPath": "index.html"
+  },
+  "android": { "allowMixedContent": false },
+  "ios": { "contentInset": "never" },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 900, "launchFadeOutDuration": 200, "backgroundColor": "#ffffff", "showSpinner": false },
+    "SystemBars": { "insetsHandling": "native", "initialViewportFitValueHint": "cover", "style": "LIGHT" }
+  }
+}

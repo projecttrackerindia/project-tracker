@@ -1,0 +1,27 @@
+/* The owner's console: a frame of its own, so nobody mistakes it for a workspace. */
+.oc { display: grid; grid-template-columns: 264px minmax(0, 1fr); min-height: 100vh; background: var(--paper); }
+.oc-side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 26px; padding: 26px 18px; background: var(--ink); color: #fff; overflow-y: auto; }
+.oc-brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; font-size: 15px; padding: 0 6px; }
+.oc-side .set-group a { color: #d8d8d4; } .oc-side .set-group a > svg { color: var(--muted-on-dark); }
+.oc-side .set-group a:hover { background: var(--ink-3); color: #fff; }
+.oc-side .set-group a.on { background: #fff; color: var(--ink); } .oc-side .set-group a.on > svg { color: var(--ink); }
+.oc-side :focus-visible { outline-color: var(--yellow); }
+.oc-me { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 6px 0; border-top: 1px solid var(--ink-3); font-size: 13px; color: var(--muted-on-dark); }
+.oc-me > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oc-me .btn { background: transparent; color: #fff; border-color: #4a4a47; } .oc-me .btn:hover { background: var(--ink-3); }
+.oc-main { padding: 34px clamp(20px, 4vw, 52px) 60px; min-width: 0; }
+.oc-main > header { margin-bottom: 24px; } .oc-main h1 { font-size: 30px; font-weight: 800; line-height: 1.15; } .oc-main > header p { margin: 6px 0 0; }
+.oc-back { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; margin-bottom: 10px; }
+.oc-gate { min-height: 100vh; display: grid; place-items: center; padding: 32px 20px; background: var(--sand); }
+.oc-card { width: min(460px, 100%); display: flex; flex-direction: column; gap: 22px; background: var(--paper); border-radius: var(--radius-xl); padding: clamp(24px, 5vw, 38px); }
+.oc-card .oc-brand { padding: 0; } .oc-card h1 { font-size: 28px; font-weight: 800; line-height: 1.15; } .oc-card h1 + p { margin: 10px 0 0; overflow-wrap: anywhere; }
+.oc-card form { display: flex; flex-direction: column; gap: 18px; } .oc-card > .link-btn { align-self: flex-start; }
+.oc-links { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.oc-cmd { display: block; padding: 11px 14px; border-radius: var(--radius-md); background: var(--ink); color: #fff; font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
+@media (max-width: 860px) {
+  .oc { display: block; }
+  .oc-side { position: static; height: auto; gap: 16px; padding: 18px; }
+  .oc-me { margin: 0; flex-direction: row; align-items: center; justify-content: space-between; }
+}
+.oc-brand { white-space: nowrap; gap: 8px; } .oc-brand .pill { color: var(--ink); font-size: 11.5px; padding: 3px 8px; }
+.oc .s-log .pill { align-self: center; flex: none; white-space: nowrap; }

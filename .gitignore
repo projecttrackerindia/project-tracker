@@ -1,27 +1,28 @@
+# .NET
 bin/
 obj/
-node_modules
-dist/
-*.db
-*.db-shm
-*.db-wal
-.vs/
-.env
 *.user
-logs/
-frontend/.vite/
-
-# uploaded files (local storage provider)
-data/files/
-**/data/files/
-
-# Generated browser previews and synthetic regression results
-frontend/test-results/
-# Live assistant grading: answers can quote a test workspace's data
-evaluation/ai/results/
-
-# Local regression reports (CI stores these as workflow artifacts)
-**/TestResults/
-
-# TypeScript incremental build cache (rewritten by every typecheck)
+TestResults/
+# Node
+node_modules/
+dist/
+.next/
 *.tsbuildinfo
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+appsettings.Production.json
+api.env*
+owner.env
+db-password
+db-app-password
+*.dump
+*.tfstate*
+*.tfvars
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
