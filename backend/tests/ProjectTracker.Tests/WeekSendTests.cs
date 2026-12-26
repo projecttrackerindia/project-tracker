@@ -88,6 +88,27 @@ public sealed class WeekSendTests(ApiFactory factory) : IClassFixture<ApiFactory
     }
 
     [Fact]
+    public async Task The_week_somebody_joins_only_counts_from_their_first_day_everywhere()
+    {
+        var (owner, id) = await SignIn("o@week.test", "Asha Rao", "Week");
+        var p = (await Ok(owner.PostAsJsonAsync("/api/projects", new { name = "Payments" }))).GetProperty("id").GetGuid();
+        async Task Joined(DateOnly d) => await Db((db, _) => db.Members.ExecuteUpdateAsync(s => s.SetProperty(m => m.CreatedAt, On(d, 10))));
+        async Task<decimal> Expected(DateOnly week) => (await Ok(owner.GetAsync($"/api/time/week?weekStart={week:yyyy-MM-dd}"))).GetProperty("expected").GetDecimal();
+        Assert.Equal(40, await Expected(Monday));
+        await Joined(Monday.AddDays(2)); // Wednesday
+        Assert.Equal((24m, 40m, 40m), (await Expected(Monday), await Expected(Monday.AddDays(7)), await Expected(Monday.AddDays(-7))));
+        await Db(async (db, _) => { db.Holidays.Add(new Holiday { Name = "Holi", Date = Monday }); db.Holidays.Add(new Holiday { Name = "Fair", Date = Monday.AddDays(4) }); return await db.SaveChangesAsync(); });
+        Assert.Equal(16, await Expected(Monday)); // the holiday before the first day isn't taken off twice
+        var week = (await Look(id, "2027-03-05T14:00:00"))!; Assert.Equal((16m, 3), (week.Expected, week.Days.Count));
+        // Working a normal day in that week is no overtime.
+        await Db(async (db, _) => { db.TimeEntries.Add(new TimeEntry { MemberId = id, ProjectId = p, Date = Monday.AddDays(2), Minutes = 540 }); return await db.SaveChangesAsync(); });
+        Assert.False((await Ok(owner.GetAsync($"/api/time/team?weekStart={Monday:yyyy-MM-dd}"))).GetProperty("rows")[0].GetProperty("overtime").GetBoolean());
+
+        Assert.Equal("Project stages (CIBIL) 2h · Pay page 1.5h · Project stages (Razor pay) 2h",
+            HoursToday.Words([new(Guid.NewGuid(), "Project stages", "CIBIL", "", 2), new(Guid.NewGuid(), "Pay page", "CIBIL", "", 1.5m), new(Guid.NewGuid(), "Project stages", "Razor pay", "", 2)]));
+    }
+
+    [Fact]
     public async Task Sending_saves_the_days_taken_once_and_all_or_nothing()
     {
         var (owner, ownerId) = await SignIn("o@week.test", "Asha Rao", "Week");

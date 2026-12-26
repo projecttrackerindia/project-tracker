@@ -23,7 +23,12 @@ public sealed class HoursToday(AppDbContext db, TimeProvider clock)
     /// <summary>How long before the working day ends the question comes.</summary>
     public static readonly TimeSpan Before = TimeSpan.FromMinutes(30);
 
-    public static string Words(IEnumerable<TodayItem> items) => string.Join(" · ", items.Select(i => $"{(i.Title.Length > 40 ? i.Title[..39].TrimEnd() + "…" : i.Title)} {i.Hours:0.##}h"));
+    /// <summary>One line for a notification. Tasks with the same name also say which project they are in.</summary>
+    public static string Words(IReadOnlyList<TodayItem> items)
+    {
+        static string Short(string s, int n) => s.Length > n ? s[..(n - 1)].TrimEnd() + "…" : s;
+        return string.Join(" · ", items.Select(i => $"{Short(i.Title, 40)}{(items.Count(x => x.Title == i.Title) > 1 ? $" ({Short(i.ProjectName, 30)})" : "")} {i.Hours:0.##}h"));
+    }
 
     /// <summary>Null when there is nothing to ask: a day off, a week already sent, enough hours, or no task that was worked on. The caller has set which projects this person sees.</summary>
     public async Task<TodaySuggestion?> LookAsync(Workspace ws, Member m, CancellationToken ct)

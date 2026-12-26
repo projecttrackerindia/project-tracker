@@ -38,6 +38,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         await db.Database.EnsureDeletedAsync();
         Npgsql.NpgsqlConnection.ClearAllPools(); // presence may have opened one meanwhile, which the drop has cut off
         await db.Database.MigrateAsync();
+        // Everyone in the tests has been here for a while: the week somebody joins has a smaller target, which would make numbers depend on the day the tests run.
+        await db.Database.ExecuteSqlRawAsync("""
+            create function long_here() returns trigger language plpgsql as 'begin new."CreatedAt" := new."CreatedAt" - interval ''60 days''; return new; end';
+            create trigger long_here before insert on "Members" for each row execute function long_here();
+            """);
     }
 
     /// <summary>Reads the newest sign-in code from the email outbox (emails are not sent in tests).</summary>

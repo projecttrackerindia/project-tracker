@@ -89,19 +89,24 @@ public sealed class HoursCalculator(AppDbContext db)
             foreach (var e in byMember[m.Id])
                 perDay[e.Date.DayNumber - weekStart.DayNumber] = Math.Round(e.Minutes / 60m, 2);
 
-            decimal away = 0;
+            // The week somebody joins, the days before that aren't theirs to fill.
+            var joined = WorkCalendar.LocalDate(ws, m.CreatedAt);
+            decimal away = 0, before = 0;
             foreach (var day in workDays)
             {
                 if (holidays.Any(h => h.Date == day && (h.OfficeId == null || h.OfficeId == m.OfficeId))) { away += 1; continue; }
                 var l = leaveOf[m.Id].FirstOrDefault(l => l.StartDate <= day && l.EndDate >= day);
-                if (l is not null) away += AwayFraction(l.Type);
+                var off = l is null ? 0 : AwayFraction(l.Type);
+                away += off;
+                if (day < joined && joined <= weekEnd) before += 1 - off;
             }
 
             var perDayTarget = workDays.Count == 0 ? 0 : m.WeeklyHours / workDays.Count;
-            var expected = Math.Round(Math.Max(0, workDays.Count - away) * perDayTarget, 1);
+            var whole = Math.Round(Math.Max(0, workDays.Count - away) * perDayTarget, 1);
+            var expected = Math.Round(Math.Max(0, workDays.Count - away - before) * perDayTarget, 1);
             var logged = perDay.Sum();
             var overtimeLine = m.WeeklyHours == 0 ? ws.OvertimeThresholdHours
-                : ws.OvertimeThresholdHours * (expected / m.WeeklyHours);
+                : ws.OvertimeThresholdHours * (whole / m.WeeklyHours);
             result[m.Id] = new WeekHours(m.Id, weekStart, expected, logged, perDay, away, logged > overtimeLine);
         }
         return result;

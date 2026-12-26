@@ -107,6 +107,8 @@ export async function seedTeam(tag = 'acme') {
   const qa = await Api.login(emails.qa, { name: 'Meera Iyer' })
   const project = await lead.call('POST', '/projects', { name: 'Mobile app', memberIds: [dev.me.memberId, qa.me.memberId], hoursBudget: 100 })
   const task = await lead.call('POST', '/tasks', { projectId: project.id, title: 'Offline cart sync', assigneeMemberId: dev.me.memberId, priority: 'High', estimateHours: 8 })
+  // Nobody joined this week: that week has a smaller target.
+  await sql(`update "Members" set "CreatedAt" = "CreatedAt" - interval '60 days' where "WorkspaceId" = $1`, [owner.me.workspaceId])
   return { owner, lead, dev, qa, emails: { owner: ownerEmail, ...emails }, project, task }
 }
 

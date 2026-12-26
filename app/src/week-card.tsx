@@ -60,10 +60,11 @@ function WeekCard({ w, asked, reload, onSent, onLater }: { w: Week; asked: boole
     <ol className="week-days" aria-label="The week so far">{w.days.map(d => { const sum = d.logged + added(d.date), bare = d.missing && !added(d.date); return <li key={d.date} className={bare ? 'bare' : added(d.date) ? 'new' : sum ? '' : 'off'}>
       <small>{shortDay(d.date)}</small><b>{sum || !d.note ? h(sum) : '–'}</b><span title={d.note ?? undefined}>{d.note ?? (bare ? (d.logged ? 'Few hours' : 'Empty') : added(d.date) ? 'Added' : '\u00a0')}</span></li> })}</ol>
     {gaps.map(d => { const on = taken[d.date]; return <div key={d.date} className="week-gap" role="group" aria-label={name(d)}>
-      <div className="week-gap-head"><span><b>{name(d)}</b><small>{on ? 'Change any number if it isn’t right.' : d.items.length ? `You worked on ${d.items.map(i => `${i.title} (${h(i.hours)})`).join(', ')}` : 'Nothing on your tasks says what you did.'}</small></span>
+      <div className="week-gap-head"><span><b>{name(d)}</b><small>{on ? 'Change any number if it isn’t right.' : d.items.length ? 'Your tasks say you worked on:' : 'Nothing on your tasks says what you did.'}</small></span>
         <span className="week-gap-do">{on ? <button type="button" className="btn small ghost" disabled={busy} onClick={() => drop(d)}>Take it off</button> : <>
           <button type="button" className="btn small ghost" disabled={busy} onClick={() => create.leave(d.date)}>I was off</button>
           {d.items.length ? <button type="button" className="btn small" disabled={busy} onClick={() => take(d)}>Add {h(d.items.reduce((a, i) => a + i.hours, 0))}</button> : <Link to={`/time?week=${w.weekStart}`} className="btn small">Fill it in</Link>}</>}</span></div>
+      {!on && d.items.length > 0 && <ul className="week-did">{d.items.map(i => <li key={i.taskId} title={`${i.title}, ${i.projectName}`}><i className="dot-sq" style={{ background: i.projectColor }} /><b>{i.title}</b><span>{i.projectName}</span><em>{h(i.hours)}</em></li>)}</ul>}
       {on && <ul>{d.items.map(i => <li key={i.taskId} className={on[i.taskId] ? '' : 'off'}><i className="dot-sq" style={{ background: i.projectColor }} /><span className="tm-name"><b>{i.title}</b><small>{i.projectName}</small></span>
         <HourStep title={`${i.title}, ${shortDay(d.date)}`} hours={on[i.taskId]} busy={busy} onSet={v => setTaken(o => ({ ...o, [d.date]: { ...o[d.date], [i.taskId]: v } }))} /></li>)}</ul>}</div> })}
     <div className="day-ask-do"><span className="muted">{num(total)} of {h(w.expected)} this week</span>
