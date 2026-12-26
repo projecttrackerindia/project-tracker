@@ -47,7 +47,7 @@ const useAhead = () => { const lead = runsTeam(useAuth().me); return (to: string
 const useTabs = () => { const { me } = useAuth(); return TABS.filter(t => t.to !== '/report' || can(me, 'report.see')) }
 
 /** Inside one project (its list or board) the menu shows Projects, where its back link leads. */
-const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board|files)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
+const place = (l: { pathname: string; search: string }) => (/^\/(tasks|board|plan|files)$/.test(l.pathname) && new URLSearchParams(l.search).get('project') ? '/projects' : l.pathname)
 const lit = (path: string, t: (typeof TABS)[number]) => (t.end ? path === t.to : path === t.to || path.startsWith(t.to + '/')) || !!t.also?.some(x => path.startsWith(x))
 
 interface SearchResults {
@@ -238,7 +238,7 @@ const Landscape = lazy(() => import('./Landscape').then(m => ({ default: m.Lands
 
 /* ---------------- Scrolling ---------------- */
 /** Views of the same thing: moving between them keeps your place. */
-const sameThing = (a: string, b: string) => [/^\/settings\/./, /^\/(tasks|board)$/].some(x => x.test(a) && x.test(b))
+const sameThing = (a: string, b: string) => [/^\/settings\/./, /^\/(tasks|board|plan)$/].some(x => x.test(a) && x.test(b))
 /** A new page starts at the top, Back returns to where you were, and a tab, filter or section never moves the page. */
 function useSteadyScroll() {
   const loc = useLocation(), how = useNavigationType()

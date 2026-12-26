@@ -8,21 +8,24 @@ using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
 namespace ProjectTracker.Api.Features;
 
 public record ProjectRequest(string Name, string? Goal, string? Color, Guid? LeadMemberId, Guid[]? MemberIds,
-    DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, bool CreateChat = true, string? Visibility = null, bool SameNameOk = false);
+    DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, bool CreateChat = true, string? Visibility = null, bool SameNameOk = false, Guid? TemplateId = null);
 public record ProjectDto(Guid Id, string Name, string Key, string Goal, string Color, Guid? LeadMemberId, Guid[] MemberIds,
     DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, decimal? LoggedHours, int OpenTasks, int DoneTasks,
-    int Progress, string Health, bool BudgetWarning, string Visibility);
+    int Progress, string Health, bool BudgetWarning, string Visibility, string[] HiddenStatuses, PhaseName[] Phases);
+public record PhaseName(Guid Id, string Name);
 
 public record TaskRequest(Guid? ProjectId, string? Title, string? Description, string? Status, string? Priority,
     Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate, decimal? EstimateHours, double? SortOrder,
     bool ClearAssignee = false, bool ClearDueDate = false, bool ClearStartDate = false,
     // FinishAnyway: done although sub-tasks are open. AlsoLater: for a repeating task, the ones still to come change too.
-    Guid? ParentTaskId = null, bool ClearParent = false, bool FinishAnyway = false, bool AlsoLater = false);
+    Guid? ParentTaskId = null, bool ClearParent = false, bool FinishAnyway = false, bool AlsoLater = false,
+    // Status takes a group (ToDo, InProgress, InReview, Waiting, Done, Cancelled) or the id of one of the workspace's own statuses.
+    Guid? PhaseId = null, bool ClearPhase = false);
 public record TaskDto(Guid Id, string Key, Guid ProjectId, string ProjectName, string ProjectColor, string Title,
     string Description, string Status, string Priority, Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate,
     decimal? EstimateHours, decimal? LoggedHours, int ChecklistDone, int ChecklistTotal, bool IsLate, int DaysLate,
     double SortOrder, DateTimeOffset? CompletedAt, Guid CreatedByMemberId, bool CanEdit,
-    Guid? ParentTaskId, string? ParentTitle, int SubtasksDone, int SubtasksTotal, bool Repeats, Guid[] Labels, int FileCount = 0);
+    Guid? ParentTaskId, string? ParentTitle, int SubtasksDone, int SubtasksTotal, bool Repeats, Guid[] Labels, int FileCount = 0, string StatusKey = "", Guid? PhaseId = null);
 public record TaskBatchItem(string? Title, string? Description, string? Priority, Guid? AssigneeMemberId, DateOnly? StartDate, DateOnly? DueDate, decimal? EstimateHours, int[]? After);
 public record TaskBatchRequest(Guid? ProjectId, List<TaskBatchItem>? Tasks);
 public record ChecklistRequest(string? Text, bool? Done);
@@ -32,7 +35,7 @@ public record TimeLogDto(Guid Id, Guid MemberId, DateOnly Date, decimal Hours, s
 public record DependencyDto(Guid TaskId, string Key, string Title, string Status, string Direction);
 public record TaskDetailDto(TaskDto Task, Guid CreatedByMemberId, IEnumerable<ChecklistItem> Checklist, IEnumerable<CommentDto> Comments,
     IEnumerable<TimeLogDto> TimeLog, IEnumerable<DependencyDto> Dependencies, bool CanEdit, bool CanDelete, bool CanAssign, bool Blocked,
-    IReadOnlyList<TaskDto> Subtasks, decimal? HoursWithSubtasks, RepeatDto? Repeat);
+    IReadOnlyList<TaskDto> Subtasks, decimal? HoursWithSubtasks, RepeatDto? Repeat, IReadOnlyList<PhaseName> Phases);
 
 /// <summary>Why something about a task was turned down. As an answer for one task, or as a line in the answer for many.</summary>
 internal sealed record No(int Status, string Why, string? Code = null, string? Field = null)
@@ -60,7 +63,7 @@ public static class WorkEndpoints
         var files = await db.Attachments.Where(a => a.TaskId != null && ids.Contains(a.TaskId.Value) && a.State != FileState.Uploading && a.State != FileState.Blocked).GroupBy(a => a.TaskId!.Value)
             .Select(x => new { x.Key, N = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
         var parts = await db.Tasks.Where(t => t.ParentTaskId != null && ids.Contains(t.ParentTaskId.Value)).GroupBy(t => t.ParentTaskId!.Value)
-            .Select(x => new { x.Key, Done = x.Count(t => t.Status == TaskStatus.Done), Total = x.Count() }).ToDictionaryAsync(x => x.Key, ct);
+            .Select(x => new { x.Key, Done = x.Count(t => t.Status == TaskStatus.Done), Total = x.Count(t => t.Status != TaskStatus.Cancelled) }).ToDictionaryAsync(x => x.Key, ct);
         var ups = rows.Where(r => r.t.ParentTaskId != null).Select(r => r.t.ParentTaskId!.Value).Distinct().ToList();
         var parents = ups.Count == 0 ? [] : await db.Tasks.Where(t => ups.Contains(t.Id)).Select(t => new { t.Id, t.Title }).ToDictionaryAsync(t => t.Id, t => t.Title, ct);
         var labels = (await db.TaskLabels.AsNoTracking().Where(l => ids.Contains(l.TaskId)).ToListAsync(ct)).ToLookup(l => l.TaskId, l => l.LabelId);
@@ -68,14 +71,14 @@ public static class WorkEndpoints
         {
             var part = parts.GetValueOrDefault(r.t.Id);
             var parent = r.t.ParentTaskId is { } up ? parents.GetValueOrDefault(up) : null;
-            var late = r.t.Status != TaskStatus.Done && r.t.DueDate is { } d && d < today;
+            var late = r.t.Status != TaskStatus.Done && r.t.Status != TaskStatus.Cancelled && r.t.Status != TaskStatus.Waiting && r.t.DueDate is { } d && d < today;
             var step = steps.GetValueOrDefault(r.t.Id);
             return new TaskDto(r.t.Id, $"{r.ProjectKey}-{r.t.Number}", r.t.ProjectId, r.ProjectName, r.ProjectColor, r.t.Title,
                 brief ? "" : r.t.Description, r.t.Status.ToString(), r.t.Priority.ToString(), r.t.AssigneeMemberId, r.t.StartDate, r.t.DueDate,
                 r.t.EstimateHours, hours.GetValueOrDefault(r.t.Id, 0), step?.Done ?? 0, step?.Total ?? 0, late,
                 late ? today.DayNumber - r.t.DueDate!.Value.DayNumber : 0, r.t.SortOrder, r.t.CompletedAt,
                 r.t.CreatedByMemberId, CanEdit(me, r.t, r.LeadMemberId),
-                parent is null ? null : r.t.ParentTaskId, parent, part?.Done ?? 0, part?.Total ?? 0, r.t.RepeatId != null, [.. labels[r.t.Id]], files.GetValueOrDefault(r.t.Id));
+                parent is null ? null : r.t.ParentTaskId, parent, part?.Done ?? 0, part?.Total ?? 0, r.t.RepeatId != null, [.. labels[r.t.Id]], files.GetValueOrDefault(r.t.Id), WorkStyle.KeyOf(r.t), r.t.PhaseId);
         }).ToList();
     }
 
@@ -96,8 +99,9 @@ public static class WorkEndpoints
         var projects = await q.AsNoTracking().Select(p => new { p, MemberIds = p.Members.Select(m => m.MemberId).ToArray() }).ToListAsync(ct);
         var ids = projects.Select(r => r.p.Id).ToList();
         var tasks = await db.Tasks.Where(t => ids.Contains(t.ProjectId)).GroupBy(t => t.ProjectId)
-            .Select(x => new { x.Key, Done = x.Count(t => t.Status == TaskStatus.Done), All = x.Count() }).ToDictionaryAsync(x => x.Key, ct);
+            .Select(x => new { x.Key, Done = x.Count(t => t.Status == TaskStatus.Done), All = x.Count(t => t.Status != TaskStatus.Cancelled) }).ToDictionaryAsync(x => x.Key, ct);
         var hours = await HoursAsync(db, me, db.TimeEntries.Where(e => e.ProjectId != null && ids.Contains(e.ProjectId.Value)), e => e.ProjectId!.Value, ct);
+        var phases = (await db.Set<ProjectPhase>().AsNoTracking().Where(x => ids.Contains(x.ProjectId)).OrderBy(x => x.SortOrder).ToListAsync(ct)).ToLookup(x => x.ProjectId, x => new PhaseName(x.Id, x.Name));
         var rows = projects.Select(r => (r.p, r.MemberIds, Done: tasks.GetValueOrDefault(r.p.Id)?.Done ?? 0, Open: tasks.GetValueOrDefault(r.p.Id) is { } n ? n.All - n.Done : 0, Logged: hours.GetValueOrDefault(r.p.Id, 0)));
         return rows.Select(r =>
         {
@@ -109,7 +113,7 @@ public static class WorkEndpoints
             var budget = me.IsGuest ? null : r.p.HoursBudget; // what was agreed on is for the company
             return new ProjectDto(r.p.Id, r.p.Name, r.p.Key, r.p.Goal, r.p.Color, r.p.LeadMemberId, r.MemberIds,
                 r.p.StartDate, r.p.EndDate, budget, r.Logged, r.Open, r.Done, progress, health,
-                budget is { } b && b > 0 && r.Logged >= b * 0.8m, r.p.Visibility.ToString());
+                budget is { } b && b > 0 && r.Logged >= b * 0.8m, r.p.Visibility.ToString(), r.p.HiddenStatuses, [.. phases[r.p.Id]]);
         }).ToList();
     }
 
@@ -157,9 +161,16 @@ public static class WorkEndpoints
         var by = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
         var t = tasks[0];
         var projects = tasks.Select(x => x.ProjectId).Distinct().Count();
-        await notify.NotifyAsync(who, "assigned", tasks.Count == 1 ? $"You have a new task: {t.Title}" : $"You have {tasks.Count} new tasks",
+        await notify.NotifyAsync(who, "assigned", tasks.Count == 1 ? $"{(t.Priority == TaskPriority.Urgent ? "Urgent" : "You have a new task")}: {t.Title}" : $"You have {tasks.Count} new tasks",
             projects > 1 ? $"In {projects} projects" : $"{t.Project!.Name}{(tasks.Count == 1 && t.DueDate is { } d ? $" · due {d:ddd d MMM}" : "")}",
             tasks.Count == 1 ? $"/tasks/{t.Id}" : projects > 1 ? $"/tasks?assignee={who}" : $"/tasks?project={t.ProjectId}&assignee={who}", mail: _ => MailGroups.TaskMail(tasks, [by], notify.App), about: tasks.Count == 1 ? About.This(t) : projects > 1 ? default : new(t.ProjectId), ct: ct);
+    }
+
+    /// <summary>Drop other work: whoever has the task hears at once that it has become urgent.</summary>
+    internal static async Task TellUrgentAsync(TaskItem t, CurrentMember me, Notifier notify, CancellationToken ct)
+    {
+        if (t.AssigneeMemberId is not { } who || who == me.Id || t.Status is TaskStatus.Done or TaskStatus.Cancelled) return;
+        await notify.NotifyAsync(who, "assigned", $"Urgent now: {t.Title}", $"{t.Project!.Name}{(t.DueDate is { } d ? $" · due {d:ddd d MMM}" : "")}", $"/tasks/{t.Id}", about: About.This(t), ct: ct);
     }
 
     /// <summary>Tells whoever made these tasks that they are done: one notice, however many.</summary>
@@ -170,7 +181,7 @@ public static class WorkEndpoints
         foreach (var g in tasks.GroupBy(t => t.ProjectId)) if ((await ProjectAccess.WhoSeesAsync(db, g.Key, ct)).Contains(creator)) seen.AddRange(g);
         if (seen.Count == 0) return;
         var t = seen[0];
-        await notify.NotifyAsync(creator, "done", seen.Count == 1 ? $"{t.Title} is done" : $"{seen.Count} tasks you made are done", t.Project!.Name, seen.Count == 1 ? $"/tasks/{t.Id}" : $"/tasks?project={t.ProjectId}&status=Done", about: seen.Count == 1 ? About.This(t) : new(t.ProjectId), ct: ct);
+        await notify.NotifyAsync(creator, "done", seen.Count == 1 ? $"{t.Title} is done" : $"{seen.Count} tasks you made are done", t.Project!.Name, seen.Count == 1 ? $"/tasks/{t.Id}" : $"/tasks?project={t.ProjectId}&status={WorkStyle.KeyOf(t)}", about: seen.Count == 1 ? About.This(t) : new(t.ProjectId), ct: ct);
     }
 
     private static async Task TellProjectAsync(Project p, IEnumerable<Guid> people, CurrentMember me, AppDbContext db, Notifier notify, CancellationToken ct)
@@ -202,12 +213,16 @@ public static class WorkEndpoints
 
         if (req.ParentTaskId is { } up && await ParentAsync(db, null, p.Id, up, ct) is { } wrong) return (null, wrong.Result);
 
+        WorkStatus? into = null;
+        if (req.Status is not null && (into = await WorkStyle.FindAsync(db, req.Status, ct)) is null) return (null, Refs.Invalid("status", "That status isn't known."));
+        if (req.PhaseId is { } ph && !await db.Set<ProjectPhase>().AnyAsync(x => x.Id == ph && x.ProjectId == p.Id, ct)) return (null, Refs.Invalid("phaseId", "That phase isn't in this project."));
+
         var last = Math.Max(await db.Tasks.MaxAsync(x => (double?)x.SortOrder, ct) ?? 0, db.Tasks.Local.Select(x => x.SortOrder).DefaultIfEmpty(0).Max());
         var t = new TaskItem
         {
             ProjectId = p.Id, Project = p, Number = p.NextTaskNumber++, Title = Validation.Clean(req.Title, 300),
             Description = Validation.Clean(req.Description, 10_000),
-            Status = Enum.TryParse<TaskStatus>(req.Status, out var st) ? st : TaskStatus.ToDo,
+            Status = into?.Group ?? TaskStatus.ToDo, StatusId = into is { IsBase: false } ? into.Id : null, PhaseId = req.PhaseId,
             Priority = Enum.TryParse<TaskPriority>(req.Priority, out var pr) ? pr : TaskPriority.Normal,
             AssigneeMemberId = req.AssigneeMemberId, CreatedByMemberId = me.Id,
             StartDate = req.StartDate, DueDate = req.DueDate,
@@ -241,26 +256,34 @@ public static class WorkEndpoints
         if (Choices.Wrong(req) is { } odd) return odd;
         if (req.Title is not null) t.Title = Validation.Clean(req.Title, 300) is { Length: > 0 } title ? title : t.Title;
         if (req.Description is not null) t.Description = Validation.Clean(req.Description, 10_000);
-        if (Enum.TryParse<TaskStatus>(req.Status, out var st) && st != t.Status)
+        if (req.Status is not null && !string.Equals(req.Status, WorkStyle.KeyOf(t), StringComparison.OrdinalIgnoreCase))
         {
+            if (await WorkStyle.FindAsync(db, req.Status, ct) is not { } into) return new(400, "That status isn't known.", Field: "status");
+            var (from, st) = (t.Status, into.Group);
             var doneNow = db.Tasks.Local.Where(x => x.Status == TaskStatus.Done).Select(x => x.Id).ToHashSet(); // finished in this same request
-            if (st is TaskStatus.InProgress or TaskStatus.Done)
+            if (st != from && (st is TaskStatus.InProgress or TaskStatus.Done))
             {
                 // A blocker in a project this person can't see still blocks, but nothing is said about it.
                 var hidden = db.HiddenProjects;
                 var all = (await db.TaskDependencies.IgnoreQueryFilters(AppDbContext.AlsoHidden).Where(d => d.TaskId == t.Id)
-                    .Join(db.Tasks, d => d.DependsOnTaskId, x => x.Id, (d, x) => x).Where(x => x.Status != TaskStatus.Done).Select(x => new { x.Id, x.Title, x.ProjectId }).ToListAsync(ct))
+                    .Join(db.Tasks, d => d.DependsOnTaskId, x => x.Id, (d, x) => x).Where(x => x.Status != TaskStatus.Done && x.Status != TaskStatus.Cancelled).Select(x => new { x.Id, x.Title, x.ProjectId }).ToListAsync(ct))
                     .Where(x => !doneNow.Contains(x.Id)).ToList();
                 if (all.Count > 0 && all.TrueForAll(x => hidden.Contains(x.ProjectId))) return new(409, "Blocked. This task can't start yet.", "BLOCKED");
                 var blockers = all.Where(x => !hidden.Contains(x.ProjectId)).Select(x => x.Title).ToList();
                 if (blockers.Count > 0) return new(409, blockers.Count == 1 ? $"Finish “{blockers[0]}” first. This task depends on it." : $"Finish these first: {string.Join(", ", blockers.Select(b => $"“{b}”"))}.", "BLOCKED");
             }
-            if (st == TaskStatus.Done && !req.FinishAnyway)
+            if (st != from && st == TaskStatus.Done && !req.FinishAnyway)
             {
-                var open = (await db.Tasks.AsNoTracking().Where(x => x.ParentTaskId == t.Id && x.Status != TaskStatus.Done).Select(x => x.Id).ToListAsync(ct)).Count(x => !doneNow.Contains(x));
+                var open = (await db.Tasks.AsNoTracking().Where(x => x.ParentTaskId == t.Id && x.Status != TaskStatus.Done && x.Status != TaskStatus.Cancelled).Select(x => x.Id).ToListAsync(ct)).Count(x => !doneNow.Contains(x));
                 if (open > 0) return new(409, open == 1 ? "One sub-task is still open." : $"{open} sub-tasks are still open.", "OPEN_SUBTASKS");
             }
-            t.Status = st;
+            (t.Status, t.StatusId) = (st, into.IsBase ? null : into.Id);
+        }
+        if (req.ClearPhase) t.PhaseId = null;
+        else if (req.PhaseId is { } ph && ph != t.PhaseId)
+        {
+            if (!await db.Set<ProjectPhase>().AnyAsync(x => x.Id == ph && x.ProjectId == t.ProjectId, ct)) return new(400, "That phase isn't in this project.", Field: "phaseId");
+            t.PhaseId = ph;
         }
         if (Enum.TryParse<TaskPriority>(req.Priority, out var pr)) t.Priority = pr;
         // Taking a task, or giving back your own, is always fine.
@@ -335,6 +358,7 @@ public static class WorkEndpoints
             var valid = await Refs.MembersAsync(db, memberIds, ct);
             p.Members = valid.Select(id => new ProjectMember { MemberId = id }).ToList();
             db.Projects.Add(p);
+            if (req.TemplateId is { } tid && !await Templates.UseAsync(db, tid, p, me, WorkCalendar.Today(me.Workspace!, clock), ct)) return Refs.Invalid("templateId", "That template isn't there any more.");
             if (req.CreateChat)
                 db.Conversations.Add(new Conversation { Kind = ConversationKind.Project, ProjectId = p.Id, Title = p.Name,
                     Members = valid.Select(id => new ConversationMember { MemberId = id }).ToList() });
@@ -466,8 +490,8 @@ public static class WorkEndpoints
             var others = await db.Tasks.AsNoTracking().Include(x => x.Project).Where(x => otherIds.Contains(x.Id)).ToListAsync(ct);
             var gone = deps.Where(d => d.TaskId == id && others.All(o => o.Id != d.DependsOnTaskId)).Select(d => d.DependsOnTaskId).ToList();
             // Only that it waits, never for what: the blocker can be in a project this person can't see.
-            var blocked = deps.Any(d => d.TaskId == id && others.Any(o => o.Id == d.DependsOnTaskId && o.Status != TaskStatus.Done))
-                || gone.Count > 0 && await db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoHidden).AnyAsync(x => gone.Contains(x.Id) && x.Status != TaskStatus.Done, ct);
+            var blocked = deps.Any(d => d.TaskId == id && others.Any(o => o.Id == d.DependsOnTaskId && o.Status != TaskStatus.Done && o.Status != TaskStatus.Cancelled))
+                || gone.Count > 0 && await db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoHidden).AnyAsync(x => gone.Contains(x.Id) && x.Status != TaskStatus.Done && x.Status != TaskStatus.Cancelled, ct);
             var depDtos = deps.Where(d => others.Any(o => o.Id == (d.TaskId == id ? d.DependsOnTaskId : d.TaskId))).Select(d =>
             {
                 var o = others.First(x => x.Id == (d.TaskId == id ? d.DependsOnTaskId : d.TaskId));
@@ -476,17 +500,19 @@ public static class WorkEndpoints
             var parts = await ToDtosAsync(db, me, db.Tasks.Where(x => x.ParentTaskId == id).OrderBy(x => x.SortOrder).ThenBy(x => x.Number), today, ct, brief: true);
             var repeat = t.RepeatId is { } rid ? await db.TaskRepeats.AsNoTracking().FirstOrDefaultAsync(r => r.Id == rid, ct) : null;
             return Results.Ok(new TaskDetailDto(dto, t.CreatedByMemberId, t.Checklist.OrderBy(c => c.SortOrder), comments, log, depDtos, CanEdit(me, t, t.Project!),
-                CanDelete(me, t, t.Project!), me.CanIn(t.Project!.LeadMemberId, Perm.Assign), blocked, parts, parts.Aggregate(dto.LoggedHours, (sum, x) => sum + x.LoggedHours), repeat is null ? null : RepeatDto.Of(repeat)));
+                CanDelete(me, t, t.Project!), me.CanIn(t.Project!.LeadMemberId, Perm.Assign), blocked, parts, parts.Aggregate(dto.LoggedHours, (sum, x) => sum + x.LoggedHours), repeat is null ? null : RepeatDto.Of(repeat),
+                await db.Set<ProjectPhase>().AsNoTracking().Where(x => x.ProjectId == t.ProjectId).OrderBy(x => x.SortOrder).Select(x => new PhaseName(x.Id, x.Name)).ToListAsync(ct)));
         });
 
         g.MapPatch("/tasks/{id:guid}", async (Guid id, TaskRequest req, CurrentMember me, AppDbContext db, Notifier notify, TimeProvider clock, CancellationToken ct) =>
         {
             var t = await db.Tasks.Include(x => x.Project).FirstOrDefaultAsync(x => x.Id == id, ct);
             if (t is null) return Results.NotFound();
-            var (creator, before) = (t.CreatedByMemberId, (t.Status, t.AssigneeMemberId));
+            var (creator, before) = (t.CreatedByMemberId, (t.Status, t.AssigneeMemberId, t.Priority));
             if (await ChangeAsync(t, req, me, db, ct) is { } no) return no.Result;
             if (t.Status == TaskStatus.Done && before.Status != TaskStatus.Done) await TellDoneAsync(creator, [t], me, db, notify, ct);
             if (t.AssigneeMemberId is { } now && now != before.AssigneeMemberId && now != me.Id) await TellAssigneeAsync(now, [t], me, db, notify, ct);
+            else if (t.Priority == TaskPriority.Urgent && before.Priority != TaskPriority.Urgent) await TellUrgentAsync(t, me, notify, ct);
             await db.SaveChangesAsync(ct);
             var today = await TodayAsync(db, me, clock, ct);
             return Results.Ok((await ToDtosAsync(db, me, db.Tasks.Where(x => x.Id == id), today, ct))[0]);
@@ -504,6 +530,7 @@ public static class WorkEndpoints
             await db.SaveChangesAsync(ct);
             return Results.NoContent();
         });
+        WorkStyleEndpoints.Map(g);
         TaskActions.Map(g);
         TaskExtras.Map(g);
 

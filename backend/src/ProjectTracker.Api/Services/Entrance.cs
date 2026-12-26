@@ -177,7 +177,7 @@ public sealed class Entrance(AppDbContext db, TenantContext tenant, TokenService
         var workspace = await db.Workspaces.Where(w => w.Id == m.WorkspaceId).Select(w => w.Name).FirstAsync(ct);
         var manager = await db.Members.Where(x => x.Id == m.ReportsToMemberId && x.Status == MemberStatus.Active).Select(x => x.User!.Name).FirstOrDefaultAsync(ct);
         var projects = await db.Projects.Where(p => p.ArchivedAt == null && p.Members.Any(x => x.MemberId == m.Id)).OrderBy(p => p.Name).Select(p => p.Name).ToListAsync(ct);
-        var tasks = await db.Tasks.CountAsync(t => t.AssigneeMemberId == m.Id && t.Status != Domain.TaskStatus.Done && t.Project!.ArchivedAt == null, ct);
+        var tasks = await db.Tasks.CountAsync(t => t.AssigneeMemberId == m.Id && t.Status != Domain.TaskStatus.Done && t.Status != Domain.TaskStatus.Cancelled && t.Project!.ArchivedAt == null, ct);
         var (subject, html) = EmailTemplates.Joined(user.Name.Split(' ')[0], workspace, manager, projects, tasks, notify.App);
         outbox.Queue(user.Email, subject, html);
         if (m.InvitedByMemberId is not { } inviter || inviter == m.Id || !await db.Members.AnyAsync(x => x.Id == inviter && x.Status == MemberStatus.Active, ct)) return;

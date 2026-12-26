@@ -1,11 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
 import { download, post } from './api'
 import { Menu, MonthGrid, Popover, Select, type Option } from './controls'
-import { addDays, canIn, changed, STATUS_LABEL, todayIso, useAction, useAuth, useToast } from './lib'
+import { addDays, canIn, changed, todayIso, useAction, useAuth, useToast } from './lib'
 import { projectOptions } from './popups'
 import { useLabels } from './task-parts'
 import { useShown } from './lists'
-import type { Project, Task, TaskStatus } from './types'
+import type { PhaseName, Project, Task } from './types'
+import { PRIORITIES, priorityName, statuses } from './work'
 import { Icon, Modal } from './ui'
 
 /* Choosing several tasks in the list, and what to do with all of them at once. */
@@ -38,13 +39,13 @@ export function usePicked(order: Task[]) {
 }
 export type Picked = ReturnType<typeof usePicked>
 
-export function BulkBar({ picked, projects, people }: { picked: Picked; projects: Project[]; people: Option[] }) {
+export function BulkBar({ picked, projects, people, phases = [] }: { picked: Picked; projects: Project[]; people: Option[]; phases?: PhaseName[] }) {
   const { me } = useAuth()
   const { run, busy } = useAction()
   const toast = useToast()
   const { all: labels } = useLabels()
   const due = useRef<HTMLButtonElement>(null)
-  const [cal, setCal] = useState(false), [ask, setAsk] = useState<'move' | 'delete' | 'label' | null>(null)
+  const [cal, setCal] = useState(false), [ask, setAsk] = useState<'move' | 'delete' | 'label' | 'phase' | null>(null)
   const [left, setLeft] = useState<{ result: Result; body: Record<string, unknown> } | null>(null)
   const n = picked.ids.size, none = n === 0 || busy
   const [to, setTo] = useState('')
@@ -64,14 +65,15 @@ export function BulkBar({ picked, projects, people }: { picked: Picked; projects
     <div className="bulk-bar" role="toolbar" aria-label="Change the chosen tasks">
       <span className="bulk-n" role="status"><b>{n}</b> chosen</span>
       <div className="bulk-do">
-        <Menu label="Status" align="start" className="bulk-btn" button={<>Status<Icon name="down" size={15} /></>} items={(['ToDo', 'InProgress', 'InReview', 'Done'] as TaskStatus[]).map(s => ({ label: STATUS_LABEL[s], disabled: none, icon: s === 'Done' ? 'check' : 'arrow', onClick: () => send({ status: s }) }))} />
+        <Menu label="Status" align="start" className="bulk-btn" button={<>Status<Icon name="down" size={15} /></>} items={statuses().map(s => ({ label: s.name, disabled: none, icon: s.group === 'Done' ? 'check' : 'arrow', onClick: () => send({ status: s.key }) }))} />
         <Select className="bulk-btn" label="Person" placeholder="Person" disabled={none} value="-" options={people.map(o => (o.value ? o : { ...o, value: 'none' }))} onChange={v => send(v === 'none' ? { clearAssignee: true } : { assigneeMemberId: v })} />
         <button ref={due} type="button" className="bulk-btn" disabled={none} aria-haspopup="dialog" aria-expanded={cal} onClick={() => setCal(o => !o)}>Due date<Icon name="down" size={15} /></button>
         {cal && <Popover anchor={due} onClose={() => setCal(false)} width={312} label="Choose a due date"><MonthGrid value="" onPick={pickDue} autoFocus />
           <div className="mini-quick">{([['Today', todayIso()], ['Tomorrow', addDays(todayIso(), 1)], ['In a week', addDays(todayIso(), 7)], ['No date', '']] as const).map(([t, d]) => <button key={t} type="button" className="chip small" onClick={() => pickDue(d)}>{t}</button>)}</div></Popover>}
-        <Menu label="Priority" className="bulk-btn" button={<>Priority<Icon name="down" size={15} /></>} items={['High', 'Normal', 'Low'].map(p => ({ label: p, disabled: none, onClick: () => send({ priority: p }) }))} />
+        <Menu label="Priority" className="bulk-btn" button={<>Priority<Icon name="down" size={15} /></>} items={PRIORITIES.map(p => ({ label: priorityName(p), disabled: none, onClick: () => send({ priority: p }) }))} />
         <Menu label="More" className="bulk-btn" button={<>More<Icon name="down" size={15} /></>} items={[
           labels.length > 0 && { label: 'Add a label', icon: 'tag', disabled: none, onClick: () => { setTo(''); setAsk('label') } },
+          phases.length > 0 && { label: 'Set the phase', icon: 'chart', disabled: none, onClick: () => { setTo(''); setAsk('phase') } },
           { label: 'Move to another project', icon: 'folder', disabled: none, onClick: () => { setTo(''); setAsk('move') } },
           { label: 'Delete', icon: 'trash', danger: true, disabled: none, onClick: () => setAsk('delete') },
         ]} />
@@ -82,6 +84,8 @@ export function BulkBar({ picked, projects, people }: { picked: Picked; projects
       <Select label="Project" value={to} placeholder="Pick a project" options={targets} onChange={setTo} /><p className="muted flat small">Sub-tasks and logged time move too. Each task gets a new number, and links keep working.</p></Modal>}
     {ask === 'label' && <Modal title={`Label ${n} task${n === 1 ? '' : 's'}`} size="small" onClose={() => setAsk(null)} footer={<><button type="button" className="btn ghost" disabled={!to || busy} onClick={() => { setAsk(null); send({ removeLabelId: to }) }}>Take it off</button><button type="button" className="btn" disabled={!to || busy} onClick={() => { setAsk(null); send({ addLabelId: to }) }}>Add it</button></>}>
       <Select label="Label" value={to} placeholder="Pick a label" options={labels.map(l => ({ value: l.id, label: l.name, icon: <span aria-hidden="true" className="dot-sq" style={{ background: l.color }} /> }))} onChange={setTo} /></Modal>}
+    {ask === 'phase' && <Modal title={`Phase of ${n} task${n === 1 ? '' : 's'}`} size="small" onClose={() => setAsk(null)} footer={<><button type="button" className="btn ghost" onClick={() => setAsk(null)}>Cancel</button><button type="button" className="btn" disabled={!to || busy} onClick={() => { setAsk(null); send(to === 'none' ? { clearPhase: true } : { phaseId: to }) }}>Set</button></>}>
+      <Select label="Phase" value={to} placeholder="Pick a phase" options={[...phases.map(p => ({ value: p.id, label: p.name })), { value: 'none', label: 'No phase' }]} onChange={setTo} /></Modal>}
     {ask === 'delete' && <Modal title={`Delete ${n} task${n === 1 ? '' : 's'}?`} size="small" onClose={() => setAsk(null)} footer={<><button type="button" className="btn ghost" onClick={() => setAsk(null)}>Cancel</button><button type="button" className="btn danger" onClick={() => { setAsk(null); send({ delete: true }) }}>Delete</button></>}>
       <p className="muted flat">Their sub-tasks go too. You can bring them back for 30 days, from the project's menu.</p></Modal>}
     {left && <SkippedModal list={left.result.skipped} onClose={() => setLeft(null)} finish={open.length ? () => { const { body } = left; setLeft(null); send({ ...body, finishAnyway: true }, open.map(s => s.id)) } : undefined} />}

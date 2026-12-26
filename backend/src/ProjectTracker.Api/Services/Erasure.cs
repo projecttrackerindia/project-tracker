@@ -41,7 +41,7 @@ public sealed class Erasure(AppDbContext db, TenantContext tenant, Leaving leavi
             new("notifications", await db.Notifications.CountAsync(n => n.RecipientMemberId == me, ct)),
             new("reasons for time off", await db.LeaveRequests.CountAsync(l => l.MemberId == me && l.ReasonCipher != null, ct)),
             new("leave allowance entries", await db.Set<LeaveLine>().CountAsync(l => l.MemberId == me, ct)),
-            new("open tasks that lose their owner", await db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoHidden).CountAsync(t => t.AssigneeMemberId == me && t.Status != TaskStatus.Done, ct)),
+            new("open tasks that lose their owner", await db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoHidden).CountAsync(t => t.AssigneeMemberId == me && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled, ct)),
         ];
         ErasureCount[] stays =
         [

@@ -41,20 +41,20 @@ public static class InsightEndpoints
             var everyone = await hours.WeekAsync(ws, all, weekStart, ct);
             var week = visible.ToDictionary(m => m.Id, m => everyone[m.Id]);
 
-            var late = db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate < today);
+            var late = db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Status != TaskStatus.Waiting && t.DueDate < today);
             var overdueCount = await late.CountAsync(ct);
             var overdue = await WorkEndpoints.ToDtosAsync(db, me, late.OrderBy(t => t.DueDate).ThenBy(t => t.Id).Take(3), today, ct);
             var weekEnd = weekStart.AddDays(6);
-            var due = db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= weekEnd);
+            var due = db.Tasks.Where(t => t.Project!.ArchivedAt == null && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.DueDate >= today && t.DueDate <= weekEnd);
             var dueCount = await due.CountAsync(ct);
             var nextDue = await due.MinAsync(t => t.DueDate, ct);
             // The page shows the few that need a look, and the count says how many there are. What ends soonest comes first, finished projects last.
             var active = db.Projects.Where(p => p.ArchivedAt == null);
             var projectCount = await active.CountAsync(ct);
-            var projects = (await WorkEndpoints.ProjectDtosAsync(db, me, active.OrderBy(p => p.EndDate < today && db.Tasks.Any(t => t.ProjectId == p.Id) && !db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done))
+            var projects = (await WorkEndpoints.ProjectDtosAsync(db, me, active.OrderBy(p => p.EndDate < today && db.Tasks.Any(t => t.ProjectId == p.Id) && !db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled))
                 .ThenBy(p => p.EndDate).ThenBy(p => p.Name).Take(50), today, ct));
             // Late the way a project's own page says it: the finish date has passed and the work isn't all done.
-            var lateProjectCount = await active.CountAsync(p => p.EndDate < today && (!db.Tasks.Any(t => t.ProjectId == p.Id) || db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done)), ct);
+            var lateProjectCount = await active.CountAsync(p => p.EndDate < today && (!db.Tasks.Any(t => t.ProjectId == p.Id) || db.Tasks.Any(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled)), ct);
             var report = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct, (all, everyone)), may);
 
             var busiest = visible.OrderByDescending(m => week[m.Id].Overtime).ThenByDescending(m => week[m.Id].Logged).Take(50).ToList();
@@ -62,7 +62,7 @@ public static class InsightEndpoints
             var running = (await db.RunningTimers.AsNoTracking().Where(r => shown.Contains(r.MemberId)).Join(db.Tasks, r => r.TaskId, t => t.Id, (r, t) => new { r.MemberId, t.Title }).ToListAsync(ct)).ToLookup(r => r.MemberId, r => r.Title);
             var inProgress = (await db.Tasks.AsNoTracking().Where(t => t.Status == TaskStatus.InProgress && t.AssigneeMemberId != null && shown.Contains(t.AssigneeMemberId.Value))
                 .OrderByDescending(t => t.UpdatedAt).Select(t => new { t.AssigneeMemberId, t.Title }).ToListAsync(ct)).ToLookup(t => t.AssigneeMemberId, t => t.Title);
-            var openCounts = await db.Tasks.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.AssigneeMemberId != null && shown.Contains(t.AssigneeMemberId.Value))
+            var openCounts = await db.Tasks.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.AssigneeMemberId != null && shown.Contains(t.AssigneeMemberId.Value))
                 .GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
             var team = busiest.Select(m => new
             {
@@ -121,7 +121,7 @@ public static class InsightEndpoints
             var ws = await db.Workspaces.AsNoTracking().FirstAsync(w => w.Id == me.WorkspaceId, ct);
             var today = WorkCalendar.Today(ws, clock);
             var weekStart = WorkCalendar.WeekStart(today);
-            var mine = await WorkEndpoints.ToDtosAsync(db, me, db.Tasks.Where(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Project!.ArchivedAt == null), today, ct);
+            var mine = await WorkEndpoints.ToDtosAsync(db, me, db.Tasks.Where(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Project!.ArchivedAt == null), today, ct);
             var ordered = mine.OrderByDescending(t => t.IsLate).ThenByDescending(t => t.Status == "InProgress")
                 .ThenBy(t => t.DueDate ?? DateOnly.MaxValue).ToList();
             var w = (await hours.WeekAsync(ws, [me.Member!], weekStart, ct))[me.Id];

@@ -1,5 +1,6 @@
 import { addDays, todayIso } from './lib'
 import type { Task } from './types'
+import { closed, statuses } from './work'
 
 /* The task list and the board arrive in groups: how many there are in each, and the first of them. */
 export interface TaskGroup { key: string; name: string | null; color: string | null; count: number; items: Task[] }
@@ -10,14 +11,17 @@ export const MAX_EACH = 500
 /** Soonest first, undated last; finished work with the newest on top. */
 export const inOrder = (a: Task, b: Task) => a.status === 'Done' && b.status === 'Done'
   ? (b.completedAt ?? '').localeCompare(a.completedAt ?? '')
-  : +(a.status === 'Done') - +(b.status === 'Done') || (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.sortOrder - b.sortOrder
+  : +closed(a) - +closed(b) || (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') || a.sortOrder - b.sortOrder
 export const byOrder = (a: Task, b: Task) => a.sortOrder - b.sortOrder
 
-const STATUS: string[] = ['ToDo', 'InProgress', 'InReview', 'Done'], DUE = ['late', 'today', 'week', 'later', 'undated', 'Done']
-function keyOf(t: Task, by: string) {
+const DUE = ['late', 'today', 'week', 'later', 'undated', 'waiting', 'Done']
+export function keyOf(t: Task, by: string) {
   if (by === 'person') return t.assigneeMemberId ?? 'none'
   if (by === 'project') return t.projectId
-  if (by !== 'due' || t.status === 'Done') return t.status
+  if (by === 'phase') return t.phaseId ?? 'none'
+  if (by !== 'due') return t.statusKey
+  if (closed(t)) return 'Done'
+  if (t.status === 'Waiting') return 'waiting'
   const today = todayIso()
   return !t.dueDate ? 'undated' : t.dueDate < today ? 'late' : t.dueDate === today ? 'today' : t.dueDate <= addDays(today, 7) ? 'week' : 'later'
 }
@@ -33,9 +37,9 @@ export function putTask(data: TaskGroups, t: Task, by: string, was?: Task, name?
   })
   if (!groups.some(g => g.key === key)) {
     groups.push({ key, count: 1, items: [t], name: by === 'project' ? t.projectName : by === 'person' ? (t.assigneeMemberId ? name?.(t.assigneeMemberId) ?? '' : 'No one yet') : null, color: by === 'project' ? t.projectColor : null })
-    const rank = by === 'due' ? DUE : STATUS
+    const rank = by === 'due' ? DUE : statuses().map(s => s.key)
     groups.sort((a, b) => by === 'project' || by === 'person' ? +(a.key === 'none') - +(b.key === 'none') || (a.name ?? '').localeCompare(b.name ?? '') : rank.indexOf(a.key) - rank.indexOf(b.key))
   }
-  const open = (x?: Task) => +(!!x && x.status !== 'Done'), late = (x?: Task) => +(!!x && x.status !== 'Done' && x.isLate)
+  const open = (x?: Task) => +(!!x && !closed(x)), late = (x?: Task) => +(!!x && !closed(x) && x.isLate)
   return { groups: groups.filter(g => g.count > 0 || g.key === key), total: data.total + +!was, open: data.open + open(t) - open(was), late: data.late + late(t) - late(was) }
 }

@@ -21,6 +21,7 @@ import Billing from './Billing'
 import { SpaceUsed } from './Files'
 import { EmailSettings } from './Emails'
 import Roles from './Roles'
+import Statuses from './Statuses'
 import SecurityRules from './SecurityRules'
 import { Avatar, Bar, Empty, Field, Icon, Loading, Modal, Pill, Section, SwitchRow } from '../ui'
 
@@ -36,6 +37,7 @@ const GROUPS: [string, Item[]][] = [
     { key: 'workspace', label: 'General', icon: 'settings', about: 'Name, work days and who can see hours.', needs: 'workspace.settings' },
     { key: 'team', label: 'Team & hours', icon: 'org', about: "Everyone in the workspace, their role and weekly hours.", needs: 'staff' },
     { key: 'roles', label: 'Roles & permissions', icon: 'shield', about: 'What each role can do, and who can see projects.', needs: 'admin' },
+    { key: 'statuses', label: 'Statuses & priority', icon: 'board', about: 'Your own names for the steps of work, and for priorities.', needs: 'admin' },
     { key: 'security', label: 'Security', icon: 'lock', about: 'Who can be invited, the second step, and how long people stay signed in.', needs: 'owner' },
     { key: 'reports', label: 'Reported messages', icon: 'chat', about: 'What people reported in chat.', needs: 'admin' },
     { key: 'leave', label: 'Leave rules', icon: 'leave', about: 'Kinds of leave, days a year and what carries over.', needs: 'people.manage' },
@@ -65,11 +67,11 @@ export default function Settings() {
   const groups = GROUPS.map(([name, items]) => [name, items.filter(i => open(i) && (i.key !== 'assistant' || ai?.available))] as const)
   // Everything the sections show, fetched once on the way in, so moving between them is instant.
   const admin = isAdmin(me), guest = isGuest(me), owner = me?.role === 'Owner'
-  useEffect(() => { prefetch(['/workspace', '/auth/sessions', '/me/delete-request', '/me/emails', '/alerts', '/me/receipts', '/me/second-step', '/me/invitations', ...(guest ? [] : ['/teams', '/offices']), ...(admin ? ['/billing', '/roles', '/leave/rules', '/reports'] : []), ...(owner ? ['/workspace/security'] : [])]) }, [admin, guest, owner])
+  useEffect(() => { prefetch(['/workspace', '/auth/sessions', '/me/delete-request', '/me/emails', '/alerts', '/me/receipts', '/me/second-step', '/me/invitations', ...(guest ? [] : ['/teams', '/offices']), ...(admin ? ['/billing', '/roles', '/leave/rules', '/reports', '/work-style'] : []), ...(owner ? ['/workspace/security'] : [])]) }, [admin, guest, owner])
   const section = param ?? ''
   const item = GROUPS.flatMap(g => g[1]).find(i => i.key === section && !i.to)
   const body: Record<string, ReactNode> = {
-    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, roles: <Roles />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, devices: <DevicesSection />, leave: <LeaveRulesSection />, security: <SecurityRules />, close: <CloseSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />, reports: <ReportsSection />,
+    workspace: <WorkspaceSection />, team: <TeamSection />, offices: <OfficesSection />, report: <ReportSection />, roles: <Roles />, statuses: <Statuses />, billing: <Billing />, assistant: <AssistantSection />, profile: <ProfileSection />, devices: <DevicesSection />, leave: <LeaveRulesSection />, security: <SecurityRules />, close: <CloseSection />, emails: <><NotificationSettings /><EmailSettings /></>, privacy: <PrivacySection />, reports: <ReportsSection />,
   }
   const menu = groups.map(([name, items]) => <div key={name} className="set-group"><h2>{name}</h2>
     {items.map(i => <NavLink key={i.key} to={i.to ?? `/settings/${i.key}`} className={!small && i.key === section ? 'on' : ''} aria-current={!small && i.key === section ? 'page' : undefined}>

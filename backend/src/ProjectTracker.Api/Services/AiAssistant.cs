@@ -193,8 +193,8 @@ public sealed partial class AiAssistant(AppDbContext db, CurrentMember me, AiFac
         var inProject = active.Where(m => p.Members.Any(x => x.MemberId == m.Id)).ToList();
         // A plan stays within the project's team; notes may name anyone. A team of one says little, so then everyone counts.
         var people = (fromNotes || inProject.Count < 2 ? active : inProject).Take(60).ToList();
-        var load = await facts.Live.Where(t => t.Status != TaskStatus.Done && t.AssigneeMemberId != null).GroupBy(t => t.AssigneeMemberId!.Value).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
-        var there = await db.Tasks.AsNoTracking().Where(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done).OrderByDescending(t => t.UpdatedAt).Take(60).Select(t => t.Title).ToListAsync(ct);
+        var load = await facts.Live.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.AssigneeMemberId != null).GroupBy(t => t.AssigneeMemberId!.Value).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
+        var there = await db.Tasks.AsNoTracking().Where(t => t.ProjectId == p.Id && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled).OrderByDescending(t => t.UpdatedAt).Take(60).Select(t => t.Title).ToListAsync(ct);
         var end = finish ?? p.EndDate;
 
         var user = await facts.CalendarAsync(ct)
@@ -220,7 +220,7 @@ public sealed partial class AiAssistant(AppDbContext db, CurrentMember me, AiFac
             if (start > due) start = null;
             Guid? owner = null;
             for (var n = 0; n < people.Count; n++) if (t.Owner == $"P{n + 1}") owner = people[n].Id;
-            list.Add(new(title, Validation.Clean(t.Description, 2000), t.Priority is "Low" or "High" ? t.Priority : "Normal", owner, start, due,
+            list.Add(new(title, Validation.Clean(t.Description, 2000), t.Priority is "Low" or "High" or "Urgent" ? t.Priority : "Normal", owner, start, due,
                 t.Hours is > 0 and <= 200 ? Math.Round(t.Hours.Value * 2, MidpointRounding.AwayFromZero) / 2 : null,
                 [.. (t.After ?? []).Where(a => a >= 0 && a < i && place.ContainsKey(a)).Select(a => place[a]).Distinct()]));
             place[i] = list.Count - 1;
@@ -233,14 +233,14 @@ public sealed partial class AiAssistant(AppDbContext db, CurrentMember me, AiFac
     {
         var ws = await facts.WorkspaceAsync(ct); var today = await facts.TodayAsync(ct);
         var mine = facts.Live.Where(t => t.AssigneeMemberId == me.Id);
-        var open = await facts.TasksAsync(mine.Where(t => t.Status != TaskStatus.Done).OrderBy(t => t.DueDate == null).ThenBy(t => t.DueDate).ThenByDescending(t => t.Priority).Take(40), ct);
+        var open = await facts.TasksAsync(mine.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled).OrderBy(t => t.DueDate == null).ThenBy(t => t.DueDate).ThenByDescending(t => t.Priority).Take(40), ct);
         if (open.Count == 0) return new([], "");
         var last = today.AddDays(-1); while (!WorkCalendar.IsWorkDay(ws, last) && last > today.AddDays(-7)) last = last.AddDays(-1);
         var from = new DateTimeOffset(last.ToDateTime(TimeOnly.MinValue), WorkCalendar.Zone(ws).GetUtcOffset(last.ToDateTime(TimeOnly.MinValue))).ToUniversalTime();
         var log = await db.TimeEntries.AsNoTracking().Where(e => e.MemberId == me.Id && e.Date >= last).OrderBy(e => e.Date).Take(30)
             .Select(e => new { e.Date, task = db.Tasks.Where(t => t.Id == e.TaskId).Select(t => t.Project!.Key + "-" + t.Number + " " + t.Title).FirstOrDefault(), note = e.Note }).ToListAsync(ct);
-        var waitedFor = await db.TaskDependencies.AsNoTracking().Where(d => mine.Any(t => t.Id == d.DependsOnTaskId && t.Status != TaskStatus.Done))
-            .Join(db.Tasks.Where(t => t.Status != TaskStatus.Done), d => d.TaskId, t => t.Id, (d, t) => new { d.DependsOnTaskId, waiting = t.Project!.Key + "-" + t.Number })
+        var waitedFor = await db.TaskDependencies.AsNoTracking().Where(d => mine.Any(t => t.Id == d.DependsOnTaskId && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled))
+            .Join(db.Tasks.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled), d => d.TaskId, t => t.Id, (d, t) => new { d.DependsOnTaskId, waiting = t.Project!.Key + "-" + t.Number })
             .Join(db.Tasks, x => x.DependsOnTaskId, t => t.Id, (x, t) => new { task = t.Project!.Key + "-" + t.Number, x.waiting }).Take(40).ToListAsync(ct);
         var user = await facts.CalendarAsync(ct) + $"The last work day was {last:yyyy-MM-dd}.\n" + AiFacts.Data("my_open_tasks", open) + AiFacts.Data("tasks_waiting_for_mine", waitedFor)
             + AiFacts.Data("finished_since_last_work_day", await facts.TasksAsync(mine.Where(t => t.CompletedAt >= from).Take(20), ct)) + AiFacts.Data("my_time_log", log) + "Help me start my day.";
@@ -288,14 +288,14 @@ public sealed partial class AiAssistant(AppDbContext db, CurrentMember me, AiFac
         var ws = await facts.WorkspaceAsync(ct); var today = await facts.TodayAsync(ct); var all = await facts.PeopleAsync(ct);
         var r = WeeklyReportService.Restrict(await reports.BuildAsync(ws, weekStart, today, ct), HoursPrivacy.Visible(ws, me.Member!, all));
         var from = new DateTimeOffset(weekStart.ToDateTime(TimeOnly.MinValue), WorkCalendar.Zone(ws).GetUtcOffset(weekStart.ToDateTime(TimeOnly.MinValue))).ToUniversalTime(); var to = from.AddDays(7);
-        var open = facts.Live.Where(t => t.Status != TaskStatus.Done);
+        var open = facts.Live.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled);
         // Totals and tasks only. Done and late counts per person stay out, so the summary can't turn into a ranking.
         var user = await facts.CalendarAsync(ct)
             + AiFacts.Data("week", new { r.WeekStart, r.Done, r.DoneLastWeek, r.Late, r.DueNextWeek, r.Hours, r.Capacity, inShort = r.Summary })
             + AiFacts.Data("projects", await facts.ProjectsAsync(ct))
             + AiFacts.Data("finished_this_week", (await facts.TasksAsync(facts.Live.Where(t => t.CompletedAt >= from && t.CompletedAt < to).OrderBy(t => t.ProjectId).Take(60), ct)).Select(t => new { t.Key, t.Title, t.Project }))
-            + AiFacts.Data("late_now", await facts.TasksAsync(open.Where(t => t.DueDate < today).OrderBy(t => t.DueDate).Take(30), ct))
-            + AiFacts.Data("waiting_now", await facts.TasksAsync(open.Where(t => db.TaskDependencies.Any(d => d.TaskId == t.Id && db.Tasks.Any(x => x.Id == d.DependsOnTaskId && x.Status != TaskStatus.Done))).OrderBy(t => t.DueDate).Take(30), ct))
+            + AiFacts.Data("late_now", await facts.TasksAsync(open.Where(t => t.Status != TaskStatus.Waiting && t.DueDate < today).OrderBy(t => t.DueDate).Take(30), ct))
+            + AiFacts.Data("waiting_now", await facts.TasksAsync(open.Where(t => db.TaskDependencies.Any(d => d.TaskId == t.Id && db.Tasks.Any(x => x.Id == d.DependsOnTaskId && x.Status != TaskStatus.Done && x.Status != TaskStatus.Cancelled))).OrderBy(t => t.DueDate).Take(30), ct))
             + AiFacts.Data("due_in_the_week_after", await facts.TasksAsync(open.Where(t => t.DueDate >= weekStart.AddDays(7) && t.DueDate <= weekStart.AddDays(13)).OrderBy(t => t.DueDate).Take(30), ct))
             + "Write the weekly summary.";
         var points = List(Shape(("text", Str()), ("keys", List(Str()))));

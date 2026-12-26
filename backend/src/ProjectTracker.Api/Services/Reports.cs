@@ -25,9 +25,9 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         var to = from.AddDays(7); var before = from.AddDays(-7);
         // Counted in the database: a workspace can have many thousands of tasks.
         var tasks = db.Tasks.AsNoTracking().Where(t => t.Project!.ArchivedAt == null);
-        var open = tasks.Where(t => t.Status != TaskStatus.Done);
+        var open = tasks.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled);
         var done = await tasks.Where(t => t.AssigneeMemberId != null && t.CompletedAt >= from && t.CompletedAt < to).GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-        var late = await open.Where(t => t.AssigneeMemberId != null && t.DueDate < today).GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        var late = await open.Where(t => t.AssigneeMemberId != null && t.Status != TaskStatus.Waiting && t.DueDate < today).GroupBy(t => t.AssigneeMemberId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         var sheets = await db.Timesheets.AsNoTracking().Where(s => s.WeekStart == weekStart).ToDictionaryAsync(s => s.MemberId, ct);
 
         var people = members.Select(m =>
@@ -48,7 +48,7 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         var lateProjects = await db.Projects.Where(p => p.ArchivedAt == null && p.EndDate < today && (open.Any(t => t.ProjectId == p.Id) || !tasks.Any(t => t.ProjectId == p.Id))).OrderBy(p => p.EndDate).Select(p => p.Name).ToListAsync(ct);
         var report = new WeeklyReport(ws.Id, ws.Name, weekStart, people.Sum(p => p.Hours), people.Sum(p => p.Expected),
             // Every task counts, also the ones nobody has yet or whose person hasn't joined. The same numbers as Home and Tasks.
-            await tasks.CountAsync(t => t.CompletedAt >= from && t.CompletedAt < to, ct), await tasks.CountAsync(t => t.CompletedAt >= before && t.CompletedAt < from, ct), await open.CountAsync(t => t.DueDate < today, ct),
+            await tasks.CountAsync(t => t.CompletedAt >= from && t.CompletedAt < to, ct), await tasks.CountAsync(t => t.CompletedAt >= before && t.CompletedAt < from, ct), await open.CountAsync(t => t.Status != TaskStatus.Waiting && t.DueDate < today, ct),
             await next.CountAsync(ct), people, coming, []);
         return report with { Summary = Summarize(report, lateProjects) };
     }
@@ -185,7 +185,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         var next = today.AddDays(1);
         while (!WorkCalendar.IsWorkDay(ws, next)) next = next.AddDays(1);
         var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project!.Members)
-            .Where(t => t.AssigneeMemberId != null && t.Status != TaskStatus.Done && t.DueDate <= next && t.Project!.ArchivedAt == null)
+            .Where(t => t.AssigneeMemberId != null && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Status != TaskStatus.Waiting && t.DueDate <= next && t.Project!.ArchivedAt == null)
             .OrderBy(t => t.DueDate).ThenByDescending(t => t.Priority).ToListAsync(ct);
         var ids = tasks.Select(t => t.AssigneeMemberId!.Value).Distinct().ToList();
         var off = await db.Holidays.AsNoTracking().Where(h => h.IsDayOff && h.Date == today).Select(h => h.OfficeId).ToListAsync(ct);

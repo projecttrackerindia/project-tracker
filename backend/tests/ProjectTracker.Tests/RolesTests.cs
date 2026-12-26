@@ -147,6 +147,14 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/projects/{id:guid}/import", "OALJ", $"/api/projects/{open}/import", new { csv = "Title\nOne,d@roles.test\n" }),
             R("POST /api/projects/{id:guid}/import #team-only", "OAJ", $"/api/projects/{closed}/import", new { csv = "Title\nOne\n" }),
             R("POST /api/sample-project", "OAL"),
+            // Own statuses, phases and templates
+            R("GET /api/work-style", Admins), R("PUT /api/work-style/priorities", Admins, body: new { urgent = "Urgent" }), R("PUT /api/work-style/statuses", Admins, _ => Task.FromResult<(string, object?)>(("/api/work-style/statuses", new { statuses = WorkStyle.BuiltIn().Select(s => new { key = s.Key, name = s.Name, color = s.Color }) }))),
+            R("GET /api/projects/{id:guid}/phases", Everyone, $"/api/projects/{open}/phases"), R("GET /api/projects/{id:guid}/phases #team-only", sees, $"/api/projects/{closed}/phases"),
+            R("PUT /api/projects/{id:guid}/phases", "OAJ", $"/api/projects/{open}/phases", new { phases = Array.Empty<object>() }), R("PUT /api/projects/{id:guid}/phases #team-only", "OAJ", $"/api/projects/{closed}/phases", new { phases = Array.Empty<object>() }),
+            R("POST /api/projects/{id:guid}/phases/from-task/{taskId:guid}", "OAJ", async _ => ($"/api/projects/{open}/phases/from-task/{await NewTask(open)}", null)),
+            R("PUT /api/projects/{id:guid}/board-columns", "OAJ", $"/api/projects/{open}/board-columns", new { hidden = Array.Empty<string>() }),
+            R("GET /api/templates", "OAL"), R("POST /api/projects/{id:guid}/template", "OAJ", $"/api/projects/{open}/template", new { name = "Kept" }), R("POST /api/projects/{id:guid}/template #team-only", "OAJ", $"/api/projects/{closed}/template", new { name = "Kept" }),
+            R("DELETE /api/templates/{id:guid}", Admins, async _ => ($"/api/templates/{await Add(new ProjectTemplate { Name = "Gone", Body = "{}" }, t => t.Id)}", null)),
             // Tasks
             R("GET /api/tasks", Everyone), R("GET /api/tasks/groups", Everyone), R("GET /api/tasks/calendar", Everyone, $"/api/tasks/calendar?from={Week:yyyy-MM-dd}&to={Week.AddDays(6):yyyy-MM-dd}"),
             R("POST /api/tasks", Everyone, body: new { projectId = open, title = "Mine" }),

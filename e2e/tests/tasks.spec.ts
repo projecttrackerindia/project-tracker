@@ -50,7 +50,7 @@ test('a task repeats, is copied, moved, deleted and brought back', async ({ page
   await expect(page.getByRole('dialog')).toContainText('Every month on the 20th.')
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('button', { name: 'Repeat', exact: true })).toContainText('Every month on the 20th')
-  await page.getByRole('radio', { name: 'Low' }).click(); await page.getByRole('dialog').getByRole('button', { name: 'Only this one' }).click()
+  await choose(page, 'Priority', 'Low'); await page.getByRole('dialog').getByRole('button', { name: 'Only this one' }).click()
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
 
   await more(page, 'Move to another project'); await choose(page, 'Project', /Website refresh/); await page.getByRole('dialog').getByRole('button', { name: 'Move' }).click()

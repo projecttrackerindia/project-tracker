@@ -21,7 +21,7 @@ public record NextStepResponse(string Ticket, bool SecondStep, IReadOnlyList<Inv
 /// <summary>SecondStepBy: the workspace asks for a second step and this person hasn't set one up; from then on nothing opens without it.</summary>
 public record MeResponse(Guid UserId, Guid MemberId, string Name, string Email, string Role, Guid WorkspaceId,
     string WorkspaceName, string AvatarColor, bool ThemeOptOut,
-    string[] Can, bool ManagesPeople, string? Ask, string TimeZone, DateTimeOffset? SecondStepBy);
+    string[] Can, bool ManagesPeople, string? Ask, string TimeZone, DateTimeOffset? SecondStepBy, WorkStyleDto Work);
 
 public static class AuthEndpoints
 {
@@ -201,7 +201,7 @@ public static class AuthEndpoints
         new(u.Id, m.Id, u.Name, u.Email, m.Role.ToString(), ws.Id, ws.Name, m.AvatarColor, m.ThemeOptOut,
             Services.Perm.For(ws, m.Role), m.Role != MemberRole.Guest && (m.StandsInFor.Count > 0 || await db.Members.AnyAsync(x => x.ReportsToMemberId == m.Id && x.Status != MemberStatus.Removed, ct)),
             m.Role == MemberRole.Owner ? null : await db.Members.Where(x => x.Role == MemberRole.Owner && x.Status == MemberStatus.Active).OrderBy(x => x.CreatedAt).Select(x => x.User!.Name).FirstOrDefaultAsync(ct), WorkCalendar.Zone(ws).Id,
-            session?.SecondStepAt is null ? Sessions.SecondStepBy(ws, m.Role) : null);
+            session?.SecondStepAt is null ? Sessions.SecondStepBy(ws, m.Role) : null, await WorkStyle.ForAsync(db, ws, ct));
 }
 
 public static class Validation

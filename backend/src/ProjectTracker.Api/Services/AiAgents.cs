@@ -64,7 +64,7 @@ public sealed partial class AiAssistant
         var people = (await facts.PeopleAsync(ct)).Where(m => m.Status == MemberStatus.Active).Take(60).ToList();
 
         // Work due in the next seven days against the hours each person has then. From plans and estimates, never from logged hours.
-        var load = await facts.Live.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.AssigneeMemberId != null).Select(t => new { Who = t.AssigneeMemberId!.Value, t.DueDate, t.EstimateHours }).ToListAsync(ct);
+        var load = await facts.Live.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.AssigneeMemberId != null).Select(t => new { Who = t.AssigneeMemberId!.Value, t.DueDate, t.EstimateHours }).ToListAsync(ct);
         var away = await db.LeaveRequests.AsNoTracking().Where(l => l.Status == LeaveStatus.Approved && l.Type != LeaveType.WorkFromHome && l.EndDate >= today && l.StartDate <= today.AddDays(30))
             .Select(l => new { l.MemberId, l.StartDate, l.EndDate, l.Type }).ToListAsync(ct);
         var holidays = await db.Holidays.AsNoTracking().Where(h => h.IsDayOff && h.Date >= today && h.Date <= soon).Select(h => new { h.Date, h.OfficeId }).ToListAsync(ct);
@@ -76,17 +76,17 @@ public sealed partial class AiAssistant
 
         var quiet = DateTimeOffset.UtcNow.AddDays(-StalledAfterDays); var quietDay = today.AddDays(-StalledAfterDays);
         var overIds = tooMuch.Keys.ToList();
-        var found = await Mine().AsNoTracking().Where(t => t.Status != TaskStatus.Done && (projectId == null || t.ProjectId == projectId)).Select(t => new
+        var found = await Mine().AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && (projectId == null || t.ProjectId == projectId)).Select(t => new
         {
             t, t.Project!.Key, t.Project.Name, t.Project.LeadMemberId,
-            Late = t.DueDate < today, NoOwner = t.AssigneeMemberId == null, Over = t.AssigneeMemberId != null && overIds.Contains(t.AssigneeMemberId.Value) && t.DueDate <= soon,
+            Late = t.Status != TaskStatus.Waiting && t.DueDate < today, NoOwner = t.AssigneeMemberId == null, Over = t.AssigneeMemberId != null && overIds.Contains(t.AssigneeMemberId.Value) && t.DueDate <= soon,
             Stalled = (t.Status == TaskStatus.InProgress || t.Status == TaskStatus.InReview) && t.UpdatedAt < quiet
                 && !db.TimeEntries.Any(e => e.TaskId == t.Id && e.Date > quietDay) && !db.Comments.Any(c => c.TaskId == t.Id && c.CreatedAt > quiet),
         }).Where(x => x.Late || x.NoOwner || x.Over || x.Stalled).ToListAsync(ct);
         RiskReport Report(List<RiskItem> items, string note) => new(found.Count(x => x.Late), found.Count(x => x.NoOwner), found.Where(x => x.Over).Select(x => x.t.AssigneeMemberId).Distinct().Count(), found.Count(x => x.Stalled), items, note);
         if (found.Count == 0) return Report([], ""); // nothing to look at, so nothing is sent or counted
 
-        var picked = found.OrderByDescending(x => (x.Late ? 3 : 0) + (x.NoOwner ? 2 : 0) + (x.Over ? 1 : 0) + (x.Stalled ? 1 : 0) + (x.t.Priority == TaskPriority.High ? 1 : 0)).ThenBy(x => x.t.DueDate ?? DateOnly.MaxValue).Take(25).ToDictionary(x => $"{x.Key}-{x.t.Number}");
+        var picked = found.OrderByDescending(x => (x.Late ? 3 : 0) + (x.NoOwner ? 2 : 0) + (x.Over ? 1 : 0) + (x.Stalled ? 1 : 0) + (x.t.Priority == TaskPriority.Urgent ? 2 : x.t.Priority == TaskPriority.High ? 1 : 0)).ThenBy(x => x.t.DueDate ?? DateOnly.MaxValue).Take(25).ToDictionary(x => $"{x.Key}-{x.t.Number}");
         List<string> Signs(string key)
         {
             var x = picked[key]; var s = new List<string>();
@@ -209,7 +209,7 @@ public sealed partial class AiAssistant
     {
         var today = await facts.TodayAsync(ct); var week = WorkCalendar.WeekStart(today); var list = new List<AiHint>();
         var joined = WorkCalendar.LocalDate(await facts.WorkspaceAsync(ct), me.Member!.CreatedAt);
-        var late = await Mine().CountAsync(t => t.Status != TaskStatus.Done && t.DueDate < today, ct);
+        var late = await Mine().CountAsync(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Status != TaskStatus.Waiting && t.DueDate < today, ct);
         if (late > 0) list.Add(new("risks", $"{Many(late, "task is", "tasks are")} late", "See a new date, owner or split for each."));
         // Today isn't over yet, so it doesn't count as missing. Last week still counts until it is sent.
         foreach (var w in new[] { week.AddDays(-7), week })
@@ -222,7 +222,7 @@ public sealed partial class AiAssistant
         }
         if (me.Can(Perm.CreateTasks) && await db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null && !db.Tasks.Any(t => t.ProjectId == p.Id)).OrderByDescending(p => p.CreatedAt).Select(p => new { p.Id, p.Name }).FirstOrDefaultAsync(ct) is { } empty)
             list.Add(new("plan", $"{empty.Name} has no tasks", "Turn its goal into a first plan.", empty.Id));
-        if (list.Count < 3 && await facts.Live.AnyAsync(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done, ct)) list.Add(new("day", "Plan your day", "What to do first, and a standup update."));
+        if (list.Count < 3 && await facts.Live.AnyAsync(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled, ct)) list.Add(new("day", "Plan your day", "What to do first, and a standup update."));
         if (list.Count < 3) list.Add(new("notes", "Notes to tasks", "Paste meeting notes and get the tasks in them."));
         if (list.Count < 3) list.Add(new("ask", "Ask about the work", "Who has room? What changed this week?"));
         return [.. list.Take(3)];

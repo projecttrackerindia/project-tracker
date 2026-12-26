@@ -71,7 +71,7 @@ public static class EmailEndpoints
                 time = await db.TimeEntries.AnyAsync(e => e.MemberId == me.Id, ct),
                 manager,
                 projects = await db.Projects.AsNoTracking().Where(p => p.ArchivedAt == null && p.Members.Any(m => m.MemberId == me.Id)).OrderBy(p => p.Name).Take(6).Select(p => new { p.Id, p.Name, p.Color }).ToListAsync(ct),
-                tasks = await db.Tasks.CountAsync(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Project!.ArchivedAt == null, ct),
+                tasks = await db.Tasks.CountAsync(t => t.AssigneeMemberId == me.Id && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Project!.ArchivedAt == null, ct),
             });
         });
     }

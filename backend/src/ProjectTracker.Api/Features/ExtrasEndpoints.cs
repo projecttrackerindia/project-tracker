@@ -134,6 +134,7 @@ public static class ExtrasEndpoints
             if (!me.CanIn(project.LeadMemberId, Perm.CreateTasks)) return Perm.Denied(Perm.CreateTasks);
             if (!me.CanIn(project.LeadMemberId, Perm.EditTasks)) return Perm.Denied(Perm.EditTasks); // it fills other people's lists
             var mayAssign = me.CanIn(project.LeadMemberId, Perm.Assign);
+            var levels = WorkStyle.Priorities(me.Workspace!).GroupBy(p => p.Value, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => Enum.Parse<TaskPriority>(g.First().Key), StringComparer.OrdinalIgnoreCase);
             var byEmail = await db.Members.Where(m => m.Status != MemberStatus.Removed).Select(m => new { m.Id, m.User!.Email })
                 .ToDictionaryAsync(x => x.Email, x => x.Id, StringComparer.OrdinalIgnoreCase, ct);
             var lines = Csv.Parse(req.Csv ?? "").ToList();
@@ -165,7 +166,7 @@ public static class ExtrasEndpoints
                     else errors.Add($"Row {row}: couldn't read the date \"{dueText}\".");
                 }
                 decimal? est = decimal.TryParse(cells.ElementAtOrDefault(3), NumberStyles.Number, CultureInfo.InvariantCulture, out var h) && h is > 0 and <= 1000 ? h : null;
-                var pri = Enum.TryParse<TaskPriority>(cells.ElementAtOrDefault(4)?.Trim(), true, out var pr) && Enum.IsDefined(pr) ? pr : TaskPriority.Normal;
+                var pri = Enum.TryParse<TaskPriority>(cells.ElementAtOrDefault(4)?.Trim(), true, out var pr) && Enum.IsDefined(pr) ? pr : levels.GetValueOrDefault(cells.ElementAtOrDefault(4)?.Trim() ?? "", TaskPriority.Normal);
                 var item = new TaskItem
                 {
                     ProjectId = project.Id, Project = project, Number = project.NextTaskNumber++, Title = title, AssigneeMemberId = assignee,

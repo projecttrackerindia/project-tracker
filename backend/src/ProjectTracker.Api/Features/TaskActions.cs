@@ -9,7 +9,7 @@ namespace ProjectTracker.Api.Features;
 
 /// <summary>One change for many tasks. Exactly one thing at a time, so the answer can say what happened.</summary>
 public record BulkRequest(Guid[]? Ids, string? Status = null, string? Priority = null, Guid? AssigneeMemberId = null, bool ClearAssignee = false, DateOnly? DueDate = null, bool ClearDueDate = false,
-    Guid? ProjectId = null, Guid? AddLabelId = null, Guid? RemoveLabelId = null, bool Delete = false, bool Restore = false, bool FinishAnyway = false);
+    Guid? ProjectId = null, Guid? AddLabelId = null, Guid? RemoveLabelId = null, bool Delete = false, bool Restore = false, bool FinishAnyway = false, Guid? PhaseId = null, bool ClearPhase = false);
 public record BulkSkip(Guid Id, string Title, string Why, string? Code);
 public record BulkDto(IReadOnlyList<Guid> Changed, IReadOnlyList<BulkSkip> Skipped);
 public record MoveRequest(Guid ProjectId);
@@ -63,7 +63,9 @@ public static class TaskActions
             var ids = rows.Where(e => e.Field is "project" or "parent").SelectMany(e => new[] { e.Old, e.New }).Where(x => x.Length > 0).Select(Guid.Parse).Distinct().ToList();
             var names = ids.Count == 0 ? [] : await db.Projects.AsNoTracking().Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id.ToString(), p => p.Name, ct);
             if (ids.Count > 0) foreach (var x in await db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoDeleted).AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Title }).ToListAsync(ct)) names[x.Id.ToString()] = x.Title;
-            string Say(TaskEvent e, string v) => e.Field is "project" or "parent" && v.Length > 0 ? names.GetValueOrDefault(v, e.Field == "project" ? "another project" : "a task") : v;
+            var book = await WorkStyle.StatusesAsync(db, ct);
+            var phases = rows.Any(e => e.Field == "phase") ? await db.Set<ProjectPhase>().AsNoTracking().Where(p => p.ProjectId == t.ProjectId).ToDictionaryAsync(p => p.Id.ToString(), p => p.Name, ct) : [];
+            string Say(TaskEvent e, string v) => e.Field == "status" ? (Guid.TryParse(v, out _) ? book.Find(s => s.Key == v)?.Name ?? "a removed status" : v) : e.Field == "phase" ? v.Length > 0 ? phases.GetValueOrDefault(v, "a removed phase") : "" : e.Field is "project" or "parent" && v.Length > 0 ? names.GetValueOrDefault(v, e.Field == "project" ? "another project" : "a task") : v;
             return Results.Ok(new TaskHistoryDto([.. rows.Take(Page).Select(e => new TaskEventDto(e.Id, e.MemberId, e.Field, Say(e, e.Old), Say(e, e.New), e.At))], rows.Count > Page, t.CreatedByMemberId, t.CreatedAt));
         });
 
@@ -122,7 +124,7 @@ public static class TaskActions
         {
             var ids = (req.Ids ?? []).Distinct().ToList();
             if (ids.Count is 0 or > MaxBulk) return Refs.Invalid("ids", $"Choose between 1 and {MaxBulk} tasks.");
-            if (new[] { req.Status is not null, req.Priority is not null, req.AssigneeMemberId is not null, req.ClearAssignee, req.DueDate is not null, req.ClearDueDate, req.ProjectId is not null, req.AddLabelId is not null, req.RemoveLabelId is not null, req.Delete, req.Restore }.Count(x => x) != 1)
+            if (new[] { req.Status is not null, req.Priority is not null, req.AssigneeMemberId is not null, req.ClearAssignee, req.DueDate is not null, req.ClearDueDate, req.ProjectId is not null, req.AddLabelId is not null, req.RemoveLabelId is not null, req.Delete, req.Restore, req.PhaseId is not null, req.ClearPhase }.Count(x => x) != 1)
                 return Refs.Invalid("ids", "Choose one change at a time.");
             if (Choices.Wrong(req.Status, req.Priority) is { } odd) return odd.Result;
             var to = req.ProjectId is { } pid ? await db.Projects.FirstOrDefaultAsync(p => p.Id == pid && p.ArchivedAt == null, ct) : null;
@@ -132,7 +134,7 @@ public static class TaskActions
             var found = req.Restore ? db.Tasks.IgnoreQueryFilters(AppDbContext.AlsoDeleted).Where(t => t.DeletedAt != null) : db.Tasks;
             // Bigger tasks first: their sub-tasks go along with them.
             var tasks = await found.Include(t => t.Project).Where(t => ids.Contains(t.Id)).OrderBy(t => t.ParentTaskId != null).ThenBy(t => t.SortOrder).ToListAsync(ct);
-            var was = tasks.ToDictionary(t => t.Id, t => (t.Status, t.AssigneeMemberId));
+            var was = tasks.ToDictionary(t => t.Id, t => (t.Status, t.AssigneeMemberId, t.Priority));
             var names = req.AddLabelId is not null || req.RemoveLabelId is not null ? await db.Labels.ToDictionaryAsync(l => l.Id, l => l.Name, ct) : [];
             var (now, moved, changed, skipped) = (DateTimeOffset.UtcNow, new HashSet<Guid>(), new List<Guid>(), new List<BulkSkip>());
 
@@ -159,7 +161,7 @@ public static class TaskActions
                     return await TaskExtras.LabelAsync(db, t, on, req.AddLabelId is null ? [.. on.Where(x => x != label)] : [.. on.Union([label])], names, me, ct);
                 }
                 return await WorkEndpoints.ChangeAsync(t, new TaskRequest(null, null, null, req.Status, req.Priority, req.AssigneeMemberId, null, req.DueDate, null, null,
-                    ClearAssignee: req.ClearAssignee, ClearDueDate: req.ClearDueDate, FinishAnyway: req.FinishAnyway), me, db, ct);
+                    ClearAssignee: req.ClearAssignee, ClearDueDate: req.ClearDueDate, FinishAnyway: req.FinishAnyway, PhaseId: req.PhaseId, ClearPhase: req.ClearPhase), me, db, ct);
             }
 
             // One that waits for another in the same list gets a second try once that one is done.
@@ -182,6 +184,7 @@ public static class TaskActions
             // One notice a person, not one a task.
             foreach (var x in tasks.Where(t => t.AssigneeMemberId is { } a && a != me.Id && a != was[t.Id].AssigneeMemberId).GroupBy(t => t.AssigneeMemberId!.Value)) await WorkEndpoints.TellAssigneeAsync(x.Key, [.. x], me, db, notify, ct);
             foreach (var x in tasks.Where(t => t.Status == TaskStatus.Done && was[t.Id].Status != TaskStatus.Done).GroupBy(t => t.CreatedByMemberId)) await WorkEndpoints.TellDoneAsync(x.Key, [.. x], me, db, notify, ct);
+            foreach (var x in tasks.Where(t => t.Priority == TaskPriority.Urgent && was[t.Id].Priority != TaskPriority.Urgent)) await WorkEndpoints.TellUrgentAsync(x, me, notify, ct);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.SaveChangesAsync(ct);
             if (to is not null) await MoveHoursAsync(db, moved, to.Id, ct);
@@ -201,7 +204,7 @@ public static class TaskActions
             async Task<IResult?> CopyAsync(TaskItem from, string title, Guid? parent)
             {
                 Guid? who = from.AssigneeMemberId is { } a && here.Contains(a) && (a == me.Id || mayGive) ? a : null;
-                var req = new TaskRequest(from.ProjectId, title, from.Description, null, from.Priority.ToString(), who, from.StartDate, from.DueDate, from.EstimateHours, null);
+                var req = new TaskRequest(from.ProjectId, title, from.Description, null, from.Priority.ToString(), who, from.StartDate, from.DueDate, from.EstimateHours, null, PhaseId: from.PhaseId);
                 var (copy, bad) = await WorkEndpoints.AddTaskAsync(req, me, db, ct);
                 if (copy is null && who is not null) (copy, bad) = await WorkEndpoints.AddTaskAsync(req with { AssigneeMemberId = null }, me, db, ct); // no longer let into this project
                 if (copy is null) return bad;

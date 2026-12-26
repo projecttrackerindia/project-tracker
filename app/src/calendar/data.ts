@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { get } from '../api'
-import { addDays, firstName, iso, LEAVE_LABEL, parseDate, STATUS_LABEL, useAuth, useData, useDirectory } from '../lib'
+import { addDays, firstName, iso, LEAVE_LABEL, parseDate, useAuth, useData, useDirectory } from '../lib'
 import type { Holiday, Leave, Office, Project, Task } from '../types'
+import { closed, statusName } from '../work'
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -81,8 +82,8 @@ export const isLong = (t: Task) => !!t.startDate && !!t.dueDate && daysBetween(t
 export function taskEvent(t: Task, spans: boolean, who?: string): Ev | null {
   if (!t.dueDate) return null
   const start = spans && t.startDate && t.startDate < t.dueDate ? t.startDate : t.dueDate
-  return { id: t.id, kind: 'task', start, end: t.dueDate, title: t.title, color: t.projectColor, task: t, done: t.status === 'Done', late: t.isLate, canMove: t.canEdit,
-    says: `${t.title}, ${t.projectName}, ${t.isLate ? 'late' : STATUS_LABEL[t.status].toLowerCase()}${who ? `, ${who}` : ''}` }
+  return { id: t.id, kind: 'task', start, end: t.dueDate, title: t.title, color: t.projectColor, task: t, done: closed(t), late: t.isLate, canMove: t.canEdit,
+    says: `${t.title}, ${t.projectName}, ${t.isLate ? 'late' : statusName(t).toLowerCase()}${who ? `, ${who}` : ''}` }
 }
 /** The events of one task: a bar or a day, or for long work its start and its due day. */
 export function taskEvents(t: Task, spans: boolean, who?: string): Ev[] {
@@ -90,7 +91,7 @@ export function taskEvents(t: Task, spans: boolean, who?: string): Ev[] {
   if (!due) return []
   if (!spans || !isLong(t)) return [due]
   const start: Ev = { ...due, id: `${t.id}:start`, start: t.startDate!, end: t.startDate!, late: false, canMove: false, part: 'start', says: `${t.title}, ${t.projectName}, starts${who ? `, ${who}` : ''}` }
-  return t.status === 'Done' ? [due] : [start, { ...due, part: 'due' }]
+  return closed(t) ? [due] : [start, { ...due, part: 'due' }]
 }
 /** Titles that more than one project uses ("Project stages") say little: there the project comes first. */
 export function named(events: Ev[]): Ev[] {

@@ -51,10 +51,10 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
         var rows = await q.AsNoTracking().Select(t => new { t, Project = t.Project!.Name, t.Project.Key }).ToListAsync(ct);
         var ids = rows.Select(r => r.t.Id).ToList();
         var waits = (await db.TaskDependencies.AsNoTracking().Where(d => ids.Contains(d.TaskId))
-            .Join(db.Tasks.Where(x => x.Status != TaskStatus.Done), d => d.DependsOnTaskId, x => x.Id, (d, x) => new { d.TaskId, Key = x.Project!.Key + "-" + x.Number }).ToListAsync(ct)).ToLookup(x => x.TaskId, x => x.Key);
+            .Join(db.Tasks.Where(x => x.Status != TaskStatus.Done && x.Status != TaskStatus.Cancelled), d => d.DependsOnTaskId, x => x.Id, (d, x) => new { d.TaskId, Key = x.Project!.Key + "-" + x.Number }).ToListAsync(ct)).ToLookup(x => x.TaskId, x => x.Key);
         return [.. rows.Select(r => new TaskFact($"{r.Key}-{r.t.Number}", r.t.Title, r.Project, r.t.Status.ToString(), r.t.Priority.ToString(),
             r.t.AssigneeMemberId is { } a ? names.GetValueOrDefault(a) : null, r.t.StartDate, r.t.DueDate,
-            r.t.Status != TaskStatus.Done && r.t.DueDate < today ? today.DayNumber - r.t.DueDate!.Value.DayNumber : null, r.t.EstimateHours,
+            r.t.Status != TaskStatus.Done && r.t.Status != TaskStatus.Cancelled && r.t.Status != TaskStatus.Waiting && r.t.DueDate < today ? today.DayNumber - r.t.DueDate!.Value.DayNumber : null, r.t.EstimateHours,
             waits[r.t.Id].Any() ? [.. waits[r.t.Id]] : null, r.t.CompletedAt is { } c ? WorkCalendar.LocalDate(ws, c) : null))];
     }
 
@@ -107,7 +107,7 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
     public static JsonArray Tools() => new(
         Tool("find_tasks", "Lists tasks with owner, status, due date, days late and which unfinished tasks they wait for. Use filters; leave out the ones you don't need. Most urgent first, 40 at most.",
             ("project", "string", "Project key or part of its name"), ("person", "string", "Part of the owner's name, 'me' for the person asking, or 'nobody' for tasks without an owner"),
-            ("status", "string", "ToDo, InProgress, InReview, Done or Open (everything not done). Open unless given"), ("late", "boolean", "Only tasks past their due date. The answer then also has the projects past their finish date"),
+            ("status", "string", "ToDo, InProgress, InReview, Waiting (for someone else), Done, Cancelled or Open (everything not done or cancelled). Open unless given"), ("late", "boolean", "Only tasks past their due date. The answer then also has the projects past their finish date"),
             ("waiting", "boolean", "Only tasks that wait for another unfinished task"), ("due_before", "string", "Due on or before this date, yyyy-mm-dd"), ("words", "string", "Words in the title")),
         Tool("get_task", "One task in full: description, checklist, comments, what it waits for and what waits for it.", ("key", "string", "The task key, such as MA-12")),
         Tool("list_projects", "Every running project with its goal, lead, dates, open and done tasks, health and days late. A project can be late while none of its tasks are."),
@@ -134,10 +134,10 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
             case "find_tasks":
             {
                 var q = InProject(Live);
-                q = Enum.TryParse<TaskStatus>(S("status"), true, out var st) ? q.Where(t => t.Status == st) : q.Where(t => t.Status != TaskStatus.Done);
-                if (B("late")) q = q.Where(t => t.Status != TaskStatus.Done && t.DueDate < today);
+                q = Enum.TryParse<TaskStatus>(S("status"), true, out var st) ? q.Where(t => t.Status == st) : q.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled);
+                if (B("late")) q = q.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Status != TaskStatus.Waiting && t.DueDate < today);
                 if (D("due_before") is { } by) q = q.Where(t => t.DueDate <= by);
-                if (B("waiting")) q = q.Where(t => db.TaskDependencies.Any(d => d.TaskId == t.Id && db.Tasks.Any(x => x.Id == d.DependsOnTaskId && x.Status != TaskStatus.Done)));
+                if (B("waiting")) q = q.Where(t => db.TaskDependencies.Any(d => d.TaskId == t.Id && db.Tasks.Any(x => x.Id == d.DependsOnTaskId && x.Status != TaskStatus.Done && x.Status != TaskStatus.Cancelled)));
                 if (S("words") is { Length: > 0 } w) { var like = Like(w); q = q.Where(t => EF.Functions.ILike(t.Title, like)); }
                 if (S("person") is { Length: > 0 } who)
                 {
@@ -178,7 +178,7 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
                     since,
                     added = await TasksAsync(q.Where(t => t.CreatedAt >= from).OrderByDescending(t => t.CreatedAt).Take(20), ct),
                     finished = await TasksAsync(q.Where(t => t.CompletedAt >= from).OrderByDescending(t => t.CompletedAt).Take(20), ct),
-                    edited = await TasksAsync(q.Where(t => t.UpdatedAt >= from && t.CreatedAt < from && t.Status != TaskStatus.Done).OrderByDescending(t => t.UpdatedAt).Take(20), ct),
+                    edited = await TasksAsync(q.Where(t => t.UpdatedAt >= from && t.CreatedAt < from && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled).OrderByDescending(t => t.UpdatedAt).Take(20), ct),
                 };
                 break;
             }
@@ -196,7 +196,7 @@ public sealed partial class AiFacts(AppDbContext db, CurrentMember me, HoursCalc
         var all = await PeopleAsync(ct);
         var active = all.Where(m => m.Status == MemberStatus.Active).Take(80).ToList();
         var logged = await hours.WeekAsync(ws, [.. active.Where(m => HoursPrivacy.CanSee(ws, me.Member!, m, all))], week, ct);
-        var open = await Live.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.AssigneeMemberId != null).Select(t => new { Who = t.AssigneeMemberId!.Value, t.DueDate, t.EstimateHours }).ToListAsync(ct);
+        var open = await Live.AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.AssigneeMemberId != null).Select(t => new { Who = t.AssigneeMemberId!.Value, t.DueDate, t.EstimateHours }).ToListAsync(ct);
         var away = await db.LeaveRequests.AsNoTracking().Where(l => l.Status == LeaveStatus.Approved && l.Type != LeaveType.WorkFromHome && l.StartDate <= end && l.EndDate >= week)
             .Select(l => new { l.MemberId, l.StartDate, l.EndDate }).ToListAsync(ct);
         return new

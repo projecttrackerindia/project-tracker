@@ -10,8 +10,9 @@ public interface ITenantOwned
 public enum MemberRole { Guest = -1, Member = 0, Lead = 1, Admin = 2, Owner = 3 }
 public enum MemberStatus { Invited = 0, Active = 1, Removed = 2 }
 public enum HoursVisibility { AdminsOnly = 0, ManagersSeeTeam = 1, Everyone = 2 }
-public enum TaskStatus { ToDo = 0, InProgress = 1, InReview = 2, Done = 3 }
-public enum TaskPriority { Low = 0, Normal = 1, High = 2 }
+/// <summary>What a status means to the app. People see their own names for them (WorkStatus). Waiting: held up by someone else, never late. Cancelled: closed, and not counted as done.</summary>
+public enum TaskStatus { ToDo = 0, InProgress = 1, InReview = 2, Done = 3, Waiting = 4, Cancelled = 5 }
+public enum TaskPriority { Low = 0, Normal = 1, High = 2, Urgent = 3 }
 public enum TimeSource { Timer = 0, Manual = 1 }
 public enum TimesheetStatus { Draft = 0, Submitted = 1, Approved = 2, Returned = 3 }
 public enum LeaveType { Leave = 0, Sick = 1, HalfDay = 2, WorkFromHome = 3 }
@@ -38,6 +39,8 @@ public class User
 
 public class Workspace
 {
+    /// <summary>Own names for Urgent, High, Normal and Low, one a line. Empty: those words.</summary>
+    public string PriorityNames { get; set; } = "";
     public Guid Id { get; set; } = Guid.NewGuid();
     public required string Name { get; set; }
     public string TimeZone { get; set; } = "Asia/Kolkata";
@@ -166,6 +169,8 @@ public class Project : ITenantOwned
     public DateOnly? EndDate { get; set; }
     public decimal? HoursBudget { get; set; }
     public ProjectVisibility Visibility { get; set; }
+    /// <summary>Keys of statuses this project has no column for.</summary>
+    public string[] HiddenStatuses { get; set; } = [];
     public int NextTaskNumber { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -189,6 +194,9 @@ public class TaskItem : ITenantOwned
     public required string Title { get; set; }
     public string Description { get; set; } = "";
     public TaskStatus Status { get; set; } = TaskStatus.ToDo;
+    /// <summary>One of the workspace's own statuses in that group. Null: the group's base status. Setting only Status clears it (AppDbContext).</summary>
+    public Guid? StatusId { get; set; }
+    public Guid? PhaseId { get; set; }
     public TaskPriority Priority { get; set; } = TaskPriority.Normal;
     public Guid? AssigneeMemberId { get; set; }
     public Guid CreatedByMemberId { get; set; }

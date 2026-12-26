@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using ProjectTracker.Api.Data;
 using ProjectTracker.Api.Domain;
+using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
 
 namespace ProjectTracker.Api.Services;
 
@@ -12,12 +13,12 @@ namespace ProjectTracker.Api.Services;
 public static class TaskHistory
 {
     private static readonly string[] Fields = [nameof(TaskItem.Title), nameof(TaskItem.Description), nameof(TaskItem.Status), nameof(TaskItem.Priority), nameof(TaskItem.AssigneeMemberId),
-        nameof(TaskItem.StartDate), nameof(TaskItem.DueDate), nameof(TaskItem.EstimateHours), nameof(TaskItem.ProjectId), nameof(TaskItem.ParentTaskId), nameof(TaskItem.RepeatId), nameof(TaskItem.DeletedAt)];
+        nameof(TaskItem.StartDate), nameof(TaskItem.DueDate), nameof(TaskItem.EstimateHours), nameof(TaskItem.ProjectId), nameof(TaskItem.ParentTaskId), nameof(TaskItem.PhaseId), nameof(TaskItem.RepeatId), nameof(TaskItem.DeletedAt)];
 
     /// <summary>The name a field has in the history, e.g. "assignee" or "dueDate".</summary>
     private static string Name(string field) => field switch
     {
-        nameof(TaskItem.AssigneeMemberId) => "assignee", nameof(TaskItem.ProjectId) => "project", nameof(TaskItem.ParentTaskId) => "parent", nameof(TaskItem.RepeatId) => "repeat",
+        nameof(TaskItem.AssigneeMemberId) => "assignee", nameof(TaskItem.ProjectId) => "project", nameof(TaskItem.ParentTaskId) => "parent", nameof(TaskItem.RepeatId) => "repeat", nameof(TaskItem.PhaseId) => "phase",
         nameof(TaskItem.EstimateHours) => "estimate", nameof(TaskItem.DeletedAt) => "deleted", _ => char.ToLowerInvariant(field[0]) + field[1..],
     };
 
@@ -26,6 +27,13 @@ public static class TaskHistory
         foreach (var f in Fields)
         {
             var p = entry.Property(f);
+            if (f == nameof(TaskItem.Status))
+            {
+                string Key(TaskStatus s, Guid? id) => id?.ToString() ?? s.ToString();
+                var (old, now) = (Key(entry.Property(t => t.Status).OriginalValue, entry.Property(t => t.StatusId).OriginalValue), Key(entry.Entity.Status, entry.Entity.StatusId));
+                if (old != now) yield return new TaskEvent { WorkspaceId = entry.Entity.WorkspaceId, TaskId = entry.Entity.Id, MemberId = who, Field = "status", Old = old, New = now };
+                continue;
+            }
             if (Equals(p.OriginalValue, p.CurrentValue)) continue;
             // The words of a description aren't copied, and when it was deleted is the event itself.
             var quiet = f is nameof(TaskItem.Description) or nameof(TaskItem.DeletedAt) or nameof(TaskItem.RepeatId);

@@ -14,7 +14,7 @@ public sealed record HandedOver(int Tasks, int Projects, int LeftOpen);
 /// <summary>Someone leaves the workspace: nothing that is still open stays with them.</summary>
 public sealed class Leaving(AppDbContext db, ApprovalRouter router, TimeProvider clock)
 {
-    private IQueryable<TaskItem> Open(Guid who) => db.Tasks.Where(t => t.AssigneeMemberId == who && t.Status != TaskStatus.Done);
+    private IQueryable<TaskItem> Open(Guid who) => db.Tasks.Where(t => t.AssigneeMemberId == who && t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled);
 
     /// <summary>What removing this person would move. Changes nothing.</summary>
     public async Task<Handover> LookAsync(Member m, CancellationToken ct)

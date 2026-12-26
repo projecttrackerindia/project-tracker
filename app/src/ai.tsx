@@ -1,8 +1,9 @@
+import { groupName, priorityOptions } from './work'
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api, ApiError, patch, post } from './api'
 import { Checkbox, DatePicker, NumberField, Select } from './controls'
-import { can, changed, STATUS_LABEL, todayIso, useAction, useAuth, useData, useToast } from './lib'
+import { can, changed, todayIso, useAction, useAuth, useData, useToast } from './lib'
 import { useMemberOptions } from './popups'
 import type { AiStatus, Project, Task, TaskDraft, TaskDrafts, TaskLink, WeekLine, WeekSummary } from './types'
 import { Field, Icon, Modal, Section } from './ui'
@@ -65,7 +66,7 @@ export function Linked({ text, tasks }: { text: string; tasks: TaskLink[] }) {
 }
 export function TaskLinks({ tasks }: { tasks: TaskLink[] }) {
   if (!tasks.length) return null
-  return <div className="ai-links">{tasks.map(t => <Link key={t.id} to={`/tasks/${t.id}`} className="chip"><span className="small muted">{t.key}</span> {t.title} <span className="small muted">· {STATUS_LABEL[t.status]}</span></Link>)}</div>
+  return <div className="ai-links">{tasks.map(t => <Link key={t.id} to={`/tasks/${t.id}`} className="chip"><span className="small muted">{t.key}</span> {t.title} <span className="small muted">· {groupName(t.status)}</span></Link>)}</div>
 }
 
 /** Said wherever the assistant is used, in the same words. */
@@ -76,7 +77,6 @@ export function AiNote() {
 }
 
 /* ---------------- Preview: check, change, then create ---------------- */
-const PRIORITIES = ['Low', 'Normal', 'High'].map(x => ({ value: x, label: x }))
 type Row = TaskDraft & { keep: boolean }
 export function DraftPreview({ drafts, project, onCreated }: { drafts: TaskDrafts; project: Project; onCreated: (n: number) => void }) {
   const people = useMemberOptions('No one yet')
@@ -109,7 +109,7 @@ export function DraftPreview({ drafts, project, onCreated }: { drafts: TaskDraft
           <Field label="Start">{id => <DatePicker id={id} value={r.startDate ?? ''} placeholder="No date" onChange={v => up(i, { startDate: v || null })} />}</Field>
           <Field label="Due" error={late ? 'This is before the start.' : undefined}>{id => <DatePicker id={id} value={r.dueDate ?? ''} placeholder="No date" min={todayIso()} from={r.startDate ?? undefined} onChange={v => up(i, { dueDate: v || null })} />}</Field>
           <Field label="Hours">{id => <NumberField id={id} min={0} max={1000} step={0.5} placeholder="0" value={r.estimateHours?.toString() ?? ''} onChange={v => up(i, { estimateHours: v ? Number(v) : null })} />}</Field>
-          <Field label="Priority">{id => <Select id={id} value={r.priority} onChange={v => up(i, { priority: v as Row['priority'] })} options={PRIORITIES} />}</Field>
+          <Field label="Priority">{id => <Select id={id} value={r.priority} onChange={v => up(i, { priority: v as Row['priority'] })} options={priorityOptions()} />}</Field>
         </div>
         {waits.length > 0 && <div className="draft-waits"><span className="muted">Waits for</span>
           {waits.map(a => <button key={a} type="button" className="chip small" aria-label={`Don't wait for ${rows[a].title}`} onClick={() => up(i, { after: r.after.filter(x => x !== a) })}>{a + 1}. {rows[a].title}<Icon name="x" size={14} /></button>)}</div>}

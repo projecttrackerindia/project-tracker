@@ -161,7 +161,7 @@ public sealed class MailGroups(AppDbContext db, EmailLinks links)
         Mail? mail;
         if (topic == EmailTopic.Tasks)
         {
-            tasks = [.. tasks.Where(t => t.AssigneeMemberId == memberId && t.Status != Domain.TaskStatus.Done).OrderBy(t => ids.IndexOf(t.Id))];
+            tasks = [.. tasks.Where(t => t.AssigneeMemberId == memberId && t.Status != Domain.TaskStatus.Done && t.Status != Domain.TaskStatus.Cancelled).OrderBy(t => ids.IndexOf(t.Id))];
             var by = items.Where(i => tasks.Any(t => t.Id == i.TaskId)).Select(i => i.By).Distinct().ToList();
             mail = tasks.Count == 0 ? null : TaskMail(tasks, by, links.App);
         }

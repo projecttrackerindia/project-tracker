@@ -128,9 +128,11 @@ public static class TaskExtras
                 var tasks = await WorkEndpoints.ToDtosAsync(db, me, TaskLists.InOrder(TaskLists.Filter(db, me, f, today)).Take(MaxRows), today, ct);
                 var people = await Viewer.NamesAsync(db, me, ct);
                 var labels = await db.Labels.AsNoTracking().ToDictionaryAsync(l => l.Id, l => l.Name, ct);
+                var states = (await WorkStyle.StatusesAsync(db, ct)).ToDictionary(s => s.Key, s => s.Name);
+                var levels = WorkStyle.Priorities(me.Workspace!);
                 var hours = me.Can(Perm.Export);
                 string[] head = ["Key", "Title", "Project", "Status", "Priority", "Person", "Start", "Due", "Estimate (hours)", .. hours ? ["Logged (hours)"] : Array.Empty<string>(), "Labels", "Part of", "Steps", "Finished", "Details"];
-                var rows = tasks.Select(t => (object?[])[t.Key, t.Title, t.ProjectName, t.Status switch { "ToDo" => "To do", "InProgress" => "In progress", "InReview" => "In review", var s => s }, t.Priority,
+                var rows = tasks.Select(t => (object?[])[t.Key, t.Title, t.ProjectName, states.GetValueOrDefault(t.StatusKey, t.Status), levels[t.Priority],
                     t.AssigneeMemberId is { } a ? people.GetValueOrDefault(a) : null, t.StartDate, t.DueDate, t.EstimateHours, .. hours ? [t.LoggedHours] : Array.Empty<object?>(),
                     string.Join(", ", t.Labels.Select(l => labels.GetValueOrDefault(l)).Where(l => l is not null).Order()), t.ParentTitle, t.ChecklistTotal > 0 ? $"{t.ChecklistDone} of {t.ChecklistTotal}" : null,
                     t.CompletedAt is { } done ? WorkCalendar.LocalDate(me.Workspace!, done) : null, t.Description]).ToList();

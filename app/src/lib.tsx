@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ApiError, get, onSignedOut, post, setToken, tryRestoreSession } from './api'
 import { useRememberedFestival } from './daily'
 import { forgetPerson } from './leftovers'
+import { setWork } from './work'
 import type { Invitation, Me, Member, Session, Theme, WorkspaceChoice } from './types'
 
 /* ---------------- Session ---------------- */
@@ -23,9 +24,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false)
   const [invitations, setInvitations] = useState<Invitation[]>([])
 
-  const signedIn = useCallback((s: Session) => { forget(); setToken(s.accessToken); setZone(s.me.timeZone); setMe(s.me); setWorkspaces(s.workspaces); setInvitations(s.invitations ?? []) }, [])
+  const signedIn = useCallback((s: Session) => { forget(); setToken(s.accessToken); setZone(s.me.timeZone); setWork(s.me.work); setMe(s.me); setWorkspaces(s.workspaces); setInvitations(s.invitations ?? []) }, [])
   const reloadMe = useCallback(async () => {
-    const m = await get<Me>('/me'); setZone(m.timeZone); setMe(m)
+    const m = await get<Me>('/me'); setZone(m.timeZone); setWork(m.work); setMe(m)
   }, [])
 
   useEffect(() => {
@@ -212,6 +213,8 @@ export function ago(ts: string | null | undefined) {
 }
 export function dueLabel(t: { dueDate: string | null; isLate: boolean; daysLate: number; status: string }) {
   if (t.status === 'Done') return { text: 'Done', tone: 'mint' }
+  if (t.status === 'Cancelled') return { text: 'Cancelled', tone: 'sand' }
+  if (t.status === 'Waiting' && t.dueDate) return { text: 'Paused', tone: 'sand' }
   if (!t.dueDate) return { text: 'No due date', tone: 'sand' }
   if (t.isLate) return { text: t.daysLate === 1 ? '1 day late' : `${t.daysLate} days late`, tone: 'coral' }
   const days = Math.round((parseDate(t.dueDate).getTime() - parseDate(todayIso()).getTime()) / 86400000)
@@ -220,7 +223,6 @@ export function dueLabel(t: { dueDate: string | null; isLate: boolean; daysLate:
   if (days <= 6) return { text: `Due ${shortDay(t.dueDate)}`, tone: 'yellow' }
   return { text: `Due ${fmtDate(t.dueDate)}`, tone: 'sand' }
 }
-export const STATUS_LABEL: Record<string, string> = { ToDo: 'To do', InProgress: 'In progress', InReview: 'In review', Done: 'Done' }
 export const LEAVE_LABEL: Record<string, string> = { Leave: 'Leave', Sick: 'Sick leave', HalfDay: 'Half day', WorkFromHome: 'Work from home' }
 /** Paise as rupees: whole rupees stay whole. */
 export const inr = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })

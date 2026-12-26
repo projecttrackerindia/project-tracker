@@ -8,7 +8,7 @@ using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
 namespace ProjectTracker.Api.Features;
 
 /// <summary>What a list of tasks can be narrowed down by. The same for the list, the board and the calendar.</summary>
-public record TaskFilter(Guid? ProjectId, Guid? AssigneeId, bool? Mine, string? Status, bool? Overdue, bool? DueThisWeek, bool? Open, string? Q, DateOnly? From, DateOnly? To, Guid? ParentId = null, Guid? Label = null);
+public record TaskFilter(Guid? ProjectId, Guid? AssigneeId, bool? Mine, string? Status, bool? Overdue, bool? DueThisWeek, bool? Open, string? Q, DateOnly? From, DateOnly? To, Guid? ParentId = null, Guid? Label = null, string? Priority = null, string? Phase = null);
 /// <summary>One heading of the list or column of the board: how many there are, and the first of them. Name and Color only for people and projects.</summary>
 public record TaskGroupDto(string Key, string? Name, string? Color, int Count, IReadOnlyList<TaskDto> Items);
 public record TaskGroupsDto(int Total, int Open, int Late, IReadOnlyList<TaskGroupDto> Groups);
@@ -47,13 +47,15 @@ public static class TaskLists
         if (f.Label is { } label) q = q.Where(t => db.TaskLabels.Any(l => l.TaskId == t.Id && l.LabelId == label));
         if (f.Mine == true) q = q.Where(t => t.AssigneeMemberId == me.Id);
         else if (f.AssigneeId is { } aid) q = q.Where(t => t.AssigneeMemberId == aid);
-        if (Enum.TryParse<TaskStatus>(f.Status, out var st)) q = q.Where(t => t.Status == st);
-        if (f.Open == true) q = q.Where(t => t.Status != TaskStatus.Done);
-        if (f.Overdue == true) q = q.Where(t => t.Status != TaskStatus.Done && t.DueDate < today);
+        if (f.Status is { Length: > 0 } key) q = WithStatus(q, key);
+        if (Enum.TryParse<TaskPriority>(f.Priority, out var pr)) q = q.Where(t => t.Priority == pr);
+        if (f.Phase is { Length: > 0 } phase) q = WithPhase(q, phase);
+        if (f.Open == true) q = q.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled);
+        if (f.Overdue == true) q = q.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Status != TaskStatus.Waiting && t.DueDate < today);
         if (f.DueThisWeek == true)
         {
             var end = WorkCalendar.WeekStart(today).AddDays(6);
-            q = q.Where(t => t.Status != TaskStatus.Done && t.DueDate >= today && t.DueDate <= end);
+            q = q.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.DueDate >= today && t.DueDate <= end);
         }
         // A task is on every day from its start to its due date.
         if (f.From is { } from) q = q.Where(t => t.DueDate >= from);
@@ -61,12 +63,17 @@ public static class TaskLists
         return Search(q, f.Q);
     }
 
+    /// <summary>One status by its key: the group's name for its base status, an id for the others.</summary>
+    private static IQueryable<TaskItem> WithStatus(IQueryable<TaskItem> q, string key) => Guid.TryParse(key, out var id) ? q.Where(t => t.StatusId == id)
+        : Enum.TryParse<TaskStatus>(key, out var st) ? q.Where(t => t.Status == st && t.StatusId == null) : q.Where(t => false);
+    private static IQueryable<TaskItem> WithPhase(IQueryable<TaskItem> q, string key) => key == "none" ? q.Where(t => t.PhaseId == null) : Guid.TryParse(key, out var id) ? q.Where(t => t.PhaseId == id) : q.Where(t => false);
+
     /// <summary>Open work by due date with undated last, then finished work with the newest on top.</summary>
     public static IOrderedQueryable<TaskItem> InOrder(IQueryable<TaskItem> q) =>
-        q.OrderBy(t => t.Status == TaskStatus.Done).ThenBy(t => t.Status == TaskStatus.Done ? null : t.DueDate)
+        q.OrderBy(t => t.Status == TaskStatus.Done || t.Status == TaskStatus.Cancelled).ThenBy(t => t.Status == TaskStatus.Done || t.Status == TaskStatus.Cancelled ? null : t.DueDate)
             .ThenByDescending(t => t.CompletedAt).ThenBy(t => t.SortOrder).ThenBy(t => t.Id);
 
-    private static readonly string[] Due = ["late", "today", "week", "later", "undated", "Done"];
+    private static readonly string[] Due = ["late", "today", "week", "later", "undated", "waiting", "Done"];
     private static IQueryable<TaskItem> InGroup(IQueryable<TaskItem> q, string by, string key, DateOnly today)
     {
         var week = today.AddDays(7);
@@ -74,14 +81,16 @@ public static class TaskLists
         if (by is "project") return Guid.TryParse(key, out var p) ? q.Where(t => t.ProjectId == p) : q.Where(t => false);
         if (by is "due" && key != "Done")
         {
-            q = q.Where(t => t.Status != TaskStatus.Done);
+            q = key == "waiting" ? q.Where(t => t.Status == TaskStatus.Waiting) : q.Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Status != TaskStatus.Waiting);
+            if (key == "waiting") return q;
             return key switch
             {
                 "late" => q.Where(t => t.DueDate < today), "today" => q.Where(t => t.DueDate == today), "week" => q.Where(t => t.DueDate > today && t.DueDate <= week),
                 "later" => q.Where(t => t.DueDate > week), _ => q.Where(t => t.DueDate == null),
             };
         }
-        return Enum.TryParse<TaskStatus>(key, out var st) ? q.Where(t => t.Status == st) : q.Where(t => false);
+        if (by is "due") return q.Where(t => t.Status == TaskStatus.Done || t.Status == TaskStatus.Cancelled);
+        return by is "phase" ? WithPhase(q, key) : WithStatus(q, key);
     }
 
     private static async Task<List<(string Key, string? Name, string? Color, int Count)>> CountAsync(AppDbContext db, CurrentMember me, IQueryable<TaskItem> q, string by, DateOnly today, CancellationToken ct)
@@ -106,12 +115,22 @@ public static class TaskLists
         if (by == "due")
         {
             var week = today.AddDays(7);
-            var counts = await q.GroupBy(t => t.Status == TaskStatus.Done ? 5 : t.DueDate == null ? 4 : t.DueDate < today ? 0 : t.DueDate == today ? 1 : t.DueDate <= week ? 2 : 3)
+            var counts = await q.GroupBy(t => t.Status == TaskStatus.Done || t.Status == TaskStatus.Cancelled ? 6 : t.Status == TaskStatus.Waiting ? 5 : t.DueDate == null ? 4 : t.DueDate < today ? 0 : t.DueDate == today ? 1 : t.DueDate <= week ? 2 : 3)
                 .Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
             return [.. counts.OrderBy(c => c.Key).Select(c => (Due[c.Key], (string?)null, (string?)null, c.Count))];
         }
-        var states = await q.GroupBy(t => t.Status).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
-        return [.. states.OrderBy(c => c.Key).Select(c => (c.Key.ToString(), (string?)null, (string?)null, c.Count))];
+        if (by == "phase")
+        {
+            var counts = await q.GroupBy(t => t.PhaseId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
+            var ids = counts.Where(c => c.Key != null).Select(c => c.Key!.Value).ToList();
+            var phases = await db.Set<ProjectPhase>().AsNoTracking().Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+            return [.. counts.OrderBy(c => c.Key is { } id ? phases[id].SortOrder : int.MaxValue).Select(c => (c.Key?.ToString() ?? "none", c.Key is { } id ? phases[id].Name : "No phase", (string?)null, c.Count))];
+        }
+        var states = await q.GroupBy(t => new { t.Status, t.StatusId }).Select(g => new { g.Key.Status, g.Key.StatusId, Count = g.Count() }).ToListAsync(ct);
+        var book = await WorkStyle.StatusesAsync(db, ct);
+        // Named here as well, so a page opened before a status was added still says what it is.
+        return [.. states.Select(c => (Key: c.StatusId?.ToString() ?? c.Status.ToString(), c.Count, c.Status)).Select(c => (c.Key, c.Count, At: book.FindIndex(s => s.Key == c.Key)))
+            .OrderBy(c => c.At < 0 ? 99 : c.At).Select(c => (c.Key, c.At < 0 ? null : book[c.At].Name, c.At < 0 ? null : book[c.At].Color, c.Count))];
     }
 
     /// <summary>"ToDo:100,Done:50" as sizes by group key.</summary>
@@ -125,7 +144,8 @@ public static class TaskLists
         {
             var today = await WorkEndpoints.TodayAsync(db, me, clock, ct);
             var q = Filter(db, me, f, today).AsNoTracking();
-            var how = by is "person" or "project" or "due" && board != true ? by : "status";
+            var how = by is "phase" && f.ProjectId is not null || by is "person" or "project" or "due" && board != true ? by! : "status";
+            var closed = (await WorkStyle.StatusesAsync(db, ct)).Where(s => s.Group is TaskStatus.Done or TaskStatus.Cancelled).Select(s => s.Key).ToHashSet();
             var groups = await CountAsync(db, me, q, how, today, ct);
             var size = Math.Clamp(each ?? (how is "status" or "due" ? 50 : 25), 1, 100);
             var asked = Sizes(sizes);
@@ -134,7 +154,7 @@ public static class TaskLists
             foreach (var (key, _, _, count) in groups)
             {
                 // Finished work starts folded, and so does everything after the first screens of a long list.
-                var folded = board != true && (sent >= 200 || ids.Count >= 20 || how is "status" or "due" && key == "Done" && count > 5 && groups.Count > 1);
+                var folded = board != true && (sent >= 200 || ids.Count >= 20 || how is "status" or "due" && closed.Contains(key) && count > 5 && groups.Count > 1);
                 if (!asked.TryGetValue(key, out var n)) { if (folded) continue; n = size; }
                 var rows = InGroup(q, how, key, today);
                 ids[key] = await (board == true ? rows.OrderBy(t => t.SortOrder).ThenBy(t => t.Id) : InOrder(rows)).Select(t => t.Id).Take(n).ToListAsync(ct);
@@ -142,8 +162,8 @@ public static class TaskLists
             }
             var all = ids.Values.SelectMany(x => x).ToList();
             var tasks = (await WorkEndpoints.ToDtosAsync(db, me, db.Tasks.Where(t => all.Contains(t.Id)), today, ct, brief: true)).ToDictionary(t => t.Id);
-            var open = await q.CountAsync(t => t.Status != TaskStatus.Done, ct);
-            var late = await q.CountAsync(t => t.Status != TaskStatus.Done && t.DueDate < today, ct);
+            var open = await q.CountAsync(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled, ct);
+            var late = await q.CountAsync(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled && t.Status != TaskStatus.Waiting && t.DueDate < today, ct);
             return Results.Ok(new TaskGroupsDto(groups.Sum(x => x.Count), open, late,
                 [.. groups.Select(x => new TaskGroupDto(x.Key, x.Name, x.Color, x.Count, ids.TryGetValue(x.Key, out var list) ? [.. list.Where(tasks.ContainsKey).Select(id => tasks[id])] : []))]));
         });
@@ -162,13 +182,13 @@ public static class TaskLists
                 ids = [];
                 foreach (var day in rows.GroupBy(r => r.Due))
                 {
-                    var list = day.OrderBy(r => r.Status == TaskStatus.Done).ThenBy(r => r.Id).ToList();
+                    var list = day.OrderBy(r => r.Status is TaskStatus.Done or TaskStatus.Cancelled).ThenBy(r => r.Id).ToList();
                     ids.AddRange(list.Take(perDay).Select(r => r.Id));
                     if (list.Count > perDay) hidden[day.Key.ToString("yyyy-MM-dd")] = list.Count - perDay;
                 }
             }
-            var any = Filter(db, me, f with { From = null, To = null }, today).AsNoTracking().Where(t => t.Status != TaskStatus.Done);
-            var overdue = any.Where(t => t.DueDate < today);
+            var any = Filter(db, me, f with { From = null, To = null }, today).AsNoTracking().Where(t => t.Status != TaskStatus.Done && t.Status != TaskStatus.Cancelled);
+            var overdue = any.Where(t => t.Status != TaskStatus.Waiting && t.DueDate < today);
             if (withLate == true) ids = [.. ids.Union(await overdue.OrderByDescending(t => t.DueDate).Select(t => t.Id).Take(20).ToListAsync(ct))];
             var sunday = WorkCalendar.WeekStart(today).AddDays(6);
             return Results.Ok(new TaskCalendarDto(await WorkEndpoints.ToDtosAsync(db, me, db.Tasks.Where(t => ids.Contains(t.Id)), today, ct, brief: true), hidden,

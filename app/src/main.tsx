@@ -20,6 +20,7 @@ import './css/roles.css'
 import './css/tasks.css'
 import './css/header.css'
 import './css/five.css'
+import './css/plan.css'
 import App from './App'
 import { startPhone } from './phone'
 

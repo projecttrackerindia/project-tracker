@@ -5,7 +5,7 @@ import { Api, seedTeam, signInUI, uniqueEmail } from './helpers'
 
 // Visits every screen as an admin with data, and as a brand-new empty workspace, at desktop and phone sizes.
 // Fails on console errors, sideways scrolling, or serious accessibility problems; saves a screenshot of each.
-const ROUTES = ['/', '/welcome', '/my-work', '/projects', '/tasks', '/tasks?mine=1', '/board', '/calendar', '/calendar?view=week', '/calendar?view=agenda', '/tasks/new', '/projects/new', '/time', '/time?tab=team', '/time/review',
+const ROUTES = ['/', '/welcome', '/my-work', '/projects', '/tasks', '/tasks?mine=1', '/board', '/settings/statuses', '/calendar', '/calendar?view=week', '/calendar?view=agenda', '/tasks/new', '/projects/new', '/time', '/time?tab=team', '/time/review',
   '/messages', '/report', '/notifications', '/leave', '/org', '/holidays', '/settings', '/settings/team', '/settings/offices',
   '/settings/report', '/settings/profile', '/settings/privacy', '/assistant', '/assistant?do=ask', '/assistant?do=plan', '/assistant?do=notes', '/assistant?do=risks', '/assistant?do=hours', '/help', '/legal/privacy', '/legal/terms', '/does-not-exist']
 

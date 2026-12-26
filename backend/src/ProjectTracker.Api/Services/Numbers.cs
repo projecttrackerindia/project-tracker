@@ -37,6 +37,6 @@ internal static class Choices
 {
     private static bool Is<T>(string? s) where T : struct, Enum => s is null || Enum.TryParse<T>(s, out var v) && Enum.IsDefined(v);
     public static No? Wrong(string? status, string? priority) =>
-        !Is<TaskStatus>(status) ? new(400, "That status isn't known.", Field: "status") : !Is<TaskPriority>(priority) ? new(400, "That priority isn't known.", Field: "priority") : null;
+        !Is<TaskStatus>(status) && !Guid.TryParse(status, out _) ? new(400, "That status isn't known.", Field: "status") : !Is<TaskPriority>(priority) ? new(400, "That priority isn't known.", Field: "priority") : null;
     public static No? Wrong(TaskRequest r) => Wrong(r.Status, r.Priority);
 }

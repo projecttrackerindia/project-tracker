@@ -183,6 +183,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.AddAccount();
         b.AddSecurity();
         b.AddSafety();
+        b.AddWorkStyle();
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))
@@ -264,6 +265,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         foreach (var entry in ChangeTracker.Entries<TaskItem>().Where(e => e.State == EntityState.Modified).ToList())
         {
             entry.Entity.UpdatedAt = DateTimeOffset.UtcNow;
+            // Whoever only knows groups (the timer, "Mark done", an import) moves it to the base status of that group. Phases stay in their project.
+            if (entry.Property(t => t.Status).OriginalValue != entry.Entity.Status && entry.Entity.StatusId is not null && entry.Property(t => t.StatusId).OriginalValue == entry.Entity.StatusId) entry.Entity.StatusId = null;
+            if (entry.Property(t => t.ProjectId).OriginalValue != entry.Entity.ProjectId && entry.Property(t => t.PhaseId).OriginalValue == entry.Entity.PhaseId) entry.Entity.PhaseId = null;
             if (entry.Entity.Status == TaskStatus.Done && entry.Entity.CompletedAt is null)
                 entry.Entity.CompletedAt = DateTimeOffset.UtcNow;
             if (entry.Entity.Status != TaskStatus.Done) entry.Entity.CompletedAt = null;

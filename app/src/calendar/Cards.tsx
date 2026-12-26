@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { DatePicker, Popover, Select } from '../controls'
-import { addDays, dueLabel, fmtDate, fmtDay, LEAVE_LABEL, STATUS_LABEL, todayIso, useAuth, useDirectory } from '../lib'
-import type { TaskStatus } from '../types'
+import { addDays, dueLabel, fmtDate, fmtDay, LEAVE_LABEL, todayIso, useAuth, useDirectory } from '../lib'
+import { closed, statusName, statusOptions } from '../work'
 import { Avatar, Bar, Icon, Pill } from '../ui'
 import { byWeight, fullDay, onDay, plural, useOfficeName, type Ev } from './data'
 import { Mark } from './Grid'
@@ -14,7 +14,7 @@ export function EvRow({ ev, onOpen }: { ev: Ev; onOpen: (ev: Ev, el: HTMLElement
   const { byId } = useDirectory(), office = useOfficeName()
   const t = ev.task, who = t ? byId(t.assigneeMemberId) : undefined, l = ev.leave
   const title = l ? byId(l.memberId)?.name ?? 'Someone' : t ? ev.name ?? ev.title : ev.title
-  const sub = t ? `${ev.aside ?? t.projectName} · ${ev.part ? `${ev.part === 'start' ? 'Starts' : 'Due'} · ${fmtDate(t.startDate)} to ${fmtDate(t.dueDate)}` : STATUS_LABEL[t.status]}` : l ? `${LEAVE_LABEL[l.type]}${l.endDate !== l.startDate ? `, ${range(l.startDate, l.endDate)}` : ''}` : ev.holiday ? `${ev.holiday.isDayOff ? 'Holiday' : 'Optional holiday'} · ${office(ev.holiday.officeId)}` : 'Project date'
+  const sub = t ? `${ev.aside ?? t.projectName} · ${ev.part ? `${ev.part === 'start' ? 'Starts' : 'Due'} · ${fmtDate(t.startDate)} to ${fmtDate(t.dueDate)}` : statusName(t)}` : l ? `${LEAVE_LABEL[l.type]}${l.endDate !== l.startDate ? `, ${range(l.startDate, l.endDate)}` : ''}` : ev.holiday ? `${ev.holiday.isDayOff ? 'Holiday' : 'Optional holiday'} · ${office(ev.holiday.officeId)}` : 'Project date'
   const due = t && dueLabel(t)
   return (
     <button type="button" className={`cal-line ${ev.kind}${ev.done ? ' done' : ''}${ev.pending ? ' pending' : ''}${ev.home ? ' home' : ''}`} style={{ ['--c' as string]: ev.color }} onClick={e => onOpen(ev, e.currentTarget)}>
@@ -49,7 +49,7 @@ export function DayCard({ day, events, wait, anchor, onClose, onOpen, onTask, on
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div className="cal-fact"><span>{name}</span><div>{children}</div></div>
 /** The key facts about one event, with quick changes for people who may make them. */
 export function EventCard({ ev, anchor, onClose, onBack, onStatus, onDue }: {
-  ev: Ev; anchor: HTMLElement; onClose: () => void; onBack?: () => void; onStatus: (s: TaskStatus) => void; onDue: (d: string) => void
+  ev: Ev; anchor: HTMLElement; onClose: () => void; onBack?: () => void; onStatus: (key: string) => void; onDue: (d: string) => void
 }) {
   const { me } = useAuth(), { byId } = useDirectory(), office = useOfficeName()
   const t = ev.task, l = ev.leave, p = ev.project, h = ev.holiday
@@ -68,12 +68,12 @@ export function EventCard({ ev, anchor, onClose, onBack, onStatus, onDue }: {
       {t && <>
         <Fact name="Project"><Link to={`/tasks?project=${t.projectId}`}>{t.projectName}</Link></Fact>
         <Fact name="Who">{person()}</Fact>
-        <Fact name="Status">{can ? <Select small label="Status" value={t.status} onChange={v => onStatus(v as TaskStatus)} options={Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }))} /> : STATUS_LABEL[t.status]}</Fact>
+        <Fact name="Status">{can ? <Select small label="Status" value={t.statusKey} onChange={onStatus} options={statusOptions()} /> : statusName(t)}</Fact>
         {t.startDate && <Fact name="Start">{fmtDay(t.startDate)}</Fact>}
         <Fact name="Due">{can ? <DatePicker small label="Due date" value={due} onChange={setDue} min={t.startDate ?? undefined} from={t.startDate ?? undefined} required /> : fmtDay(t.dueDate!)}</Fact>
         <div className="cal-pop-foot">{moved
           ? <><button type="button" className="btn small" onClick={() => onDue(due)}>Move to {fmtDate(due)}</button><button type="button" className="btn small ghost" onClick={() => setDue(t.dueDate!)}>Cancel</button></>
-          : <><Link className="btn small" to={`/tasks/${t.id}`}>Open task</Link>{can && t.status !== 'Done' && <button type="button" className="btn small ghost" onClick={() => onStatus('Done')}><Icon name="check" size={16} />Mark done</button>}
+          : <><Link className="btn small" to={`/tasks/${t.id}`}>Open task</Link>{can && !closed(t) && <button type="button" className="btn small ghost" onClick={() => onStatus('Done')}><Icon name="check" size={16} />Mark done</button>}
             {(t.isLate || t.status === 'Done') && <span className="cal-foot-end"><Pill tone={state!.tone}>{state!.text}</Pill></span>}</>}</div>
       </>}
       {l && <>

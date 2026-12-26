@@ -8,10 +8,11 @@ import { Running } from '../calendar/Running'
 import { useDrag } from '../calendar/useDrag'
 import { usePhone, useShort } from '../calendar/usePhone'
 import { Checkbox, Menu, MonthGrid, Popover, Segmented, Select } from '../controls'
-import { addDays, fmtDate, fmtDay, can, canIn, parseDate, STATUS_LABEL, todayIso, useAuth, useData, useDirectory, useToast, weekStartOf } from '../lib'
+import { addDays, fmtDate, fmtDay, can, canIn, parseDate, todayIso, useAuth, useData, useDirectory, useToast, weekStartOf } from '../lib'
 import { projectOptions, useCreate, useMemberOptions } from '../popups'
 import { Page } from '../Shell'
-import type { Project, Task, TaskStatus } from '../types'
+import type { Project, Task } from '../types'
+import { closed, moved, statusOf } from '../work'
 import { Empty, ErrorState, Icon } from '../ui'
 
 type View = 'month' | 'week' | 'agenda'
@@ -85,7 +86,7 @@ export default function Calendar() {
     if (!hidden.has('projects')) for (const p of projects ?? []) if ((!project || p.id === project) && (!memberId || p.memberIds.includes(memberId))) out.push(...projectEvents(p))
     if (!hidden.has('tasks')) for (const t of tasks ?? []) {
       // The list on screen may still be the last filter's, so it's checked here too.
-      if ((project && t.projectId !== project) || (memberId && t.assigneeMemberId !== memberId) || (hidden.has('done') && t.status === 'Done')) continue
+      if ((project && t.projectId !== project) || (memberId && t.assigneeMemberId !== memberId) || (hidden.has('done') && closed(t))) continue
       out.push(...taskEvents(t, spans, byId(t.assigneeMemberId)?.name))
     }
     return named(out)
@@ -98,21 +99,21 @@ export default function Calendar() {
     return named([...events, ...whole.items.filter(t => !had.has(t.id)).flatMap(t => taskEvents(t, spans, byId(t.assigneeMemberId)?.name))])
   }, [events, whole, full, spans, byId])
   const offDays = useMemo(() => new Set(off.holidays.filter(h => h.isDayOff && (!h.officeId || h.officeId === myOffice)).map(h => h.date)), [off.holidays, myOffice])
-  const running = useMemo(() => (spans && !hidden.has('tasks') ? tasks ?? [] : []).filter(t => isLong(t) && t.status !== 'Done' && t.startDate! <= last && t.dueDate! >= first && (!project || t.projectId === project) && (!memberId || t.assigneeMemberId === memberId))
+  const running = useMemo(() => (spans && !hidden.has('tasks') ? tasks ?? [] : []).filter(t => isLong(t) && !closed(t) && t.startDate! <= last && t.dueDate! >= first && (!project || t.projectId === project) && (!memberId || t.assigneeMemberId === memberId))
     .sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : 1)), [tasks, spans, hidden, first, last, project, memberId])
   const late = useMemo(() => events.filter(e => e.late && e.end < date).sort((a, b) => (a.end < b.end ? -1 : 1)), [events, date])
 
   /* ---- Changes: shown at once, put back if they fail ---- */
-  const save = async function change(t: Task, body: { startDate?: string; dueDate?: string; status?: TaskStatus }, said: string, undo = true): Promise<void> {
+  const save = async function change(t: Task, body: { startDate?: string; dueDate?: string; status?: string }, said: string, undo = true): Promise<void> {
     const put = (x: Partial<Task>) => setCal(c => c && { ...c, items: c.items.map(i => (i.id === t.id ? { ...i, ...x } : i)) })
-    const next = { ...t, ...body }, lateBy = next.status !== 'Done' && next.dueDate ? Math.max(0, daysBetween(next.dueDate, todayIso())) : 0
-    put({ ...body, isLate: lateBy > 0, daysLate: lateBy })
+    const look = body.status ? moved(t, body.status) : {}, next = { ...t, ...body, ...look } as Task, lateBy = !closed(next) && next.status !== 'Waiting' && next.dueDate ? Math.max(0, daysBetween(next.dueDate, todayIso())) : 0
+    put({ ...(body as Partial<Task>), ...look, isLate: lateBy > 0, daysLate: lateBy })
     try {
       put(await patch<Task>(`/tasks/${t.id}`, body)); reload()
-      const back = { ...(body.startDate && t.startDate ? { startDate: t.startDate } : {}), ...(body.dueDate && t.dueDate ? { dueDate: t.dueDate } : {}), ...(body.status ? { status: t.status } : {}) }
-      toast(said, false, undo ? { label: 'Undo', onClick: () => void change({ ...t, ...body }, back, 'Undone.', false) } : undefined)
+      const back = { ...(body.startDate && t.startDate ? { startDate: t.startDate } : {}), ...(body.dueDate && t.dueDate ? { dueDate: t.dueDate } : {}), ...(body.status ? { status: t.statusKey } : {}) }
+      toast(said, false, undo ? { label: 'Undo', onClick: () => void change(next, back, 'Undone.', false) } : undefined)
     } catch (e) {
-      put({ startDate: t.startDate, dueDate: t.dueDate, status: t.status, isLate: t.isLate, daysLate: t.daysLate })
+      put({ startDate: t.startDate, dueDate: t.dueDate, status: t.status, statusKey: t.statusKey, isLate: t.isLate, daysLate: t.daysLate })
       toast(e instanceof ApiError ? e.message : 'Something went wrong. Please try again.', true)
     }
   }
@@ -182,7 +183,7 @@ export default function Calendar() {
       {open?.day && <DayCard key={`d${open.day}`} day={open.day} events={dayEvents} wait={!!full && dayEvents.length === events.length} anchor={open.el} onClose={shut} onOpen={ev => setOpen({ ev, el: open.el, from: open.day })}
         onTask={hasProjects && adds ? () => { setOpen(null); create.task({ dueDate: open.day, ...(project ? { projectId: project } : {}) }) } : undefined} onLeave={() => { setOpen(null); create.leave(open.day) }} />}
       {shown && open && <EventCard key={`e${shown.id}`} ev={shown} anchor={open.el} onClose={shut} onBack={open.from ? () => setOpen({ day: open.from, el: open.el }) : undefined}
-        onStatus={s => { if (hidden.has('done') && s === 'Done') setOpen(null); void save(shown.task!, { status: s }, `“${shown.title}” is ${STATUS_LABEL[s].toLowerCase()}.`) }}
+        onStatus={s => { if (hidden.has('done') && closed({ status: statusOf(s).group })) setOpen(null); void save(shown.task!, { status: s }, `“${shown.title}” is in ${statusOf(s).name}.`) }}
         onDue={d => { const t = shown.task!; move(shown, null, d < (t.startDate ?? '') ? t.startDate! : d) }} />}
       {drag && <div className="cal-ghost" style={{ left: drag.x + 14, top: drag.y + 14, ['--c' as string]: drag.ev.color }}><b>{drag.ev.title}</b><span>Due {fmtDate(drag.due)}</span></div>}
     </Page>

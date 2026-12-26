@@ -13,6 +13,7 @@ const Home = lazy(() => import('./pages/Home'))
 const Welcome = lazy(() => import('./pages/Welcome'))
 const MyWork = lazy(() => import('./pages/MyWork'))
 const Tasks = lazy(() => import('./pages/Tasks'))
+const Plan = lazy(() => import('./pages/Plan'))
 const Board = lazy(() => import('./pages/Board'))
 const TaskDetail = lazy(() => import('./pages/TaskDetail'))
 const Projects = lazy(() => import('./pages/Projects'))
@@ -71,7 +72,7 @@ function SignedOut({ children }: { children: ReactNode }) {
 }
 
 /** Fetches the main pages while nothing else is happening, so a click on the menu shows them at once. */
-const warm = () => { for (const load of [() => import('./pages/Tasks'), () => import('./pages/Projects'), () => import('./pages/Calendar'), () => import('./pages/MyWork'), () => import('./pages/Time'), () => import('./pages/Board'), () => import('./pages/TaskDetail'), () => import('./pages/Messages'), () => import('./pages/Leave'), () => import('./pages/Report'), () => import('./pages/Settings')]) load().catch(() => {}) }
+const warm = () => { for (const load of [() => import('./pages/Tasks'), () => import('./pages/Projects'), () => import('./pages/Calendar'), () => import('./pages/MyWork'), () => import('./pages/Time'), () => import('./pages/Board'), () => import('./pages/Plan'), () => import('./pages/TaskDetail'), () => import('./pages/Messages'), () => import('./pages/Leave'), () => import('./pages/Report'), () => import('./pages/Settings')]) load().catch(() => {}) }
 
 export default function App() {
   useEffect(() => { const t = setTimeout(warm, 1500); return () => clearTimeout(t) }, [])
@@ -101,6 +102,7 @@ export default function App() {
                 <Route path="tasks/new" element={<CreateLink kind="task" />} />
                 <Route path="tasks/:id" element={<TaskDetail />} />
                 <Route path="board" element={<Board />} />
+                <Route path="plan" element={<Plan />} />
                 <Route path="projects" element={<Projects />} />
                 <Route path="projects/new" element={<CreateLink kind="project" />} />
                 <Route path="calendar" element={<Calendar />} />

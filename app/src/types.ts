@@ -1,6 +1,13 @@
 export type Role = 'Guest' | 'Member' | 'Lead' | 'Admin' | 'Owner'
-export type TaskStatus = 'ToDo' | 'InProgress' | 'InReview' | 'Done'
-export type Priority = 'Low' | 'Normal' | 'High'
+/** What a status means to the app. People see the workspace's own names (work.tsx). */
+export type TaskStatus = 'ToDo' | 'InProgress' | 'InReview' | 'Waiting' | 'Done' | 'Cancelled'
+export type Priority = 'Low' | 'Normal' | 'High' | 'Urgent'
+export interface Status { key: string; name: string; color: string; group: TaskStatus }
+export interface WorkStyle { statuses: Status[]; priorities: Record<Priority, string> }
+export interface PhaseName { id: string; name: string }
+export interface Phase extends PhaseName { startDate: string | null; endDate: string | null; finished: boolean; /** Said to be finished by hand. */ byHand: boolean; done: number; total: number; daysLate: number }
+export interface Phases { phases: Phase[]; /** A dated checklist that can become phases. */ plan: { taskId: string; title: string; steps: number } | null }
+export interface Template { id: string; name: string; phases: number; tasks: number; days: number | null; canDelete: boolean }
 
 export interface Me {
   userId: string; memberId: string; name: string; email: string; role: Role; workspaceId: string
@@ -9,6 +16,7 @@ export interface Me {
   /** What the role allows in this workspace (names in the server's Permissions.cs). */ can: string[]
   /** Someone reports to them, or they stand in for a manager today. */ managesPeople: boolean; /** Who can allow more. */ ask: string | null
   /** The workspace's one clock: what "today", weeks and deadlines mean. */ timeZone?: string
+  /** Its statuses and the names of its priorities. */ work?: WorkStyle
 }
 export interface WorkspaceChoice { id: string; name: string; role: Role }
 export interface Session { accessToken: string; me: Me; workspaces: WorkspaceChoice[]; /** Set once: what to congratulate this person on. */ welcome?: 'created' | 'joined' | null; /** Not answered yet. */ invitations?: Invitation[] }
@@ -28,11 +36,12 @@ export interface Project {
   startDate: string | null; endDate: string | null; hoursBudget: number | null; /** Empty when it holds hours of someone this person may not see. */ loggedHours: number | null; openTasks: number
   doneTasks: number; progress: number; health: 'Late' | 'AtRisk' | 'OnTrack'; budgetWarning: boolean
   /** Team: only its team, the managers above them, owners and admins. */ visibility: Visibility
+  /** Keys of statuses its board has no column for. */ hiddenStatuses: string[]; phases: PhaseName[]
 }
 
 export interface Task {
   id: string; key: string; projectId: string; projectName: string; projectColor: string; title: string; description: string
-  status: TaskStatus; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null
+  status: TaskStatus; statusKey: string; phaseId: string | null; priority: Priority; assigneeMemberId: string | null; startDate: string | null; dueDate: string | null
   estimateHours: number | null; /** Empty when it holds hours of someone this person may not see. */ loggedHours: number | null; checklistDone: number; checklistTotal: number; isLate: boolean
   daysLate: number; sortOrder: number; completedAt: string | null
   createdByMemberId: string; /** The server's own rule: assignee, creator, project lead, leads and admins. */ canEdit: boolean; fileCount: number
@@ -46,7 +55,7 @@ export interface Dependency { taskId: string; key: string; title: string; status
 export interface TaskDetail {
   task: Task; createdByMemberId: string; checklist: ChecklistItem[]; comments: Comment[]; timeLog: TimeLog[]
   dependencies: Dependency[]; canEdit: boolean; canDelete: boolean; canAssign: boolean; /** It waits for something unfinished, which may be somewhere this person can't see. */ blocked: boolean
-  subtasks: Task[]; hoursWithSubtasks: number | null; repeat: Repeat | null
+  subtasks: Task[]; hoursWithSubtasks: number | null; repeat: Repeat | null; /** Of its project. */ phases: PhaseName[]
 }
 export interface Repeat { every: 'Day' | 'Week' | 'Month'; /** Monday = 1 ... Sunday = 64. */ days: number; /** 0: the last work day. */ monthDay: number; leadDays: number; next: string }
 export interface Label { id: string; name: string; color: string }

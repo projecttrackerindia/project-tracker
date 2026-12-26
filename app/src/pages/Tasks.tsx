@@ -5,21 +5,20 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, post } from '../api'
 import { useAi } from '../ai'
 import { DatePicker, Dot, Menu, MonthGrid, Popover, Select, useConfirm, type Option } from '../controls'
-import { addDays, changed, dueLabel, fmtDate, hrs, askWho, can, canIn, parseDate, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { addDays, changed, dueLabel, fmtDate, hrs, askWho, can, canIn, parseDate, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { EditProjectModal, projectOptions, useCreate, useMemberOptions } from '../popups'
+import { ColumnsModal, TemplateModal } from '../project-setup'
 import { BulkBar, usePicked, SheetModal, useSheet, type Picked } from '../bulk'
 import { DeletedModal, LabelChips, useLabels, useSaveTask } from '../task-parts'
 import { ShowMore } from '../lists'
 import { Page } from '../Shell'
 import { inOrder, MAX_EACH, putTask, type TaskGroup, type TaskGroups } from '../tasklist'
 import { repeats, TaskName } from '../taskname'
-import type { Me, Project, Task, TaskStatus } from '../types'
+import type { Me, Project, Task } from '../types'
+import { closed, groupName, moved, PriorityMark, priorityOptions, StatusDot, statusName, statusOf, statusOptions } from '../work'
 import { Avatar, Empty, ErrorState, Icon, Modal, Pill } from '../ui'
 
 /* ---------------- Shared by the list, the board, projects and the task page ---------------- */
-export const STATUSES: TaskStatus[] = ['ToDo', 'InProgress', 'InReview', 'Done']
-export const STATUS_OPTIONS: Option[] = STATUSES.map(s => ({ value: s, label: STATUS_LABEL[s], icon: <span aria-hidden="true" className={`st-dot ${s}`} /> }))
-
 export const mayManage = (p: Project, me: Me | null) => canIn(me, p, 'projects.edit')
 
 /** People to pick from: you first, "No one yet" on top. */
@@ -37,13 +36,15 @@ export function useTaskFilters(view: 'list' | 'board' = 'list') {
   const [params, setParams] = useSearchParams()
   const set = (x: Record<string, string | null>) => { const p = new URLSearchParams(params); for (const [k, v] of Object.entries(x)) if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }) }
   const q = new URLSearchParams()
-  const on = ['q', 'mine', 'assignee', 'label', 'overdue', 'dueThisWeek', ...(view === 'list' ? ['status'] : [])].filter(k => params.get(k))
+  const on = ['q', 'mine', 'assignee', 'label', 'overdue', 'dueThisWeek', 'priority', ...(view === 'list' ? ['status', 'phase'] : [])].filter(k => params.get(k))
   if (params.get('project')) q.set('projectId', params.get('project')!)
   if (params.get('mine')) q.set('mine', 'true'); else if (params.get('assignee')) q.set('assigneeId', params.get('assignee')!)
   if (params.get('overdue')) q.set('overdue', 'true')
   if (params.get('dueThisWeek')) q.set('dueThisWeek', 'true')
   if (params.get('label')) q.set('label', params.get('label')!)
+  if (params.get('priority')) q.set('priority', params.get('priority')!)
   if (view === 'list' && params.get('status')) q.set('status', params.get('status')!)
+  if (view === 'list' && params.get('phase') && params.get('project')) q.set('phase', params.get('phase')!)
   if (params.get('q')?.trim()) q.set('q', params.get('q')!.trim())
   return { params, set, on, query: q.toString() }
 }
@@ -58,32 +59,42 @@ function FindTask({ value, onChange }: { value: string; onChange: (v: string) =>
     {text && <button type="button" aria-label="Clear search" onClick={() => setText('')}><Icon name="x" size={14} /></button>}</label>
 }
 
+/** The ways to look at the same work. Filters come along between the list and the board. */
+export function Views({ at }: { at: 'list' | 'board' | 'plan' }) {
+  const { params } = useTaskFilters()
+  const project = params.get('project'), keep = at === 'plan' ? `project=${project}` : params.toString()
+  return <nav className="views" aria-label="Views">
+    <Link to={`/tasks?${keep}`} aria-current={at === 'list' ? 'page' : undefined}><Icon name="list" size={15} />List</Link>
+    <Link to={`/board?${keep}`} aria-current={at === 'board' ? 'page' : undefined}><Icon name="board" size={15} />Board</Link>
+    {project && <Link to={`/plan?project=${project}`} aria-current={at === 'plan' ? 'page' : undefined}><Icon name="chart" size={15} />Plan</Link>}
+    <Link to={`/calendar${project ? `?project=${project}` : ''}`}><Icon name="calendar" size={15} />Calendar</Link>
+    {project && <Link to={`/files?project=${project}`}><Icon name="clip" size={15} />Files</Link>}
+  </nav>
+}
+
 export function FilterBar({ projects, view, picked, children }: { projects: Project[]; view: 'list' | 'board'; picked?: Picked; /** Shares the first line with the views. */ children?: ReactNode }) {
   const { params, set, on } = useTaskFilters(view)
   const people = useMemberOptions('Everyone')
   const { all: labels } = useLabels()
-  const keep = params.toString(), project = params.get('project')
+  const project = params.get('project'), phases = projects.find(p => p.id === project)?.phases ?? []
   const flip = (k: string, off?: string) => <T,>(label: T) => (
     <button type="button" className={'chip' + (params.get(k) ? ' on' : '')} aria-pressed={!!params.get(k)} onClick={() => set({ [k]: params.get(k) ? null : '1', ...(off ? { [off]: null } : {}) })}>{label as ReactNode}</button>)
   // On phones it joins the row of filters, so it doesn't take a line of its own.
   const group = (where: string) => view === 'list' && <Select small className={`group-by ${where}`} label="Group by" align="end" value={params.get('by') ?? 'status'} onChange={v => set({ by: v === 'status' ? null : v })}
-    options={[{ value: 'status', label: 'By status' }, { value: 'due', label: 'By due date' }, { value: 'person', label: 'By person' }, { value: 'project', label: 'By project' }]} />
+    options={[{ value: 'status', label: 'By status' }, { value: 'due', label: 'By due date' }, { value: 'person', label: 'By person' }, { value: 'project', label: 'By project' }, ...(phases.length ? [{ value: 'phase', label: 'By phase' }] : [])]} />
   const choose = (where: string) => picked && <button type="button" className={`chip choose ${where}${picked.on ? ' on' : ''}`} aria-pressed={picked.on} onClick={() => (picked.on ? picked.stop() : picked.start())}>Select</button>
   return (
     <div className="work-bar">
-      <nav className="views" aria-label="Views">
-        <Link to={`/tasks?${keep}`} aria-current={view === 'list' ? 'page' : undefined}><Icon name="list" size={15} />List</Link>
-        <Link to={`/board?${keep}`} aria-current={view === 'board' ? 'page' : undefined}><Icon name="board" size={15} />Board</Link>
-        <Link to={`/calendar${project ? `?project=${project}` : ''}`}><Icon name="calendar" size={15} />Calendar</Link>
-        {project && <Link to={`/files?project=${project}`}><Icon name="clip" size={15} />Files</Link>}
-      </nav>
+      <Views at={view} />
       {children}
       <div className="bar-end hide-phone">{choose('')}{group('')}</div>
       <div className="filters" role="group" aria-label="Filters">
         <FindTask value={params.get('q') ?? ''} onChange={q => set({ q })} />
-        <Select small label="Project" placeholder="Project" className={project ? 'on' : ''} value={project ?? ''} onChange={v => set({ project: v })} options={[{ value: '', label: 'All projects' }, ...projectOptions(projects)]} />
+        <Select small label="Project" placeholder="Project" className={project ? 'on' : ''} value={project ?? ''} onChange={v => set({ project: v, phase: null, ...(params.get('by') === 'phase' ? { by: null } : {}), cols: null })} options={[{ value: '', label: 'All projects' }, ...projectOptions(projects)]} />
         <Select small label="Person" className={params.get('assignee') && !params.get('mine') ? 'on' : ''} value={params.get('mine') ? '' : params.get('assignee') ?? ''} onChange={v => set({ assignee: v, mine: null })} options={people} />
-        {view === 'list' && <Select small label="Status" className={params.get('status') ? 'on' : ''} value={params.get('status') ?? ''} onChange={v => set({ status: v })} options={[{ value: '', label: 'Any status' }, ...STATUS_OPTIONS]} />}
+        {view === 'list' && <Select small label="Status" className={params.get('status') ? 'on' : ''} value={params.get('status') ?? ''} onChange={v => set({ status: v })} options={[{ value: '', label: 'Any status' }, ...statusOptions()]} />}
+        {view === 'list' && phases.length > 0 && <Select small label="Phase" className={params.get('phase') ? 'on' : ''} value={params.get('phase') ?? ''} onChange={v => set({ phase: v })} options={[{ value: '', label: 'Any phase' }, ...phases.map(p => ({ value: p.id, label: p.name })), { value: 'none', label: 'No phase' }]} />}
+        <Select small label="Priority" className={params.get('priority') ? 'on' : ''} value={params.get('priority') ?? ''} onChange={v => set({ priority: v })} options={[{ value: '', label: 'Any priority' }, ...priorityOptions()]} />
         {flip('mine', 'assignee')('Only mine')}{flip('overdue', 'dueThisWeek')('Late')}{flip('dueThisWeek', 'overdue')('Due this week')}
         {labels.length > 0 && <Select small label="Label" className={'by-label' + (params.get('label') ? ' on' : '')} value={params.get('label') ?? ''} onChange={v => set({ label: v })} options={[{ value: '', label: 'Any label' }, ...labels.map(l => ({ value: l.id, label: l.name, icon: <Dot color={l.color} /> }))]} />}
         {on.length > 0 && <button type="button" className="clear-btn" onClick={() => set(Object.fromEntries(on.map(k => [k, null])))}><Icon name="x" size={14} />Clear</button>}
@@ -156,7 +167,7 @@ export function ProjectMenu({ project: p, here, className = 'round-btn' }: { pro
   const { run } = useAction()
   const confirm = useConfirm()
   const nav = useNavigate()
-  const [open, setOpen] = useState<'edit' | 'import' | 'deleted' | 'sheet' | null>(null)
+  const [open, setOpen] = useState<'edit' | 'import' | 'deleted' | 'sheet' | 'columns' | 'template' | null>(null)
   const { query } = useTaskFilters(here ?? 'list')
   const archive = async () => {
     if (!await confirm({ title: `Archive “${p.name}”?`, body: 'It leaves your lists, but its tasks and hours are kept. You can bring it back from Projects, under Archived.', confirm: 'Archive' })) return
@@ -166,6 +177,7 @@ export function ProjectMenu({ project: p, here, className = 'round-btn' }: { pro
     <Menu className={className} button={<Icon name="more" />} label={here ? 'More for this project' : `More for ${p.name}`} items={[
       here !== 'list' && { label: here ? 'Task list' : 'Open tasks', icon: 'list', to: `/tasks?project=${p.id}` },
       here !== 'board' && { label: 'Board', icon: 'board', to: `/board?project=${p.id}` },
+      { label: 'Plan and phases', icon: 'chart', to: `/plan?project=${p.id}` },
       { label: 'Calendar', icon: 'calendar', to: `/calendar?project=${p.id}` },
       { label: 'Project chat', icon: 'chat', to: `/messages?p=${p.id}` },
       { label: 'Files', icon: 'clip', to: `/files?project=${p.id}` },
@@ -175,11 +187,15 @@ export function ProjectMenu({ project: p, here, className = 'round-btn' }: { pro
       { label: 'Download tasks', icon: 'download', onClick: () => setOpen('sheet') },
       { label: 'Deleted tasks', icon: 'trash', onClick: () => setOpen('deleted') },
       mayManage(p, me) && { label: 'Edit project', icon: 'edit', onClick: () => setOpen('edit') },
+      mayManage(p, me) && { label: 'Board columns', icon: 'board', onClick: () => setOpen('columns') },
+      mayManage(p, me) && { label: 'Save as a template', icon: 'copy', onClick: () => setOpen('template') },
       mayManage(p, me) && { label: 'Archive', icon: 'archive', onClick: archive },
     ]} />
     {open === 'edit' && <EditProjectModal project={p} onClose={() => setOpen(null)} />}
     {open === 'sheet' && <SheetModal query={here ? query : `projectId=${p.id}`} onClose={() => setOpen(null)} />}
     {open === 'deleted' && <DeletedModal project={p} onClose={() => setOpen(null)} />}
+    {open === 'columns' && <ColumnsModal project={p} onClose={() => setOpen(null)} />}
+    {open === 'template' && <TemplateModal project={p} onClose={() => setOpen(null)} />}
     {open === 'import' && <ImportModal project={p} onClose={() => setOpen(null)} />}
   </>
 }
@@ -218,10 +234,10 @@ function ImportModal({ project, onClose }: { project: Project; onClose: () => vo
 }
 
 /** The header is the same on the list and the board, so switching between them moves nothing. */
-export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null, tasks: TaskGroups | null) {
+export function useWorkHeader(view: 'list' | 'board' | 'plan', projects: Project[] | null, tasks: TaskGroups | null) {
   const { me } = useAuth()
   const { on: ai } = useAi()
-  const { params, query } = useTaskFilters(view)
+  const { params, query } = useTaskFilters(view === 'board' ? 'board' : 'list')
   const sheet = useSheet(query)
   const id = params.get('project')
   const project = id ? projects?.find(p => p.id === id) : undefined
@@ -229,7 +245,7 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
   const header = {
     ...(id ? { back: { to: '/projects', label: 'Projects' } } : { eyebrow: 'All projects' }),
     title: missing ? 'Project not found' : id ? project?.name : 'Tasks',
-    subtitle: id ? <span className="goal">{missing ? '\u00a0' : project?.goal || '\u00a0'}</span>
+    subtitle: id ? !missing && project?.goal && <span className="goal">{project.goal}</span>
       : tasks ? `${tasks.open.toLocaleString('en-IN')} open · ${tasks.late.toLocaleString('en-IN')} late` : '\u00a0',
     actions: missing ? undefined : <>
       {project && can(me, 'calls.start') && <Link to={`/messages?p=${project.id}&call=1`} onClick={callFromLink} className="btn light">Call team</Link>}
@@ -237,7 +253,7 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
         { label: 'Risk scout', hint: 'Late, stuck and ownerless work', icon: 'alert', to: `/assistant?do=risks&project=${project.id}` },
         canIn(me, project, 'tasks.create') && { label: 'Plan tasks', hint: 'From a goal', icon: 'folder', to: `/assistant?do=plan&project=${project.id}` },
         canIn(me, project, 'tasks.create') && { label: 'Tasks from notes', hint: 'Paste meeting notes', icon: 'list', to: `/assistant?do=notes&project=${project.id}` }]} /></span>}
-      {project && <ProjectMenu project={project} here={view} className="icon-btn big" />}
+      {project && <ProjectMenu project={project} here={view === 'plan' ? undefined : view} className="icon-btn big" />}
       {!id && <span className="hide-phone"><Menu label="More for these tasks" className="icon-btn big" button={<Icon name="more" />} items={sheet} /></span>}</>,
   }
   return { id, project, missing, header }
@@ -245,8 +261,8 @@ export function useWorkHeader(view: 'list' | 'board', projects: Project[] | null
 export const ProjectMissing = () => <Empty title="This project isn't in your list" action={<div className="chips"><Link to="/projects" className="btn">All projects</Link><Link to="/projects?show=archived" className="btn ghost">See archived</Link></div>}>It may have been archived. Its tasks and hours are kept.</Empty>
 
 /* ---------------- The list ---------------- */
-const DUE_NAME: Record<string, string> = { late: 'Late', today: 'Today', week: 'Next 7 days', later: 'Later', undated: 'No due date', Done: 'Done' }
-const nameOf = (g: TaskGroup, by: string) => g.name ?? (by === 'due' ? DUE_NAME : STATUS_LABEL)[g.key] ?? g.key
+const DUE_NAME: Record<string, string> = { late: 'Late', today: 'Today', week: 'Next 7 days', later: 'Later', undated: 'No due date', waiting: 'Waiting', Done: 'Done' }
+const nameOf = (g: TaskGroup, by: string) => by === 'status' ? statusOf(g.key, g.name).name : g.name ?? (g.key === 'waiting' ? groupName('Waiting') : DUE_NAME[g.key]) ?? g.key
 const FIRST = 50 // rows of a group to begin with
 /** How many rows each group should have, once asked for more than the first ones. Starts again with other filters. */
 export function useSizes(query: string) {
@@ -261,7 +277,7 @@ export default function Tasks() {
   const { me } = useAuth()
   const { on: assistant } = useAi()
   const { byId } = useDirectory()
-  const by = params.get('by') ?? 'status'
+  const by = params.get('by') === 'phase' && !params.get('project') ? 'status' : params.get('by') ?? 'status'
   const { path, ask } = useSizes(`by=${by}${query ? '&' + query : ''}`)
   const { data: tasks, setData, error, reload, loading } = useData<TaskGroups>(`/tasks/groups?${path}`)
   const { data: projects, reload: reloadProjects } = useData<Project[]>('/projects')
@@ -286,7 +302,7 @@ export default function Tasks() {
     if (body.status) reloadProjects()
     if (said) toast(said, false, { label: 'Open', to: `/tasks/${t.id}` })
   })
-  const setStatus = (t: Task, status: TaskStatus) => change(t, { status }, { status, ...(status === 'Done' ? { isLate: false, completedAt: new Date().toISOString() } : {}) }, status === 'Done' ? 'Marked done.' : undefined)
+  const setStatus = (t: Task, key: string) => change(t, { status: key }, moved(t, key), statusOf(key).group === 'Done' ? 'Marked done.' : undefined)
 
   return (
     <Page {...header}>
@@ -309,7 +325,7 @@ export default function Tasks() {
             <section key={g.key} className={'group' + (closed ? ' closed' : '')} aria-label={name}>
               {picked.on && !closed && g.items.length > 0 && <button type="button" className="pick-all" onClick={() => picked.all(g.items, !g.items.every(t => picked.ids.has(t.id)))}>{g.items.every(t => picked.ids.has(t.id)) ? 'Select none' : 'Select all'}</button>}
               <h2><button type="button" className="group-head" aria-expanded={!closed} onClick={flip}>
-                {by === 'project' ? <Dot color={g.color ?? '#ddd'} /> : by === 'status' && <span aria-hidden="true" className={`st-dot ${g.key}`} />}<span className="group-name">{name}</span><span className="group-n">{g.count.toLocaleString('en-IN')}</span><Icon name="down" size={17} /></button></h2>
+                {by === 'project' ? <Dot color={g.color ?? '#ddd'} /> : by === 'status' && <StatusDot of={g.key} color={g.color ?? undefined} />}<span className="group-name">{name}</span><span className="group-n">{g.count.toLocaleString('en-IN')}</span><Icon name="down" size={17} /></button></h2>
               {!closed && g.items.length === 0 && <div className="tl" aria-busy="true">{Array.from({ length: Math.min(g.count, 6) }, (_, i) => <div key={i} className="tl-row"><i className="wait" style={{ width: 22, height: 22 }} /><i className="wait" style={{ width: `${34 + ((i * 17) % 30)}%` }} /></div>)}</div>}
               {!closed && g.items.length > 0 && <ul className="tl">{g.items.map(t => <Row key={t.id} t={t} twice={twice} picked={picked} labels={<LabelChips labels={labels.of(t.labels)} />} fresh={t.id === fresh} can={t.canEdit} people={people} showProject={!id} who={byId(t.assigneeMemberId)?.name}
                 onStatus={s => setStatus(t, s)} onWho={v => change(t, v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })}
@@ -319,14 +335,14 @@ export default function Tasks() {
             </section>
           )
         })}
-        {picked.on && <BulkBar picked={picked} projects={projects ?? []} people={people} />}
+        {picked.on && <BulkBar picked={picked} projects={projects ?? []} people={people} phases={project?.phases} />}
       </>}
     </Page>
   )
 }
 
 function Row({ t, twice, can, people, who, showProject, fresh, picked, labels, onStatus, onWho, onDue }: {
-  t: Task; twice?: Set<string>; picked: Picked; labels: ReactNode; can: boolean; people: Option[]; who?: string; showProject: boolean; fresh: boolean; onStatus: (s: TaskStatus) => void; onWho: (id: string) => void; onDue: (d: string) => void
+  t: Task; twice?: Set<string>; picked: Picked; labels: ReactNode; can: boolean; people: Option[]; who?: string; showProject: boolean; fresh: boolean; onStatus: (key: string) => void; onWho: (id: string) => void; onDue: (d: string) => void
 }) {
   const at = people.find(o => o.value === (t.assigneeMemberId ?? ''))
   const on = picked.ids.has(t.id), hold = useRef(0), held = useRef(false)
@@ -334,7 +350,7 @@ function Row({ t, twice, can, people, who, showProject, fresh, picked, labels, o
   const down = () => { held.current = false; clearTimeout(hold.current); hold.current = window.setTimeout(() => { held.current = true; if (picked.on) picked.pick(t.id, !on, false); else picked.start(t.id) }, 550) }
   const up = () => clearTimeout(hold.current)
   return (
-    <li className={'tl-row' + (t.status === 'Done' ? ' done' : '') + (fresh ? ' fresh' : '') + (picked.on && on ? ' picked' : '')}
+    <li className={'tl-row' + (closed(t) ? ' done' : '') + (fresh ? ' fresh' : '') + (picked.on && on ? ' picked' : '')}
       onTouchStart={down} onTouchMove={up} onTouchEnd={up} onTouchCancel={up} onContextMenu={e => { if (held.current) e.preventDefault() }}
       onClickCapture={e => { if (held.current) { held.current = false; e.preventDefault(); e.stopPropagation() } else if (picked.on && (e.target as HTMLElement).closest('.tl-title')) { e.preventDefault(); e.stopPropagation(); picked.pick(t.id, !on, e.shiftKey) } }}>
       {picked.on ? <input type="checkbox" className="pick-box" aria-label={`Select ${t.title}`} checked={on} onChange={e => picked.pick(t.id, e.target.checked, !!(e.nativeEvent as MouseEvent).shiftKey)} />
@@ -343,9 +359,9 @@ function Row({ t, twice, can, people, who, showProject, fresh, picked, labels, o
         <small>{t.parentTitle && <span className="part-of" title={`Part of ${t.parentTitle}`}><Icon name="under" size={13} />{t.parentTitle}</span>}{showProject && <Dot color={t.projectColor} />}{t.key}{showProject && !twice?.has(t.title) && <> · {t.projectName}</>}{!!t.loggedHours && ` · ${hrs(t.loggedHours)}${t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}`}{t.subtasksTotal > 0 && ` · ${t.subtasksDone} of ${t.subtasksTotal} sub-tasks`}{t.repeats && <span className="sign" title="Repeats"><Icon name="repeat" size={13} /></span>}{labels}</small></Link>
       <div className="tl-meta">
         <span className="tl-check">{t.checklistTotal > 0 && <span title={`${t.checklistDone} of ${t.checklistTotal} steps done`}><Icon name="check" size={14} />{t.checklistDone}/{t.checklistTotal}</span>}</span>
-        <span className="tl-pri">{t.priority === 'High' ? <Pill tone="outline">High</Pill> : t.priority === 'Low' ? <span className="small muted">Low</span> : null}</span>
-        {can ? <Select className="pick" label={`Status of ${t.title}`} value={t.status} options={STATUS_OPTIONS} onChange={v => onStatus(v as TaskStatus)} />
-          : <span className="pick still"><span className={`st-dot ${t.status}`} />{STATUS_LABEL[t.status]}</span>}
+        <span className="tl-pri">{!closed(t) && <PriorityMark p={t.priority} />}</span>
+        {can ? <Select className="pick" label={`Status of ${t.title}`} value={t.statusKey} options={statusOptions()} onChange={onStatus} />
+          : <span className="pick still"><StatusDot of={t.statusKey} />{statusName(t)}</span>}
         <DuePick t={t} can={can} onChange={onDue} />
         {can ? <Select className="pick-who" align="end" label={`Assignee of ${t.title}`} value={t.assigneeMemberId ?? ''} options={people} onChange={onWho} />
           : <span className="pick-who" title={who ?? 'No one yet'}>{at?.icon ?? people[0].icon}</span>}

@@ -1,8 +1,9 @@
+import { closed, GROUPS, priorityName, statusName, statusOf } from './work'
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ApiError, del, get, patch, post, put } from './api'
 import { Dot, Menu, Popover, Segmented, Select, useConfirm } from './controls'
-import { ago, can, canIn, Cancelled, changed, firstName, fmtDate, hrs, isGuest, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from './lib'
+import { ago, can, canIn, Cancelled, changed, firstName, fmtDate, hrs, isGuest, todayIso, useAction, useAuth, useData, useDirectory, useToast } from './lib'
 import { useShown } from './lists'
 import { projectOptions } from './popups'
 import type { DeletedTask, Label, Project, Repeat, Task, TaskDetail, TaskEvent, TaskHistory } from './types'
@@ -123,7 +124,7 @@ export function Subtasks({ d, reload, row }: { d: TaskDetail; reload: () => void
 /** Puts a task under a bigger one of the same project. */
 export function PartOfModal({ t, siblings, onSave, onClose }: { t: Task; siblings: Task[]; onSave: (id: string) => void; onClose: () => void }) {
   const [to, setTo] = useState('')
-  const options = siblings.filter(x => x.id !== t.id && !x.parentTaskId && !x.repeats && x.status !== 'Done').map(x => ({ value: x.id, label: x.title, hint: x.key }))
+  const options = siblings.filter(x => x.id !== t.id && !x.parentTaskId && !x.repeats && !closed(x)).map(x => ({ value: x.id, label: x.title, hint: x.key }))
   return <Modal title="Make it a sub-task" size="small" onClose={onClose} footer={<><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button type="button" className="btn" disabled={!to} onClick={() => { onSave(to); onClose() }}>Save</button></>}>
     {options.length ? <Field label="Part of" hint="Open tasks of the same project.">{id => <Select id={id} search value={to} placeholder="Pick a task" options={options} onChange={setTo} />}</Field> : <p className="muted flat">There is no other open task in this project to put it under.</p>}
   </Modal>
@@ -212,12 +213,15 @@ function HistoryList({ taskId, version }: { taskId: string; version: string }) {
   </ul>{data.more && <button type="button" className="text-btn start" disabled={busy} onClick={more}>Show older</button>}</>
 }
 const FIELD: Record<string, string> = { startDate: 'start date', dueDate: 'due date', estimate: 'estimate', priority: 'priority' }
+/** The built-in ones come by key, the workspace's own by name. */
+const word = (v: string) => (GROUPS.some(g => g.key === v) ? statusOf(v).name : v)
 function say(e: TaskEvent, name: (id: string) => string) {
   const { field, old, new: now } = e
   switch (field) {
     case 'title': return `renamed it from “${old}” to “${now}”`
     case 'description': return now ? (old ? 'changed the details' : 'added details') : 'removed the details'
-    case 'status': return `moved it from ${STATUS_LABEL[old]} to ${STATUS_LABEL[now]}`
+    case 'status': return `moved it from ${word(old)} to ${word(now)}`
+    case 'priority': return `changed the priority from ${priorityName(old)} to ${priorityName(now)}`
     case 'assignee': return !now ? `took ${name(old)} off it` : old ? `gave it to ${name(now)} instead of ${name(old)}` : `gave it to ${name(now)}`
     case 'project': return `moved it from ${old} to ${now}`
     case 'parent': return now ? `made it part of “${now}”` : `took it out of “${old}”`
@@ -249,7 +253,7 @@ export function DeletedModal({ project, onClose }: { project: Project; onClose: 
 export function SubRow({ t, who, due, onDone }: { t: Task; who: ReactNode; due: ReactNode; onDone: (done: boolean) => void }) {
   return <li className={t.status === 'Done' ? 'done' : ''}>
     <input type="checkbox" checked={t.status === 'Done'} disabled={!t.canEdit} aria-label={`Mark ${t.title} done`} onChange={e => onDone(e.target.checked)} />
-    <Link to={`/tasks/${t.id}`}><span>{t.title}</span><small>{t.key}{t.status !== 'ToDo' && t.status !== 'Done' && ` · ${STATUS_LABEL[t.status]}`}{!!t.loggedHours && ` · ${hrs(t.loggedHours)}`}</small></Link>
+    <Link to={`/tasks/${t.id}`}><span>{t.title}</span><small>{t.key}{t.statusKey !== 'ToDo' && t.status !== 'Done' && ` · ${statusName(t)}`}{!!t.loggedHours && ` · ${hrs(t.loggedHours)}`}</small></Link>
     {due}{who}</li>
 }
 

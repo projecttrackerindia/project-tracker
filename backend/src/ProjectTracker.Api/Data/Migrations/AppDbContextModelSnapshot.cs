@@ -1501,6 +1501,12 @@ namespace ProjectTracker.Api.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.PrimitiveCollection<string[]>("HiddenStatuses")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("'{}'");
+
                     b.Property<decimal?>("HoursBudget")
                         .HasColumnType("numeric");
 
@@ -1549,6 +1555,73 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasKey("ProjectId", "MemberId");
 
                     b.ToTable("ProjectMembers");
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.ProjectPhase", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("EndDate")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("Finished")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("StartDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "SortOrder");
+
+                    b.ToTable("ProjectPhases", (string)null);
+                });
+
+            modelBuilder.Entity("ProjectTracker.Api.Domain.ProjectTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByMemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.ToTable("ProjectTemplates", (string)null);
                 });
 
             modelBuilder.Entity("ProjectTracker.Api.Domain.ProviderPlan", b =>
@@ -2010,6 +2083,9 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.Property<Guid?>("ParentTaskId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PhaseId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Priority")
                         .HasColumnType("integer");
 
@@ -2027,6 +2103,9 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("StatusId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -2047,8 +2126,12 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.HasIndex("ParentTaskId")
                         .HasFilter("\"ParentTaskId\" is not null");
 
+                    b.HasIndex("PhaseId");
+
                     b.HasIndex("RepeatId")
                         .HasFilter("\"RepeatId\" is not null");
+
+                    b.HasIndex("StatusId");
 
                     b.HasIndex("ProjectId", "Number")
                         .IsUnique();
@@ -2349,6 +2432,41 @@ namespace ProjectTracker.Api.Data.Migrations
                     b.ToTable("WorkHours", (string)null);
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.WorkStatus", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Color")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.Property<int>("Group")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsBase")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkspaceId", "Group");
+
+                    b.ToTable("WorkStatuses", (string)null);
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.Workspace", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2420,6 +2538,13 @@ namespace ProjectTracker.Api.Data.Migrations
 
                     b.Property<decimal>("OvertimeThresholdHours")
                         .HasColumnType("numeric");
+
+                    b.Property<string>("PriorityNames")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasDefaultValue("");
 
                     b.Property<int>("ProgramFiles")
                         .ValueGeneratedOnAdd()
@@ -2622,6 +2747,15 @@ namespace ProjectTracker.Api.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ProjectTracker.Api.Domain.ProjectPhase", b =>
+                {
+                    b.HasOne("ProjectTracker.Api.Domain.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ProjectTracker.Api.Domain.PushDevice", b =>
                 {
                     b.HasOne("ProjectTracker.Api.Domain.Member", null)
@@ -2648,11 +2782,21 @@ namespace ProjectTracker.Api.Data.Migrations
 
             modelBuilder.Entity("ProjectTracker.Api.Domain.TaskItem", b =>
                 {
+                    b.HasOne("ProjectTracker.Api.Domain.ProjectPhase", null)
+                        .WithMany()
+                        .HasForeignKey("PhaseId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("ProjectTracker.Api.Domain.Project", "Project")
                         .WithMany()
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("ProjectTracker.Api.Domain.WorkStatus", null)
+                        .WithMany()
+                        .HasForeignKey("StatusId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Project");
                 });

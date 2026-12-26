@@ -2,15 +2,16 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { del, patch, post } from '../api'
 import { TaskHelper, useAi, type Help } from '../ai'
-import { DatePicker, Dot, Menu, NumberField, Segmented, Select, useConfirm } from '../controls'
-import { addDays, ago, changed, dueLabel, firstName, fmtDate, hrs, STATUS_LABEL, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
+import { DatePicker, Dot, Menu, NumberField, Select, useConfirm } from '../controls'
+import { addDays, ago, changed, dueLabel, firstName, fmtDate, hrs, todayIso, useAction, useAuth, useData, useDirectory, useToast } from '../lib'
 import { TaskFiles } from '../files/TaskFiles'
 import { Page } from '../Shell'
 import { Face } from '../presence'
 import { CommentMenu, DeleteRepeatModal, History, LabelChips, LabelPick, MoveModal, PartOfModal, RepeatModal, repeatText, SubRow, Subtasks, useLabels, useSaveTask, useUndoDelete } from '../task-parts'
-import type { Priority, Task, TaskDetail as Detail, TaskStatus, Timer } from '../types'
+import type { Priority, Task, TaskDetail as Detail, Timer } from '../types'
+import { closed, groupName, moved, priorityName, priorityOptions, StatusDot, statuses, statusName, statusOptions } from '../work'
 import { Avatar, Empty, ErrorState, Field, Icon, Modal, Pill, Section } from '../ui'
-import { DuePick, inOrder, STATUS_OPTIONS, STATUSES, useAssignees } from './Tasks'
+import { DuePick, inOrder, useAssignees } from './Tasks'
 import { planOf, StageLine } from '../stages'
 import { NotJoined } from '../not-joined'
 
@@ -41,7 +42,7 @@ function TaskPage({ id }: { id: string }) {
   const main = useRef<HTMLDivElement>(null)
   useEffect(() => { if (saved) { const t = setTimeout(() => setSaved(false), 2500); return () => clearTimeout(t) } }, [saved])
 
-  const order = useMemo(() => [...(siblings ?? [])].sort((a, b) => STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status) || inOrder(a, b)), [siblings])
+  const order = useMemo(() => { const at = statuses().map(s => s.key); return [...(siblings ?? [])].sort((a, b) => at.indexOf(a.statusKey) - at.indexOf(b.statusKey) || inOrder(a, b)) }, [siblings])
   if (!d) return <Page back={{ to: '/tasks', label: 'Tasks' }} title={error ? 'Task' : undefined} subtitle={'\u00a0'}>
     {error?.status === 404 ? <Empty title="This task isn't here any more" action={<Link to="/tasks" className="btn">All tasks</Link>}>It may have been deleted. Deleted tasks are kept for 30 days in the project's menu.</Empty> : error ? <ErrorState error={error} retry={reload} />
       : <div className="task-page" aria-busy="true" aria-label="Loading"><div className="stack"><div className="skeleton" /><div className="skeleton" style={{ minHeight: 180 }} /></div><div className="skeleton" style={{ minHeight: 440 }} /></div>}</Page>
@@ -60,7 +61,7 @@ function TaskPage({ id }: { id: string }) {
       catch (e) { setData(x => (x ? { ...x, task: t } : x)); throw e }
     })
   }
-  const setStatus = (status: TaskStatus) => update({ status }, { status })
+  const setStatus = (key: string) => update({ status: key }, moved(d.task, key))
   const start = () => run(async () => { setTimer(await post<Timer>('/timer/start', { taskId: t.id })); reload() }, timer && !running ? `Timer started. The one on “${timer.taskTitle}” was stopped and saved.` : 'Timer started.')
   const stop = () => run(async () => { await post('/timer/stop'); setTimer(null); reload() }, 'Timer stopped and time logged.')
   const remove = (later = false) => run(async () => {
@@ -75,7 +76,7 @@ function TaskPage({ id }: { id: string }) {
 
   return (
     <Page back={{ to: `/tasks?project=${t.projectId}`, label: t.projectName }} title={t.title}
-      subtitle={`${t.key} · ${STATUS_LABEL[t.status]} · ${who ? who.name : 'No one yet'}${t.dueDate ? ` · due ${fmtDate(t.dueDate)}` : ''}`}
+      subtitle={`${t.key} · ${statusName(t)} · ${who ? who.name : 'No one yet'}${t.dueDate ? ` · due ${fmtDate(t.dueDate)}` : ''}`}
       actions={<>
         {running
           ? <button type="button" className="btn light timer-btn" disabled={busy} onClick={stop}><span className="timer-live"><span className="pulse" /></span>Stop timer</button>
@@ -105,7 +106,7 @@ function TaskPage({ id }: { id: string }) {
                 : can ? <button type="button" className="add-text" onClick={() => setEditing(true)}>Add details, links or notes</button> : <p className="muted flat">No details yet.</p>}
           </Section>
           <Checklist d={d} setData={setData} reload={reload} action={assistant && can && <button type="button" className="text-btn" onClick={() => setHelp('steps')}><Icon name="spark" size={15} />Suggest steps</button>} />
-          <Subtasks d={d} reload={reload} row={x => <SubRow key={x.id} t={x} onDone={done => sub(x, { status: done ? 'Done' : 'ToDo' }, { status: done ? 'Done' : 'ToDo' })}
+          <Subtasks d={d} reload={reload} row={x => <SubRow key={x.id} t={x} onDone={done => sub(x, { status: done ? 'Done' : 'ToDo' }, moved(x, done ? 'Done' : 'ToDo'))}
             due={<DuePick t={x} can={x.canEdit} onChange={v => sub(x, v ? { dueDate: v } : { clearDueDate: true }, { dueDate: v || null, isLate: !!v && v < todayIso() })} />}
             who={x.canEdit ? <Select className="pick-who" align="end" label={`Assignee of ${x.title}`} value={x.assigneeMemberId ?? ''} options={people} onChange={v => sub(x, v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })} />
               : <span className="pick-who">{byId(x.assigneeMemberId) ? <Avatar name={byId(x.assigneeMemberId)!.name} color={byId(x.assigneeMemberId)!.avatarColor} /> : <span className="no-one" title="No one yet"><Icon name="user" size={13} /></span>}</span>} />} />
@@ -119,10 +120,11 @@ function TaskPage({ id }: { id: string }) {
           <section className="panel props">
             <div className="spread"><h2>Properties</h2><span className={'saved' + (saved ? ' on' : '')} role="status">{saved && <><Icon name="check" size={14} />Saved</>}</span></div>
             <dl>
-              <Prop name="Status">{id => can ? <Select id={id} small value={t.status} onChange={v => setStatus(v as TaskStatus)} options={STATUS_OPTIONS} /> : <><span className={`st-dot ${t.status}`} />{STATUS_LABEL[t.status]}</>}</Prop>
+              <Prop name="Status">{id => can ? <Select id={id} small value={t.statusKey} onChange={setStatus} options={statusOptions()} /> : <><StatusDot of={t.statusKey} />{statusName(t)}</>}</Prop>
+              {d.phases.length > 0 && <Prop name="Phase">{id => can ? <Select id={id} small value={t.phaseId ?? ''} onChange={v => update(v ? { phaseId: v } : { clearPhase: true }, { phaseId: v || null })} options={[{ value: '', label: 'No phase' }, ...d.phases.map(p => ({ value: p.id, label: p.name }))]} /> : d.phases.find(p => p.id === t.phaseId)?.name ?? 'No phase'}</Prop>}
               <Prop name="Assignee">{id => can ? <Select id={id} small value={t.assigneeMemberId ?? ''} options={d.canAssign ? people : people.filter(o => (!o.value && mine) || o.value === me?.memberId || o.value === (t.assigneeMemberId ?? ''))} onChange={v => update(v ? { assigneeMemberId: v } : { clearAssignee: true }, { assigneeMemberId: v || null })} />
                 : who ? <><Face id={who.id} name={who.name} color={who.avatarColor} size={24} />{who.name}</> : 'No one yet'}</Prop>
-              <Prop name="Priority" plain>{() => can ? <Segmented<Priority> label="Priority" value={t.priority} onChange={priority => update({ priority }, { priority })} options={[{ value: 'Low', label: 'Low' }, { value: 'Normal', label: 'Normal' }, { value: 'High', label: 'High' }]} /> : t.priority}</Prop>
+              <Prop name="Priority">{id => can ? <Select id={id} small value={t.priority} onChange={v => update({ priority: v }, { priority: v as Priority })} options={priorityOptions()} /> : priorityName(t.priority)}</Prop>
               <Prop name="Start date">{id => can ? <DatePicker id={id} small value={t.startDate ?? ''} onChange={s => { const late = s && t.dueDate && t.dueDate < s ? { dueDate: s } : {}; update(s ? { startDate: s, ...late } : { clearStartDate: true }, { startDate: s || null, ...late }) }} /> : fmtDate(t.startDate)}</Prop>
               <Prop name="Due date">{id => can ? <DatePicker id={id} small value={t.dueDate ?? ''} min={t.startDate ?? undefined} from={t.startDate ?? undefined} onChange={v => update(v ? { dueDate: v } : { clearDueDate: true }, { dueDate: v || null })} /> : t.dueDate ? fmtDate(t.dueDate) : 'No date'}</Prop>
               {(d.repeat || (can && !t.parentTaskId && !d.subtasks.length)) && <Prop name="Repeat">{id => can ? <button id={id} type="button" className="label-btn" onClick={() => setAsk('repeat')}>{d.repeat ? <><Icon name="repeat" size={15} />{repeatText(d.repeat)}</> : <span className="muted">Doesn't repeat</span>}</button> : repeatText(d.repeat!)}</Prop>}
@@ -131,12 +133,12 @@ function TaskPage({ id }: { id: string }) {
               {t.parentTaskId && <Prop name="Part of" plain>{() => <><Link to={`/tasks/${t.parentTaskId}`} className="prop-link"><Icon name="under" size={15} />{t.parentTitle}</Link>{can && <button type="button" className="tiny-btn" aria-label="Make it a task of its own" title="Make it a task of its own" onClick={() => update({ clearParent: true }, { parentTaskId: null, parentTitle: null })}><Icon name="x" size={15} /></button>}</>}</Prop>}
               <Prop name="Project" plain>{() => <Link to={`/tasks?project=${t.projectId}`} className="prop-link"><Dot color={t.projectColor} />{t.projectName}</Link>}</Prop>
             </dl>
-            {t.status !== 'Done' && <NotJoined id={t.assigneeMemberId} />}
+            {!closed(t) && <NotJoined id={t.assigneeMemberId} />}
             <div className="prop-time">
-              <div className="spread"><span>{t.loggedHours !== null && <><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}{d.hoursWithSubtasks !== null && d.hoursWithSubtasks > t.loggedHours && <span className="muted"> · {hrs(d.hoursWithSubtasks)} with sub-tasks</span>}</>}</span>{t.status !== 'Done' && t.dueDate && due.tone !== 'sand' && <Pill tone={due.tone}>{due.text}</Pill>}</div>
+              <div className="spread"><span>{t.loggedHours !== null && <><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}{d.hoursWithSubtasks !== null && d.hoursWithSubtasks > t.loggedHours && <span className="muted"> · {hrs(d.hoursWithSubtasks)} with sub-tasks</span>}</>}</span>{!closed(t) && t.dueDate && due.tone !== 'sand' && <Pill tone={due.tone}>{due.text}</Pill>}</div>
               {t.estimateHours && t.loggedHours !== null ? <div className="tline-bar" aria-hidden="true"><span className={t.loggedHours > t.estimateHours ? 'coral' : 'lavender'} style={{ width: `${Math.min(100, (t.loggedHours / t.estimateHours) * 100)}%` }} /></div> : null}
             </div>
-            {can && (t.status === 'Done' ? <button type="button" className="btn ghost" onClick={() => setStatus('ToDo')}>Open it again</button> : <button type="button" className="btn" onClick={() => setStatus('Done')}><Icon name="check" />Mark done</button>)}
+            {can && (closed(t) ? <button type="button" className="btn ghost" onClick={() => setStatus('ToDo')}>Open it again</button> : <button type="button" className="btn" onClick={() => setStatus('Done')}><Icon name="check" />Mark done</button>)}
           </section>
           <DependsOn d={d} siblings={siblings ?? []} reload={reload} />
         </aside>
@@ -275,9 +277,9 @@ function TimeLogged({ d, reload, onLog }: { d: Detail; reload: () => void; onLog
 function DependsOn({ d, siblings, reload }: { d: Detail; siblings: Task[]; reload: () => void }) {
   const { run } = useAction()
   const linked = new Set(d.dependencies.map(x => x.taskId))
-  const options = siblings.filter(x => x.id !== d.task.id && x.status !== 'Done' && !linked.has(x.id)).map(x => ({ value: x.id, label: x.title, hint: x.key }))
+  const options = siblings.filter(x => x.id !== d.task.id && !closed(x) && !linked.has(x.id)).map(x => ({ value: x.id, label: x.title, hint: x.key }))
   // It waits for something this person can't see: only that is said.
-  const elsewhere = d.blocked && !d.dependencies.some(x => x.direction === 'NeedsFirst' && x.status !== 'Done')
+  const elsewhere = d.blocked && !d.dependencies.some(x => x.direction === 'NeedsFirst' && !closed(x))
   if (!d.dependencies.length && !d.canEdit && !elsewhere) return null
   return (
     <Section title="Depends on">
@@ -286,7 +288,7 @@ function DependsOn({ d, siblings, reload }: { d: Detail; siblings: Task[]; reloa
       {d.dependencies.map(x => (
         <div key={x.taskId + x.direction} className="dep">
           <Link to={`/tasks/${x.taskId}`}><span className="small muted">{x.direction === 'NeedsFirst' ? 'Needs first' : 'Waiting on this'} · {x.key}</span><span>{x.title}</span></Link>
-          <Pill tone={x.status === 'Done' ? 'mint' : 'yellow'}>{STATUS_LABEL[x.status]}</Pill>
+          <Pill tone={x.status === 'Done' ? 'mint' : 'yellow'}>{groupName(x.status)}</Pill>
           {d.canEdit && x.direction === 'NeedsFirst' && <button type="button" className="tiny-btn" aria-label={`Stop waiting for ${x.title}`} title="Remove" onClick={() => run(async () => { await del(`/tasks/${d.task.id}/dependencies/${x.taskId}`); reload() })}><Icon name="x" size={15} /></button>}
         </div>))}
       {d.canEdit && options.length > 0 && <Select small search label="Task this depends on" placeholder="Pick a task" value="" options={options} onChange={v => run(async () => { await post(`/tasks/${d.task.id}/dependencies/${v}`); reload() })} />}

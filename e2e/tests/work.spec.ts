@@ -21,7 +21,7 @@ test('create a project and a task from the screens, then work the task', async (
   await page.getByRole('button', { name: 'Create', exact: true }).click(); await page.getByRole('menuitem', { name: 'Task', exact: true }).click()
   await page.getByLabel('What needs doing?').fill('Pricing page copy')
   await page.getByLabel('Estimate (hours)').fill('4')
-  await page.getByRole('dialog').getByRole('radio', { name: 'High' }).click()
+  await page.getByRole('dialog').getByRole('combobox', { name: 'Priority' }).click(); await page.getByRole('option', { name: 'High' }).click()
   await page.getByRole('button', { name: 'Create task' }).click()
   await page.getByRole('link', { name: /Pricing page copy/ }).click()
   await expect(page.getByRole('heading', { name: 'Pricing page copy' })).toBeVisible()
