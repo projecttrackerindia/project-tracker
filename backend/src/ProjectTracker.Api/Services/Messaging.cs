@@ -380,7 +380,7 @@ public sealed class Audit(AppDbContext db, TenantContext tenant)
 }
 
 /// <summary>What a notification is about, so it goes when the person can no longer open or decide it.</summary>
-public readonly record struct About(Guid? Project = null, Guid? Task = null, Guid? Chat = null, Guid? Person = null)
+public readonly record struct About(Guid? Project = null, Guid? Task = null, Guid? Chat = null, Guid? Person = null, Guid? Target = null)
 {
     public static About This(TaskItem t) => new(t.ProjectId, t.Id);
 }
@@ -396,7 +396,7 @@ public sealed class Notifier(AppDbContext db, EmailOutbox outbox, EmailLinks lin
         bool email = false, Func<Notification, Mail>? mail = null, About about = default, CancellationToken ct = default)
     {
         var n = new Notification { RecipientMemberId = recipientMemberId, Kind = kind, Title = title, Body = body, Link = link,
-            ProjectId = about.Project, TaskId = about.Task, ConversationId = about.Chat, AboutMemberId = about.Person };
+            ProjectId = about.Project, TaskId = about.Task, ConversationId = about.Chat, AboutMemberId = about.Person, TargetId = about.Target };
         db.Notifications.Add(n);
         if (!email && mail is null) return;
         // Someone who hasn't joined yet (or has left) gets the notice in the app only.

@@ -12,6 +12,7 @@ import type { Priority, Task, TaskDetail as Detail, TaskStatus, Timer } from '..
 import { Avatar, Empty, ErrorState, Field, Icon, Modal, Pill, Section } from '../ui'
 import { DuePick, inOrder, STATUS_OPTIONS, STATUSES, useAssignees } from './Tasks'
 import { planOf, StageLine } from '../stages'
+import { NotJoined } from '../not-joined'
 
 /** A new page for each task, so nothing typed for one task shows up on the next. */
 export default function TaskDetail() {
@@ -130,6 +131,7 @@ function TaskPage({ id }: { id: string }) {
               {t.parentTaskId && <Prop name="Part of" plain>{() => <><Link to={`/tasks/${t.parentTaskId}`} className="prop-link"><Icon name="under" size={15} />{t.parentTitle}</Link>{can && <button type="button" className="tiny-btn" aria-label="Make it a task of its own" title="Make it a task of its own" onClick={() => update({ clearParent: true }, { parentTaskId: null, parentTitle: null })}><Icon name="x" size={15} /></button>}</>}</Prop>}
               <Prop name="Project" plain>{() => <Link to={`/tasks?project=${t.projectId}`} className="prop-link"><Dot color={t.projectColor} />{t.projectName}</Link>}</Prop>
             </dl>
+            {t.status !== 'Done' && <NotJoined id={t.assigneeMemberId} />}
             <div className="prop-time">
               <div className="spread"><span>{t.loggedHours !== null && <><b>{hrs(t.loggedHours)}</b> logged{t.estimateHours ? ` of ${hrs(t.estimateHours)}` : ''}{d.hoursWithSubtasks !== null && d.hoursWithSubtasks > t.loggedHours && <span className="muted"> · {hrs(d.hoursWithSubtasks)} with sub-tasks</span>}</>}</span>{t.status !== 'Done' && t.dueDate && due.tone !== 'sand' && <Pill tone={due.tone}>{due.text}</Pill>}</div>
               {t.estimateHours && t.loggedHours !== null ? <div className="tline-bar" aria-hidden="true"><span className={t.loggedHours > t.estimateHours ? 'coral' : 'lavender'} style={{ width: `${Math.min(100, (t.loggedHours / t.estimateHours) * 100)}%` }} /></div> : null}

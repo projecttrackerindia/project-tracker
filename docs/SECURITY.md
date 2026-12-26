@@ -95,3 +95,18 @@ Where each layer stands:
 **Audit and retention.** Admin actions (invites, removals, role changes, exports, settings) are written to an audit log that admins can read. A daily job deletes old sign-in codes (after 1 day), expired sessions (7 days), delivered email copies (30 days), read notifications (90 days) and audit entries (1 year). Email bodies are erased from the outbox as soon as they are delivered.
 
 **Supply chain.** CI fails on known-vulnerable NuGet or npm packages, and restores exactly the versions in the lock files. Dependabot proposes weekly updates. Deploys use keyless Workload Identity Federation, so no long-lived cloud keys are stored in GitHub.
+
+### Buttons under notifications
+
+A notification sent to a phone or a closed browser may carry one button: approve, reply, mark done, save today's hours. Its key (`Services/Presses.cs`)
+
+- is signed (HMAC-SHA256), names one device, one act and one thing, and ends after 24 hours;
+- travels only inside the encrypted notification;
+- gives no rights. When pressed, the server looks up that device's sign-in, the person's status and role, the workspace and its second-step rule, and then runs the same checks as the app. Signing out, being removed or a paused workspace ends every key at once.
+
+Pressing twice does it once. "Save today's hours" saves only if the day is still exactly what the notification said. On a locked Android phone the phone asks to be unlocked first; browsers decide this themselves. For a leave request the notification shows the days, never the kind of leave or the reason.
+
+### Reporting and blocking
+
+- A report keeps an encrypted copy of that one message, nothing else from the chat. Owners and admins see it, never the person it is about, also not when that is an owner. Closed reports are deleted after 90 days. The activity log says only that something was reported.
+- Blocking ends private messages and calls both ways. Nobody is told. Tasks, approvals and project chats go on.

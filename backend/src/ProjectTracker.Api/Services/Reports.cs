@@ -168,6 +168,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
         if (time >= DigestTime && time < DigestTime.AddHours(4) && ws.LastDigestDate != today && WorkCalendar.IsWorkDay(ws, today))
             await SendDigestsAsync(sp, db, ws, today, ct);
         if (time >= DigestTime && time < DigestTime.AddHours(9) && WorkCalendar.IsWorkDay(ws, today)) await RemindInvitedAsync(sp, db, ws, ct);
+        await sp.GetRequiredService<HoursToday>().AskAsync(ws, sp.GetRequiredService<TenantContext>(), sp.GetRequiredService<Notifier>(), ct);
         if (time >= Repeats.From) await Repeats.MakeAsync(scopes, id, today, log, ct);
     }
 
@@ -288,7 +289,7 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
 /// <summary>
 /// Data retention (DPDP Act: keep personal data only as long as needed). Runs once a day:
 /// sign-in codes after 1 day, expired or revoked sessions after 7 days, delivered emails after 30 days,
-/// deleted tasks after 30 days, read notifications after 90 days, audit entries and assistant usage counts after 1 year.
+/// deleted tasks after 30 days, read notifications and closed chat reports after 90 days, audit entries and assistant usage counts after 1 year.
 /// </summary>
 public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<RetentionWorker> log) : BackgroundService
 {
@@ -318,7 +319,9 @@ public sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider cl
         n += await db.SecondSteps.Where(s => s.ConfirmedAt == null && s.CreatedAt < now.AddDays(-1)).ExecuteDeleteAsync(ct); // begun and never finished
         n += await db.OutboxEmails.IgnoreQueryFilters().Where(e => (e.SentAt != null && e.SentAt < now.AddDays(-30)) || e.CreatedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
         n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ReadAt != null && x.ReadAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
+        n += await db.Notifications.IgnoreQueryFilters().Where(x => x.ClearedAt < now.AddDays(-1)).ExecuteDeleteAsync(ct);
         n += await db.Set<PushDevice>().IgnoreQueryFilters().Where(d => d.LastUsedAt < now.AddDays(-30)).ExecuteDeleteAsync(ct);
+        n += await db.Set<ChatReport>().IgnoreQueryFilters().Where(r => r.ClosedAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
         n += await db.AuditLogs.IgnoreQueryFilters().Where(a => a.CreatedAt < now.AddYears(-1)).ExecuteDeleteAsync(ct);
         n += await db.AiUsage.IgnoreQueryFilters().Where(u => u.Day < DateOnly.FromDateTime(now.AddYears(-1).UtcDateTime)).ExecuteDeleteAsync(ct);
         // Expired files, and files that were added to a chat but never sent. Unfinished uploads go every minute (FileSweeper).

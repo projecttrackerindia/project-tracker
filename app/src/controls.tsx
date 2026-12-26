@@ -33,7 +33,7 @@ export function Popover({ anchor, onClose, children, width, min = 200, align = '
     return () => { watch.disconnect(); window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place) }
   }, [anchor, align, width, min, sheet])
   useEffect(() => {
-    const down = (e: MouseEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !anchor.current?.contains(t)) close.current() }
+    const down = (e: MouseEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !anchor.current?.contains(t) && !(t as Element).closest?.('.toast')) close.current() /* Undo in the toast leaves it open */ }
     // Caught before the dialog underneath sees it, so Esc closes one thing at a time.
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && [...document.querySelectorAll('.popover')].pop() === box.current) { e.preventDefault(); e.stopPropagation(); close.current(); anchor.current?.focus() } }
     document.addEventListener('mousedown', down); window.addEventListener('keydown', key, true)

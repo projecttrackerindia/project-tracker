@@ -3,7 +3,7 @@ import type { HubConnection } from '@microsoft/signalr'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { del, get, post } from './api'
 import { Popover } from './controls'
-import { ago, beforeSignOut, useData, useToast } from './lib'
+import { ago, beforeSignOut, changed, useData, useToast } from './lib'
 import { deviceId, handheld } from './presence'
 import { inApp, phoneAlerts } from './phone'
 import type { Notification as Note } from './types'
@@ -13,7 +13,7 @@ import { Icon } from './ui'
 
 export type Kind = 'messages' | 'mentions' | 'calls' | 'tasks' | 'time' | 'leave' | 'other'
 export type Sound = 'message' | 'mention' | 'task' | 'success' | 'ring'
-interface Alert { note: { id: string; kind: string; group: Kind; title: string; body: string; link: string; tag: string }; quiet: boolean; desktop: boolean; mute: boolean }
+interface Alert { note: { id: string; kind: string; group: Kind; title: string; body: string; link: string; tag: string; acts?: object[] }; quiet: boolean; desktop: boolean; mute: boolean }
 
 /* ---------------- Choices for this computer ---------------- */
 export interface Here { sound: 'off' | 'soft' | 'normal'; silent: Kind[]; desktop: boolean }
@@ -139,7 +139,10 @@ async function show(n: Alert['note'], silent: boolean) {
   // The phone app shows its own, and a phone with its screen off gets it from the server.
   if (inApp() || permission() !== 'granted' || !here.desktop || (handheld() && document.hidden && reach === 'yes')) return
   const reg = await worker()
-  await reg.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, silent, requireInteraction: n.group === 'calls', icon: '/icon-192.png', data: { link: n.link } } as NotificationOptions)
+  // The buttons are made in sw.js, so they look the same whether this page or the server showed it.
+  const sw = reg.active
+  if (n.acts?.length && sw) sw.postMessage({ type: 'pt:show', note: n, silent })
+  else await reg.showNotification(n.title, { body: n.body, tag: n.tag, renotify: true, silent, requireInteraction: n.group === 'calls', icon: '/icon-192.png', data: { link: n.link } } as NotificationOptions)
 }
 let heard: () => void = () => {}
 /** shown: it is on the screen. hidden: it came through, but this computer doesn't show it. late: it hasn't come. here: no push in this browser, so only this page showed it. */
@@ -236,10 +239,22 @@ export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes
 
   useEffect(() => {
     const open = (e: MessageEvent) => { if (e.data?.type === 'pt:open' && /^\/(?![/\\])/.test(e.data.link)) nav(e.data.link) }
+    const pressed = new Set<string>()
+    // A button under a notification that this page showed: done as whoever is signed in here.
+    const press = async (e: MessageEvent) => {
+      if (e.data?.type !== 'pt:press') return
+      const { d, o, text, once } = e.data
+      e.ports[0]?.postMessage({ got: true })
+      if (pressed.has(once)) return
+      pressed.add(once)
+      const says = await post<{ says: string }>('/me/press', { d, o, text, once }).then(r => ({ ok: true, says: r.says }), x => ({ ok: false, says: x instanceof Error ? x.message : '' }))
+      e.ports[0]?.postMessage(says)
+      if (says.ok) { changed(); dispatchEvent(new Event('pt:unread')); dispatchEvent(new Event('pt:alert')) }
+    }
     const calls = 'BroadcastChannel' in window ? new BroadcastChannel('pt-calls') : null
     if (calls) calls.onmessage = hush // answered or dismissed, here or in another tab
     const want = () => setAsk(true)
-    navigator.serviceWorker?.addEventListener('message', open)
+    navigator.serviceWorker?.addEventListener('message', open); navigator.serviceWorker?.addEventListener('message', press)
     addEventListener('pt:call-answered', hush); addEventListener('pt:suggest', want)
     // Kept fresh on each visit: browsers change these addresses now and then.
     const fresh = () => { if (permission() === 'granted' && here.desktop) subscribe().catch(() => {}) }
@@ -249,7 +264,7 @@ export function Alerts({ hub, notes, chats }: { hub: HubConnection | null; notes
     // Someone who put the app on their home screen wants to hear from it, and iPhones ask only after a press.
     const soon = !inApp() && matchMedia('(display-mode: standalone)').matches ? setTimeout(suggest, 2500) : undefined
     if (inApp()) { askPhone().then(fresh).catch(() => {}); hearPhone(link => { if (/^\/(?![/\\])/.test(link)) goTo.current(link) }) } else fresh()
-    return () => { clearTimeout(soon); document.removeEventListener('visibilitychange', again); removeEventListener('online', again); hush(); calls?.close(); navigator.serviceWorker?.removeEventListener('message', open); removeEventListener('pt:call-answered', hush); removeEventListener('pt:suggest', want) }
+    return () => { clearTimeout(soon); document.removeEventListener('visibilitychange', again); removeEventListener('online', again); hush(); calls?.close(); navigator.serviceWorker?.removeEventListener('message', open); navigator.serviceWorker?.removeEventListener('message', press); removeEventListener('pt:call-answered', hush); removeEventListener('pt:suggest', want) }
   }, [nav])
 
   // On a phone it would lie over the message box, so it waits until the chat is closed.
@@ -283,9 +298,21 @@ function useBadge(notes: number, chats: number) {
 }
 
 /* ---------------- The bell ---------------- */
+/** Takes one, a kind, or everything off the list. A slip is undone from the toast. */
+export function useClearNotes() {
+  const toast = useToast()
+  return async (what: { id?: string; group?: string }, after: () => void) => {
+    try {
+      const { at, cleared } = await post<{ at: string; cleared: number }>('/notifications/clear', what)
+      const told = () => { dispatchEvent(new Event('pt:unread')); dispatchEvent(new Event('pt:alert')); after() }
+      told()
+      if (cleared) toast(what.id ? 'Notification cleared.' : 'Notifications cleared.', false, { label: 'Undo', onClick: () => { post('/notifications/bring-back', { at }).then(told, () => toast('Could not bring them back.', true)) } })
+    } catch { toast('Could not clear them. Please try again.', true); after() }
+  }
+}
 const LOOK: Record<Kind, [string, string]> = { messages: ['lavender', 'send'], mentions: ['lavender', 'chat'], calls: ['mint', 'chat'], tasks: ['yellow', 'list'], time: ['mint', 'clock'], leave: ['pink', 'leave'], other: ['sand', 'bell'] }
 const kindOf = (n: Note): Kind => (n.kind === 'call' || (n.kind === 'message' && n.title.includes(' started a call')) ? 'calls' : ['message', 'back'].includes(n.kind) ? 'messages' : ['mention', 'comment'].includes(n.kind) ? 'mentions'
-  : n.kind.includes('timesheet') ? 'time' : n.kind.includes('leave') ? 'leave' : ['assigned', 'done', 'project'].includes(n.kind) || n.kind.startsWith('task') ? 'tasks' : 'other')
+  : n.kind.includes('timesheet') || n.kind === 'hours' ? 'time' : n.kind.includes('leave') ? 'leave' : ['assigned', 'done', 'project'].includes(n.kind) || n.kind.startsWith('task') ? 'tasks' : 'other')
 
 export function Bell({ unread }: { unread: number }) {
   const [open, setOpen] = useState(false)
@@ -304,6 +331,9 @@ function BellPanel({ onClose }: { onClose: () => void }) {
   const now = () => new Date().toISOString(), told = () => dispatchEvent(new Event('pt:unread'))
   const read = (n: Note) => { if (n.readAt) return; setData(d => d && { unread: Math.max(0, d.unread - 1), items: d.items.map(x => (x.id === n.id ? { ...x, readAt: now() } : x)) }); post(`/notifications/${n.id}/read`).then(told, reload) }
   const all = () => { setData(d => d && { unread: 0, items: d.items.map(x => ({ ...x, readAt: x.readAt ?? now() })) }); post('/notifications/read-all').then(told, reload) }
+  const wipe = useClearNotes()
+  const clear = (n: Note) => { setData(d => d && { unread: Math.max(0, d.unread - (n.readAt ? 0 : 1)), items: d.items.filter(x => x.id !== n.id) }); void wipe({ id: n.id }, reload) }
+  const clearAll = () => { setData({ unread: 0, items: [] }); void wipe({}, reload) }
   // What is new comes first, then the latest.
   const items = [...(data?.items ?? [])].sort((a, b) => Number(!!a.readAt) - Number(!!b.readAt)).slice(0, 8)
   return <div ref={box} className="bell" role="dialog" aria-label="Notifications" tabIndex={-1}>
@@ -313,7 +343,9 @@ function BellPanel({ onClose }: { onClose: () => void }) {
       : !items.length ? <p className="bell-none"><b>Nothing here yet</b>Mentions, new tasks, approvals and leave show up here.</p>
         : items.map(n => { const [tone, name] = LOOK[kindOf(n)]; return <div key={n.id} className={'bell-item' + (n.readAt ? '' : ' new')}>
           <Link to={n.link || '/notifications'} onClick={() => { read(n); onClose() }}><span className={`tile-icon ${tone}`}><Icon name={name} size={17} /></span><span><b>{n.title}</b><small>{[n.body, ago(n.createdAt)].filter(Boolean).join(' · ')}</small></span></Link>
-          {!n.readAt && <button type="button" aria-label={`Mark as read: ${n.title}`} title="Mark as read" onClick={() => read(n)}><i /></button>}</div> })}</div>
-    <Link to="/notifications" className="btn ghost small" onClick={onClose}>See all notifications</Link>
+          {!n.readAt && <button type="button" aria-label={`Mark as read: ${n.title}`} title="Mark as read" onClick={() => read(n)}><i /></button>}
+          <button type="button" className="bell-x" aria-label={`Clear: ${n.title}`} title="Clear" onClick={() => clear(n)}><Icon name="x" size={15} /></button></div> })}</div>
+    <footer><Link to="/notifications" className="btn small" onClick={onClose}>See all notifications</Link>
+      {items.length > 0 && <button type="button" className="btn ghost small" onClick={clearAll}>Clear all</button>}</footer>
   </div>
 }

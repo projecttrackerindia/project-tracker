@@ -106,6 +106,8 @@ public sealed class Erasure(AppDbContext db, TenantContext tenant, Leaving leavi
         await db.Set<LeaveLine>().Where(l => l.MemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.Set<PresenceChoice>().Where(x => x.MemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.Set<AlertChoice>().Where(x => x.MemberId == m.Id).ExecuteDeleteAsync(ct);
+        await db.Set<MemberBlock>().Where(x => x.MemberId == m.Id || x.BlockedMemberId == m.Id).ExecuteDeleteAsync(ct);
+        await db.Set<ChatReport>().Where(x => x.ReporterMemberId == m.Id || x.AboutMemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.AiUsage.Where(x => x.MemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.ProjectMembers.IgnoreQueryFilters(AppDbContext.AlsoHidden).Where(x => x.MemberId == m.Id).ExecuteDeleteAsync(ct);
         await db.ConversationMembers.IgnoreQueryFilters(AppDbContext.AlsoHidden).Where(x => x.MemberId == m.Id)

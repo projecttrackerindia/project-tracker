@@ -11,6 +11,7 @@ import type { MyWork as MyWorkData, Task, Timer } from '../types'
 import { ErrorState, Icon, Section } from '../ui'
 import { TimerCard } from '../timer'
 import { clearTitles } from '../week'
+import { TodayHours } from '../today-hours'
 
 const SHEET: Record<string, [string, string]> = {
   Draft: ['Timesheet not sent yet', ''], Submitted: ['Timesheet sent', 'Your hours are locked while they are checked.'],
@@ -63,6 +64,7 @@ export default function MyWork() {
   return (
     <Page eyebrow={fmtDay(d.today)} title={`${greeting()}, ${firstName(me?.name)}.`}
       subtitle={count ? `${count} open task${count === 1 ? '' : 's'}${lateCount ? `, ${lateCount} late` : ''}.` : 'Nothing is waiting for you right now.'} actions={actions}>
+      <TodayHours />
       <div className="tm-cols top">
         <div className="stack tm-side">
           <Section title="My tasks" action={<Link to="/tasks?mine=1" className="tm-all">Open as a list</Link>}>

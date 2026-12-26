@@ -2,6 +2,8 @@
 .labels { display: inline-flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .label { max-width: 160px; padding: 2px 9px; border-radius: 999px; background: #d7d7cf; color: var(--ink); font-size: 12px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .label.more { background: #ecece7; }
+/* The heading of a field has the same class name and is only words. */
+.field > .label, .field > .spread > .label { max-width: none; padding: 0; border-radius: 0; background: none; font-size: 13px; line-height: inherit; overflow: visible; }
 .label-btn { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 42px; padding: 6px 14px; border: 1px solid transparent; border-radius: 14px; background: #fff; font-size: 14px; text-align: left; cursor: pointer; }
 .label-btn:hover { border-color: #b9b9b2; } .label-btn[aria-expanded='true'] { border-color: var(--ink); }
 .label-btn svg { flex: none; }

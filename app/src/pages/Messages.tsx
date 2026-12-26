@@ -23,6 +23,7 @@ import { ShowMore } from '../lists'
 import { Page } from '../Shell'
 import { suggest } from '../notify'
 import { AwayLine, Face, PresenceLine } from '../presence'
+import { BlockedLine, isBlocked, loadBlocked, ReportDialog, useBlocked } from '../safety'
 import type { Conversation, FileNews, Member, Message, Quote, Reaction } from '../types'
 import { Avatar, Empty, ErrorState, Icon, Loading } from '../ui'
 
@@ -151,7 +152,7 @@ export default function Messages() {
     if (here && !mine && away) setMarker(old => old ?? m.id)
     const watching = here && !away && read.current.end && !read.current.held // it will be read in a moment
     setConvos(list => list?.map(c => (c.id !== m.conversationId ? c : { ...c, unread: mine || watching ? c.unread : c.unread + 1, mentioned: c.mentioned || (!mine && !watching && (!!m.mentionsAll || !!m.mentionIds?.includes(me?.memberId ?? ''))),
-      ...(m.parentMessageId ? {} : { preview: `${firstName(byId(m.authorMemberId)?.name) || 'Someone'}: ${summary(m)}`, lastAt: m.createdAt }) })).sort((a, b) => b.lastAt.localeCompare(a.lastAt)) ?? null)
+      ...(m.parentMessageId ? {} : { preview: isBlocked(m.authorMemberId) ? 'From someone you blocked' : `${firstName(byId(m.authorMemberId)?.name) || 'Someone'}: ${summary(m)}`, lastAt: m.createdAt }) })).sort((a, b) => b.lastAt.localeCompare(a.lastAt)) ?? null)
     if (!mine && !here) dispatchEvent(new Event('pt:unread'))
   }
 
@@ -342,7 +343,11 @@ export default function Messages() {
   }, 'Marked as unread.')
   const answer = (key: string, q?: Quote) => { setQuotes(all => ({ ...all, [key]: q })); const d = draft(key); setDraft(key, { text: d?.text ?? '', ids: d?.ids, quote: q }) }
   const pin = (m: Message, on = !m.pinned) => run(async () => { await (on ? put(`/messages/${m.id}/pin`, {}) : del(`/messages/${m.id}/pin`)); pinnedNow(m.conversationId, m.id, on) }, on ? 'Pinned for everyone in this chat.' : 'Unpinned.')
+  const [reporting, setReporting] = useState<{ m?: Message; memberId: string } | null>(null)
+  const blocked = useBlocked()
+  useEffect(() => { void loadBlocked() }, [])
   const actions: MessageActions = {
+    report: m => setReporting({ m, memberId: m.authorMemberId }),
     pin: m => { void pin(m) }, forward: setPassing, show: m => show(m),
     react: (m, emoji) => { run(async () => { const reactions = await post<Reaction[]>(`/messages/${m.id}/reactions`, { emoji }); everywhere(m.id, x => ({ ...x, reactions })) }) },
     edit: (m, body) => run(async () => { const n = await patch<Message>(`/messages/${m.id}`, { body }); everywhere(m.id, x => ({ ...x, body: n.body, editedAt: n.editedAt })); return true }),
@@ -430,8 +435,8 @@ export default function Messages() {
                       {marker === m.id && <div className="new-sep" data-new><span>New</span></div>}
                       <MessageItem m={m} on={{ ...actions, reply: x => answer(activeId!, quoteOf(x)), thread: openThread, info: setInfo, unread: x => { void markUnread(x.id) } }} sent={progress(m, i)} joined={!newDay && marker !== m.id && follows(m, p)} projectId={active?.projectId} last={i === shown.length - 1} /></div> })}
                   </Scroller>}
-              {active?.kind === 'Direct' && <AwayLine id={active.otherMemberId} />}
-              {activeId && <Composer key={'box' + activeId} place={`chat:${activeId}`} focus onSend={b => send(b)} onTyping={() => { hub?.invoke('Typing', activeId).catch(() => {}) }} dropRef={pane} placeholder={`Message ${active ? title(active) : ''}`}
+              {active?.kind === 'Direct' && !blocked.has(active.otherMemberId ?? '') && <AwayLine id={active.otherMemberId} />}
+              {active?.kind === 'Direct' && active.otherMemberId && blocked.has(active.otherMemberId) ? <BlockedLine id={active.otherMemberId} name={title(active)} /> : activeId && <Composer key={'box' + activeId} place={`chat:${activeId}`} focus onSend={b => send(b)} onTyping={() => { hub?.invoke('Typing', activeId).catch(() => {}) }} dropRef={pane} placeholder={`Message ${active ? title(active) : ''}`}
                 {...box(activeId)} />}
               <p className="pane-hint">Enter sends, Shift+Enter adds a line. Type @ to mention someone. Drop files anywhere here.</p>
             </>}
@@ -442,8 +447,9 @@ export default function Messages() {
       )}
       {calling && active && <CallDialog title={title(active)} conversationId={active.id} manual={calling.manual} note={calling.note} onStart={() => { void begin(active.id, openCallTab()); if (params.get('call')) setParams({ c: active.id }, { replace: true }) }} onSent={m => { arrive(m); endAsk() }} onClose={endAsk} />}
       {info && <MessageInfo m={info} marks={info.parentMessageId ? readers[info.parentMessageId] ?? NOBODY : marks} direct={active?.kind === 'Direct'} onClose={() => setInfo(null)} />}
-      {details && active && <Details onUnread={chat?.items.some(m => m.authorMemberId !== me?.memberId && !m.deleted) ? () => { void markUnread() } : undefined} c={active} name={title(active)} onClose={() => setDetails(false)} onDirect={direct}
+      {details && active && <Details onUnread={chat?.items.some(m => m.authorMemberId !== me?.memberId && !m.deleted) ? () => { void markUnread() } : undefined} c={active} name={title(active)} onClose={() => setDetails(false)} onDirect={direct} onReport={memberId => { setDetails(false); setReporting({ memberId }) }}
         onChange={p => { if (p) setConvos(l => l?.map(c => (c.id === active.id ? { ...c, ...p } : c)) ?? null); else reload() }} onLeft={() => { setDetails(false); setConvos(l => l?.filter(c => c.id !== active.id) ?? null); setParams({}, { replace: true }) }} />}
+      {reporting && <ReportDialog m={reporting.m} memberId={reporting.memberId} onClose={() => setReporting(null)} />}
       {passing && convos && <ForwardDialog m={passing} convos={convos} people={others} title={title} face={c => <ChatFace c={c} name={title(c)} size={38} />} onClose={() => setPassing(null)}
         onSent={made => { setPassing(null); made.forEach(arrive); if (made.some(x => !convos.some(c => c.id === x.conversationId))) reload(); toast(made.length > 1 ? `Forwarded to ${made.length} chats.` : 'Forwarded.', false, made.length === 1 ? { label: 'Open', onClick: () => openChat(made[0].conversationId) } : undefined) }} />}
       {newOpen && <NewMessage people={others} onClose={() => setNewOpen(false)} onPick={direct} onGroup={id => { void goGroup(id) }} />}

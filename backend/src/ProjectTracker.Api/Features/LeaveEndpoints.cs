@@ -29,6 +29,26 @@ public static class LeaveEndpoints
         return l.Type == LeaveType.HalfDay ? days * 0.5m : days;
     }
 
+    /// <summary>Also from the button under a notification (Presses).</summary>
+    internal static async Task<IResult> DecideLeaveAsync(Guid id, ReviewRequest req, bool approve, CurrentMember me, AppDbContext db, ApprovalRouter router,
+        Notifier notify, Audit audit, CancellationToken ct)
+    {
+        var l = await db.LeaveRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (l is null) return Results.NotFound();
+        if (l.Status != LeaveStatus.Pending) return Results.Problem("This request was already decided.", statusCode: 409);
+        var requester = await db.Members.AsNoTracking().FirstAsync(m => m.Id == l.MemberId, ct);
+        if ((l.ApproverMemberId != me.Id || me.IsGuest) && !await router.CanApproveAsync(me.Member!, requester, Perm.ApproveLeave, ct)) return Results.Problem("Only their manager or someone who approves for everyone can do this.", statusCode: 403, title: "NOT_ALLOWED");
+        l.Status = approve ? LeaveStatus.Approved : LeaveStatus.Declined;
+        l.DecidedAt = DateTimeOffset.UtcNow; l.ApproverMemberId = me.Id; l.DecisionNote = Validation.Clean(req.Note, 500);
+        await notify.NotifyAsync(l.MemberId, approve ? "leave-approved" : "leave-declined",
+            approve ? $"Your time off on {l.StartDate:d MMM} is approved" : $"Your time off on {l.StartDate:d MMM} was declined",
+            l.DecisionNote, "/leave", mail: n => new Mail(EmailTopic.Time, n.Title, EmailTemplates.Notification(n.Kind, n.Title,
+                $"{l.StartDate:ddd d MMM}{(l.EndDate != l.StartDate ? $" – {l.EndDate:ddd d MMM}" : "")}{(l.DecisionNote.Length > 0 ? ". There is a note for you in the app." : "")}", notify.App + "/leave")), ct: ct);
+        audit.Log(me.UserId, approve ? "leave.approved" : "leave.declined", "LeaveRequest", l.Id);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { l.Id, status = l.Status.ToString() });
+    }
+
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api").RequireAuthorization("member");
@@ -129,7 +149,7 @@ public static class LeaveEndpoints
             if (approver.Id == me.Id) { l.Status = LeaveStatus.Approved; l.DecidedAt = DateTimeOffset.UtcNow; }
             else await notify.NotifyAsync(approver.Id, "approve-leave", $"{name} asked for time off", // never which kind: that can be about someone's health
                 $"{req.StartDate:ddd d MMM}{(req.EndDate != req.StartDate ? $" – {req.EndDate:ddd d MMM}" : "")}", "/leave",
-                email: true, about: new(Person: who.Id), ct: ct);
+                email: true, about: new(Person: who.Id, Target: l.Id), ct: ct);
             if (who.Id != me.Id)
                 await notify.NotifyAsync(who.Id, "leave", l.Status == LeaveStatus.Approved ? "Time off was added for you" : "Time off was requested for you",
                     $"{req.StartDate:ddd d MMM}{(req.EndDate != req.StartDate ? $" – {req.EndDate:ddd d MMM}" : "")}", "/leave", email: true, ct: ct);
@@ -139,29 +159,10 @@ public static class LeaveEndpoints
             return Results.Ok(new { l.Id, status = l.Status.ToString(), approver = approver.Id });
         });
 
-        async Task<IResult> DecideLeave(Guid id, ReviewRequest req, bool approve, CurrentMember me, AppDbContext db, ApprovalRouter router,
-            Notifier notify, Audit audit, CancellationToken ct)
-        {
-            var l = await db.LeaveRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
-            if (l is null) return Results.NotFound();
-            if (l.Status != LeaveStatus.Pending) return Results.Problem("This request was already decided.", statusCode: 409);
-            var requester = await db.Members.AsNoTracking().FirstAsync(m => m.Id == l.MemberId, ct);
-            if ((l.ApproverMemberId != me.Id || me.IsGuest) && !await router.CanApproveAsync(me.Member!, requester, Perm.ApproveLeave, ct)) return Results.Problem("Only their manager or someone who approves for everyone can do this.", statusCode: 403, title: "NOT_ALLOWED");
-            l.Status = approve ? LeaveStatus.Approved : LeaveStatus.Declined;
-            l.DecidedAt = DateTimeOffset.UtcNow; l.ApproverMemberId = me.Id; l.DecisionNote = Validation.Clean(req.Note, 500);
-            await notify.NotifyAsync(l.MemberId, approve ? "leave-approved" : "leave-declined",
-                approve ? $"Your time off on {l.StartDate:d MMM} is approved" : $"Your time off on {l.StartDate:d MMM} was declined",
-                l.DecisionNote, "/leave", mail: n => new Mail(EmailTopic.Time, n.Title, EmailTemplates.Notification(n.Kind, n.Title,
-                    $"{l.StartDate:ddd d MMM}{(l.EndDate != l.StartDate ? $" – {l.EndDate:ddd d MMM}" : "")}{(l.DecisionNote.Length > 0 ? ". There is a note for you in the app." : "")}", notify.App + "/leave")), ct: ct);
-            audit.Log(me.UserId, approve ? "leave.approved" : "leave.declined", "LeaveRequest", l.Id);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(new { l.Id, status = l.Status.ToString() });
-        }
-
         g.MapPost("/leave/{id:guid}/approve", (Guid id, ReviewRequest req, CurrentMember me, AppDbContext db, ApprovalRouter r, Notifier n, Audit a, CancellationToken ct)
-            => DecideLeave(id, req, true, me, db, r, n, a, ct));
+            => DecideLeaveAsync(id, req, true, me, db, r, n, a, ct));
         g.MapPost("/leave/{id:guid}/decline", (Guid id, ReviewRequest req, CurrentMember me, AppDbContext db, ApprovalRouter r, Notifier n, Audit a, CancellationToken ct)
-            => DecideLeave(id, req, false, me, db, r, n, a, ct));
+            => DecideLeaveAsync(id, req, false, me, db, r, n, a, ct));
         // Days that are over stay on record: cancelling a leave that has begun gives back only what is still ahead.
         g.MapPost("/leave/{id:guid}/cancel", async (Guid id, CurrentMember me, AppDbContext db, Notifier notify, Audit audit, TimeProvider clock, CancellationToken ct) =>
         {

@@ -243,6 +243,7 @@ public static class CallEndpoints
             var conv = await db.Conversations.Include(c => c.Members).FirstOrDefaultAsync(c => c.Id == id, ct);
             if (conv is null || conv.Members.All(m => m.MemberId != me.Id)) return Results.NotFound();
             if (me.Refuse(Perm.Calls) is { } no) return no;
+            if (await SafetyEndpoints.RefuseAsync(db, conv, me, ct) is { } shut) return shut;
             string? url;
             if (req.Url is { Length: > 0 } given)
             {
@@ -271,7 +272,7 @@ public static class CallEndpoints
             var author = await db.Members.Where(m => m.Id == me.Id).Select(m => m.User!.Name).FirstAsync(ct);
             var where = conv.Kind == ConversationKind.Project ? " in " + (await db.Projects.Where(p => p.Id == conv.ProjectId).Select(p => p.Name).FirstOrDefaultAsync(ct) ?? PeopleEndpoints.GroupName(conv)) : "";
             var sees = conv.ProjectId is { } cp ? await ProjectAccess.WhoSeesAsync(db, cp, ct) : null;
-            var off = conv.Members.Where(m => ChatRules.Level(m, conv, DateTimeOffset.UtcNow) == ChatAlerts.Off).Select(m => m.MemberId).ToHashSet(); // muted: the call is in the chat, and rings nobody
+            var off = conv.Members.Where(m => ChatRules.Level(m, conv, DateTimeOffset.UtcNow) == ChatAlerts.Off).Select(m => m.MemberId).Union(await SafetyEndpoints.DeafToAsync(db, me.Id, ct)).ToHashSet(); // muted: the call is in the chat, and rings nobody
             foreach (var m in conv.Members.Where(m => m.MemberId != me.Id && !off.Contains(m.MemberId) && sees?.Contains(m.MemberId) != false))
                 await notify.NotifyAsync(m.MemberId, "message", $"{author} started a call{where}", "", $"/messages?c={id}", about: new(Chat: id), ct: ct);
             await db.SaveChangesAsync(ct);

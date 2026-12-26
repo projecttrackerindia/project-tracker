@@ -8,7 +8,7 @@ using TaskStatus = ProjectTracker.Api.Domain.TaskStatus;
 namespace ProjectTracker.Api.Features;
 
 public record ProjectRequest(string Name, string? Goal, string? Color, Guid? LeadMemberId, Guid[]? MemberIds,
-    DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, bool CreateChat = true, string? Visibility = null);
+    DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, bool CreateChat = true, string? Visibility = null, bool SameNameOk = false);
 public record ProjectDto(Guid Id, string Name, string Key, string Goal, string Color, Guid? LeadMemberId, Guid[] MemberIds,
     DateOnly? StartDate, DateOnly? EndDate, decimal? HoursBudget, decimal? LoggedHours, int OpenTasks, int DoneTasks,
     int Progress, string Health, bool BudgetWarning, string Visibility);
@@ -135,6 +135,17 @@ public static class WorkEndpoints
         }
         db.ProjectMembers.Add(new ProjectMember { ProjectId = p.Id, MemberId = who });
         return null;
+    }
+
+    /// <summary>A name without capitals, spaces and signs: "Phone Pay API" and "phonepay-api" are the same.</summary>
+    internal static string Plain(string name) => new string([.. name.Normalize(System.Text.NormalizationForm.FormKC).Where(char.IsLetterOrDigit)]).ToLowerInvariant() is { Length: > 0 } s ? s : name.Trim();
+
+    /// <summary>Another project with this name, if there is one this person can see. A hidden one isn't given away.</summary>
+    private static async Task<IResult?> AlikeAsync(AppDbContext db, string name, Guid? self, CancellationToken ct)
+    {
+        var want = Plain(name);
+        var twin = (await db.Projects.Where(p => p.ArchivedAt == null && p.Id != self).Select(p => p.Name).ToListAsync(ct)).Find(n => Plain(n) == want);
+        return twin is null ? null : Results.Problem($"There is already a project called “{twin}”.", statusCode: 409, title: "SAME_NAME");
     }
 
     /// <summary>Only an admin's project setting or its lead counts; a guest can be on a team but never lead it.</summary>
@@ -304,6 +315,7 @@ public static class WorkEndpoints
             if (Names.Refuse(req.Name, "name") is { } badName) return badName;
             var name = Names.Clean(req.Name, 120);
             if (name.Length == 0) return Refs.Invalid("name", "Give the project a name.");
+            if (!req.SameNameOk && await AlikeAsync(db, name, null, ct) is { } twin) return twin;
             var baseKey = new string(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]))
                 .Where(char.IsAsciiLetterOrDigit).Take(3).ToArray());
             if (baseKey.Length < 2) baseKey = (new string(name.Where(char.IsAsciiLetter).ToArray()).ToUpperInvariant() + "PRJ")[..3];
@@ -341,7 +353,11 @@ public static class WorkEndpoints
             if (!await Refs.MemberAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "That person isn't in this workspace.");
             if (req.LeadMemberId != p.LeadMemberId && await IsGuestAsync(db, req.LeadMemberId, ct)) return Refs.Invalid("leadMemberId", "A guest can't lead a project.");
             if (Names.Refuse(req.Name, "name", p.Name) is { } badName) return badName;
-            if (Names.Clean(req.Name, 120) is { Length: > 0 } newName) p.Name = newName;
+            if (Names.Clean(req.Name, 120) is { Length: > 0 } newName)
+            {
+                if (!req.SameNameOk && Plain(newName) != Plain(p.Name) && await AlikeAsync(db, newName, p.Id, ct) is { } twin) return twin;
+                p.Name = newName;
+            }
             p.Goal = Validation.Clean(req.Goal ?? p.Goal, 300);
             p.Color = Validation.Color(req.Color, p.Color);
             var (hadLead, had) = (p.LeadMemberId, p.Members.Select(m => m.MemberId).ToHashSet());

@@ -10,6 +10,7 @@ namespace ProjectTracker.Api.Features;
 public record StartTimerRequest(Guid TaskId);
 public record TimerDto(Guid TaskId, string TaskTitle, string ProjectName, DateTimeOffset StartedAt);
 public record ManualTimeRequest(Guid? TaskId, DateOnly Date, decimal Hours, string? Note, Guid? ProjectId = null);
+public record TodayRequest(DateOnly Date, TodayEntry[]? Items);
 public record WeekRequest(DateOnly WeekStart);
 public record RemindRequest(DateOnly WeekStart, Guid[]? MemberIds);
 public record ReviewRequest(string? Note);
@@ -84,6 +85,27 @@ public static class TimeEndpoints
 
     internal static string ReminderLink(DateOnly weekStart) => $"/time?week={weekStart:yyyy-MM-dd}";
 
+    /// <summary>Also from the button under a notification (Presses).</summary>
+    internal static async Task<IResult> DecideAsync(Guid id, ReviewRequest req, bool approve, CurrentMember me, AppDbContext db, ApprovalRouter router,
+        Notifier notify, Audit audit, CancellationToken ct)
+    {
+        var s = await db.Timesheets.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (s is null) return Results.NotFound();
+        if (s.Status != TimesheetStatus.Submitted) return Results.Problem("This timesheet isn't waiting for review.", statusCode: 409);
+        var m = await db.Members.AsNoTracking().FirstAsync(x => x.Id == s.MemberId, ct);
+        if ((s.ReviewerMemberId != me.Id || me.IsGuest) && !await router.CanApproveAsync(me.Member!, m, Perm.ApproveTimesheets, ct)) return Results.Problem("Only their manager or someone who approves for everyone can do this.", statusCode: 403, title: "NOT_ALLOWED");
+        if (!approve && string.IsNullOrWhiteSpace(req.Note)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["note"] = ["Say what needs fixing."] });
+        s.Status = approve ? TimesheetStatus.Approved : TimesheetStatus.Returned;
+        s.ReviewedAt = DateTimeOffset.UtcNow; s.ReviewerMemberId = me.Id; s.ReviewNote = Validation.Clean(req.Note, 1000);
+        await notify.NotifyAsync(s.MemberId, approve ? "timesheet-approved" : "timesheet-returned",
+            approve ? $"Your timesheet for {s.WeekStart:d MMM} is approved" : $"Your timesheet for {s.WeekStart:d MMM} was sent back",
+            s.ReviewNote, "/my-work", mail: n => new Mail(EmailTopic.Time, n.Title, EmailTemplates.Notification(n.Kind, n.Title,
+                approve ? $"{s.WeekStart:d MMM} to {s.WeekStart.AddDays(6):d MMM}" : "Read the note in the app, fix your week and send it again.", notify.App + "/my-work")), ct: ct);
+        audit.Log(me.UserId, approve ? "timesheet.approved" : "timesheet.returned", "Timesheet", s.Id);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { s.Id, status = s.Status.ToString() });
+    }
+
     public static void Map(WebApplication app)
     {
         var g = app.MapGroup("/api").RequireAuthorization("member");
@@ -142,6 +164,10 @@ public static class TimeEndpoints
             await db.SaveChangesAsync(ct);
             return Results.Ok(new TimeLogDto(e.Id, e.MemberId, e.Date, req.Hours, e.Note, e.Source.ToString()));
         });
+
+        // ---------- The whole day in one press ----------
+        g.MapGet("/time/today", async (CurrentMember me, HoursToday today, CancellationToken ct) => Results.Ok(me.IsGuest ? null : await today.LookAsync(me.Workspace!, me.Member!, ct)));
+        g.MapPost("/time/today", (TodayRequest req, CurrentMember me, HoursToday today, CancellationToken ct) => today.SaveAsync(me.Workspace!, me.Member!, req.Date, req.Items, null, ct));
 
         g.MapDelete("/time/{id:guid}", async (Guid id, CurrentMember me, AppDbContext db, CancellationToken ct) =>
         {
@@ -272,7 +298,7 @@ public static class TimeEndpoints
             {
                 sheet.Status = TimesheetStatus.Submitted;
                 await notify.NotifyAsync(approver.Id, "approve-timesheet", $"{name} sent their timesheet",
-                    $"Week of {start:d MMM}", $"/time/review/{sheet.Id}", email: true, about: new(Person: me.Id), ct: ct);
+                    $"Week of {start:d MMM}", $"/time/review/{sheet.Id}", email: true, about: new(Person: me.Id, Target: sheet.Id), ct: ct);
             }
             audit.Log(me.UserId, "timesheet.submitted", "Timesheet", sheet.Id);
             await db.SaveChangesAsync(ct);
@@ -334,29 +360,9 @@ public static class TimeEndpoints
             return Results.Ok(new { s.Id, s.MemberId, s.WeekStart, status = s.Status.ToString(), s.SubmittedAt, s.ReviewNote, s.ReviewerMemberId, canReview });
         });
 
-        async Task<IResult> Decide(Guid id, ReviewRequest req, bool approve, CurrentMember me, AppDbContext db, ApprovalRouter router,
-            Notifier notify, Audit audit, CancellationToken ct)
-        {
-            var s = await db.Timesheets.FirstOrDefaultAsync(x => x.Id == id, ct);
-            if (s is null) return Results.NotFound();
-            if (s.Status != TimesheetStatus.Submitted) return Results.Problem("This timesheet isn't waiting for review.", statusCode: 409);
-            var m = await db.Members.AsNoTracking().FirstAsync(x => x.Id == s.MemberId, ct);
-            if ((s.ReviewerMemberId != me.Id || me.IsGuest) && !await router.CanApproveAsync(me.Member!, m, Perm.ApproveTimesheets, ct)) return Results.Problem("Only their manager or someone who approves for everyone can do this.", statusCode: 403, title: "NOT_ALLOWED");
-            if (!approve && string.IsNullOrWhiteSpace(req.Note)) return Results.ValidationProblem(new Dictionary<string, string[]> { ["note"] = ["Say what needs fixing."] });
-            s.Status = approve ? TimesheetStatus.Approved : TimesheetStatus.Returned;
-            s.ReviewedAt = DateTimeOffset.UtcNow; s.ReviewerMemberId = me.Id; s.ReviewNote = Validation.Clean(req.Note, 1000);
-            await notify.NotifyAsync(s.MemberId, approve ? "timesheet-approved" : "timesheet-returned",
-                approve ? $"Your timesheet for {s.WeekStart:d MMM} is approved" : $"Your timesheet for {s.WeekStart:d MMM} was sent back",
-                s.ReviewNote, "/my-work", mail: n => new Mail(EmailTopic.Time, n.Title, EmailTemplates.Notification(n.Kind, n.Title,
-                    approve ? $"{s.WeekStart:d MMM} to {s.WeekStart.AddDays(6):d MMM}" : "Read the note in the app, fix your week and send it again.", notify.App + "/my-work")), ct: ct);
-            audit.Log(me.UserId, approve ? "timesheet.approved" : "timesheet.returned", "Timesheet", s.Id);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(new { s.Id, status = s.Status.ToString() });
-        }
-
         g.MapPost("/timesheets/{id:guid}/approve", (Guid id, ReviewRequest req, CurrentMember me, AppDbContext db, ApprovalRouter r, Notifier n, Audit a, CancellationToken ct)
-            => Decide(id, req, true, me, db, r, n, a, ct));
+            => DecideAsync(id, req, true, me, db, r, n, a, ct));
         g.MapPost("/timesheets/{id:guid}/return", (Guid id, ReviewRequest req, CurrentMember me, AppDbContext db, ApprovalRouter r, Notifier n, Audit a, CancellationToken ct)
-            => Decide(id, req, false, me, db, r, n, a, ct));
+            => DecideAsync(id, req, false, me, db, r, n, a, ct));
     }
 }

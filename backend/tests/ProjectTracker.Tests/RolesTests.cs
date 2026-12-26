@@ -194,6 +194,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/time", Everyone, body: new { projectId = open, date = Week.AddDays(-7), hours = 1 }),
             R("POST /api/time #team-only", sees, body: new { projectId = closed, date = Week.AddDays(-7), hours = 1 }),
             R("DELETE /api/time/{id:guid}", "D", async _ => ($"/api/time/{await Add(new TimeEntry { MemberId = id['D'], Date = Week.AddDays(-7), Minutes = 5 }, e => e.Id)}", null)),
+            R("GET /api/time/today", Everyone), R("POST /api/time/today", Everyone, body: new { date = Today, items = Array.Empty<object>() }),
             R("GET /api/time/week", line, $"/api/time/week?memberId={id['D']}"),
             R("GET /api/time/team", Everyone),
             R("GET /api/time/history/{memberId:guid}", line, $"/api/time/history/{id['D']}"),
@@ -293,7 +294,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/privacy/requests/{id:guid}/approve", "O", async _ => ($"/api/privacy/requests/{await NewErasure()}/approve", new { code = "" })),
             R("POST /api/privacy/requests/{id:guid}/undo", "O", async _ => ($"/api/privacy/requests/{await NewErasure()}/undo", null)),
             R("GET /api/workspace/closure", Everyone), R("POST /api/workspace/close", "O", body: new { name = "", code = "" }), R("POST /api/workspace/reopen", "O"), R("GET /api/workspace/export", "O"),
-            R("GET /api/notifications", Everyone), R("POST /api/notifications/read-all", Everyone),
+            R("GET /api/notifications", Everyone), R("POST /api/notifications/read-all", Everyone), R("POST /api/notifications/clear", Everyone, body: new { id = Guid.NewGuid() }), R("POST /api/notifications/bring-back", Everyone, body: new { at = DateTimeOffset.UtcNow }),
             R("POST /api/notifications/{id:guid}/read", Everyone, $"/api/notifications/{Guid.NewGuid()}/read"),
             // Reports and the assistant (not set up here, so whoever may use it is told so)
             R("GET /api/reports/weekly", Staff), R("POST /api/reports/weekly/test", Admins), R("GET /api/audit", Admins),
@@ -315,6 +316,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("PUT /api/members/{id:guid} #the owner", "O", $"/api/members/{id['O']}", new { title = "Founder" }),
             R("DELETE /api/members/{id:guid}", Admins, async _ => ($"/api/members/{await NewPerson()}", null)),
             R("GET /api/members/{id:guid}/handover", Admins, $"/api/members/{id['D']}/handover"), R("GET /api/members/{id:guid}/handover #the owner", "O", $"/api/members/{id['O']}/handover"),
+            R("POST /api/members/{id:guid}/invite-again", Admins, async _ => ($"/api/members/{await NewPerson(MemberStatus.Invited)}/invite-again", null)),
             R("GET /api/members/former", Admins), R("POST /api/members/{id:guid}/restore", Admins, async _ => ($"/api/members/{await NewPerson(MemberStatus.Removed)}/restore", null)),
             R("GET /api/members/{id:guid}/access", line, $"/api/members/{id['D']}/access"),
             R("GET /api/teams", Everyone), R("GET /api/offices", Everyone), R("GET /api/holidays", Everyone),
@@ -330,6 +332,12 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("GET /api/billing", Admins), R("POST /api/billing/refresh", Admins), R("PUT /api/billing/details", Admins, body: new { name = "Roles Ltd" }),
             R("POST /api/billing/quote", Admins, body: new { plan = "team", period = "monthly", seats = 20 }), R("POST /api/billing/checkout", Admins, body: new { plan = "team", period = "monthly", seats = 20 }),
             R("POST /api/billing/cancel", Admins),
+            // Reporting and blocking. A guest only knows the people they work with.
+            R("POST /api/me/press", "", body: new { d = 3, o = Guid.NewGuid(), once = Guid.NewGuid() }), // a task that isn't there: each act has its own check, see EverydayFiveTests
+            R("GET /api/reports", Admins), R("POST /api/reports", inChat, async _ => ("/api/reports", new { messageId = await NewMessage(openChat, 'D'), reason = "Other" })),
+            R("POST /api/reports #someone a guest doesn't work with", Staff, async _ => ("/api/reports", new { memberId = await NewPerson(), reason = "Other" })),
+            R("POST /api/reports/{id:guid}/close", Admins, async _ => ($"/api/reports/{await Add(new ChatReport { ReporterMemberId = id['D'], AboutMemberId = id['M'], Reason = "Other" }, r => r.Id)}/close", new { })),
+            R("GET /api/blocks", Everyone), R("PUT /api/blocks/{memberId:guid}", Staff, async _ => ($"/api/blocks/{await NewPerson()}", null)), R("DELETE /api/blocks/{memberId:guid}", Everyone, $"/api/blocks/{Guid.NewGuid()}"),
         ];
     }
 
@@ -350,8 +358,8 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
         var table = Table();
         var routes = factory.Services.GetServices<EndpointDataSource>().SelectMany(s => s.Endpoints).OfType<RouteEndpoint>()
             .SelectMany(e => (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? []).Select(m => $"{m} /{e.RoutePattern.RawText!.Trim('/')}")).Distinct()
-            // Signing in, the product owner's own panel (its own check, in BillingTests), Razorpay's signed notices, the public announcement, the signed links under emails, and signing everyone out, which would end the rest of this test (VaptAuthTests has it).
-            .Where(r => !new[] { " /api/auth/", " /api/platform", " /api/webhooks/", " /api/announcement", " /health", " /api/email/", " /api/workspace/security/sign-out-everyone" }.Any(r.Contains)).ToList();
+            // Signing in, the product owner's own panel (its own check, in BillingTests), Razorpay's signed notices, the public announcement, the signed links under emails, the signed buttons under notifications (EverydayFiveTests), and signing everyone out, which would end the rest of this test (VaptAuthTests has it).
+            .Where(r => !new[] { " /api/auth/", " /api/platform", " /api/webhooks/", " /api/announcement", " /health", " /api/email/", " /api/press", " /api/workspace/security/sign-out-everyone" }.Any(r.Contains)).ToList();
         Assert.Empty(routes.Except(table.Select(t => t.Route.Split(" #")[0])).Select(r => r + " has no row in the permissions table"));
         Assert.Empty(table.Select(t => t.Route.Split(" #")[0]).Except(routes));
 

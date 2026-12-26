@@ -113,7 +113,7 @@ public sealed class PresenceRulesTests
     [Fact]
     public void Nothing_private_leaves_the_app()
     {
-        Assert.Equal(("Meera asked for time off", ""), AlertRules.Outside("approve-leave", "Meera asked for sick leave", "Wed 23 Dec"));
+        Assert.Equal(("Meera asked for time off", "Wed 23 Dec"), AlertRules.Outside("approve-leave", "Meera asked for sick leave", "Wed 23 Dec"));
         Assert.Equal(("Your time off is approved", ""), AlertRules.Outside("leave-approved", "Your time off is approved", "Get well soon"));
         Assert.Equal("calls", AlertRules.Group("message", "Karan started a call in Mobile app"));
         Assert.Equal("messages", AlertRules.Group("message", "Karan sent you a message"));

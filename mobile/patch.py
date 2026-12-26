@@ -21,6 +21,7 @@ if sys.argv[1] == 'android':
     x = m.read_text().replace('<application', '<application android:name=".TrackerApp"', 1).replace('    </application>', '''        <service android:name=".PushService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
+        <receiver android:name=".PressReceiver" android:exported="false" />
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
     </application>''', 1).replace('</manifest>', '''    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />

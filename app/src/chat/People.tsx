@@ -8,6 +8,7 @@ import { Face, untilWord } from '../presence'
 import type { Conversation, Member } from '../types'
 import { Field, Icon, Modal } from '../ui'
 import { loadMeet, type MeetState } from './calls'
+import { useBlock, useBlocked } from '../safety'
 
 /* Who a chat is with: starting one, making a group, and everything about it. */
 
@@ -59,7 +60,7 @@ export function NewMessage({ people, onClose, onPick, onGroup }: { people: Membe
 }
 
 type Alerts = Conversation['alerts']
-export function Details({ c, name, onClose, onDirect, onUnread, onChange, onLeft }: { onUnread?: () => void; c: Conversation; name: string; onClose: () => void; onDirect: (memberId: string) => void; /** Shown at once; without a change the list is read again. */ onChange: (p?: Partial<Conversation>) => void; onLeft: () => void }) {
+export function Details({ c, name, onClose, onDirect, onUnread, onChange, onLeft, onReport }: { onReport: (memberId: string) => void; onUnread?: () => void; c: Conversation; name: string; onClose: () => void; onDirect: (memberId: string) => void; /** Shown at once; without a change the list is read again. */ onChange: (p?: Partial<Conversation>) => void; onLeft: () => void }) {
   const { me } = useAuth()
   const { members, byId } = useDirectory()
   const confirm = useConfirm()
@@ -72,6 +73,7 @@ export function Details({ c, name, onClose, onDirect, onUnread, onChange, onLeft
   const { data: meet, reload } = useData<MeetState>('/meet')
   const { run, busy } = useAction()
   const here = members.filter(m => c.memberIds.includes(m.id))
+  const { block, unblock, busy: blocking } = useBlock(), blocked = useBlocked()
 
   const alerts = (p: { alerts?: Alerts; mute?: string }) => run(async () => { if (p.alerts) onChange({ alerts: p.alerts }); onChange(await put<Pick<Conversation, 'alerts' | 'mutedUntil'>>(`/conversations/${c.id}/alerts`, p)); dispatchEvent(new Event('pt:unread')) })
   const change = (work: () => Promise<unknown>, done?: string) => run(async () => { await work(); onChange() }, done)
@@ -115,6 +117,10 @@ export function Details({ c, name, onClose, onDirect, onUnread, onChange, onLeft
       <Link className="btn ghost" to={`/files?chat=${c.id}`}><Icon name="clip" />Files in this chat</Link>
       {onUnread && <button type="button" className="btn ghost" onClick={onUnread}><Icon name="chat" />Mark as unread</button>}
       {group && <button type="button" className="btn ghost danger-text" disabled={busy} onClick={() => { void leave() }}><Icon name="signout" />Leave group</button>}
+      {c.kind === 'Direct' && c.otherMemberId && <div className="two-btns">
+        {blocked.has(c.otherMemberId) ? <button type="button" className="btn ghost" disabled={blocking} onClick={() => { void unblock(c.otherMemberId!, name) }}><Icon name="check" />Unblock</button>
+          : <button type="button" className="btn ghost" disabled={blocking} onClick={() => { void block(c.otherMemberId!, name) }}><Icon name="x" />Block</button>}
+        <button type="button" className="btn ghost danger-text" onClick={() => onReport(c.otherMemberId!)}><Icon name="shield" />Report</button></div>}
       {meet?.connected && <p className="small muted s-flat">Your calls use your own Google account. <button type="button" className="link-btn" disabled={busy} onClick={() => run(async () => { await del('/meet'); await loadMeet(); reload() }, 'Google disconnected.')}>Disconnect</button></p>}
       <p className="small muted details-note"><Icon name="lock" size={15} />Messages and files are encrypted when stored.{group && isAdmin(me) && ' Workspace admins only see groups they are in.'}</p>
     </Modal>

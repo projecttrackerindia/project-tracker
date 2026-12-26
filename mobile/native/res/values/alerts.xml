@@ -8,4 +8,6 @@
     <string name="alerts_leave">Leave</string>
     <string name="alerts_other">Everything else</string>
     <string name="alerts_new">Something new in Project Tracker</string>
+    <string name="press_failed">That didn\'t work</string>
+    <string name="press_reply">Write a reply</string>
 </resources>

@@ -54,6 +54,8 @@ public class Workspace
     public ReportAudience WeeklyReportAudience { get; set; } = ReportAudience.Everyone;
     public DateOnly? LastWeeklyReportWeek { get; set; }
     public DateOnly? LastDigestDate { get; set; }
+    /// <summary>The day the evening question about hours went out (HoursToday).</summary>
+    public DateOnly? LastHoursAskDate { get; set; }
     public bool FestivalThemesEnabled { get; set; } = true;
     public bool AllowThemeOptOut { get; set; } = true;
     /// <summary>Comma-separated festival keys the workspace switched off.</summary>
@@ -435,8 +437,12 @@ public class Notification : ITenantOwned
     [System.Text.Json.Serialization.JsonIgnore] public Guid? ConversationId { get; set; }
     /// <summary>Whose hours or time off, for the kinds that ask for a decision.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Guid? AboutMemberId { get; set; }
+    /// <summary>What its button acts on: a timesheet, a leave request, or one suggestion for today's hours.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Guid? TargetId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ReadAt { get; set; }
+    /// <summary>Taken off the list by the person. Kept for a day so it can be brought back, then deleted.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public DateTimeOffset? ClearedAt { get; set; }
 }
 
 public class AuditLog

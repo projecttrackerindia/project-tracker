@@ -67,12 +67,12 @@ public sealed partial class PhonePush(IHttpClientFactory http, IConfiguration co
     /// <summary>Gone: that phone took the app away, so its address should be deleted. Sent: Google took it.</summary>
     public enum Result { Sent, Failed, Gone }
 
-    public async Task<Result> SendAsync(PushDevice d, Guid id, string kind, string group, string title, string body, string link, string tag, CancellationToken ct)
+    public async Task<Result> SendAsync(PushDevice d, Guid id, string kind, string group, string title, string body, string link, string tag, PressButton[] acts, CancellationToken ct)
     {
         if (!On) return Result.Failed;
         try
         {
-            var text = JsonSerializer.SerializeToUtf8Bytes(new { id, kind, group, title = Short(title, 160), body = Short(body, 400), link = Short(link, 300), tag = Short(tag, 300) });
+            var text = JsonSerializer.SerializeToUtf8Bytes(new { id, kind, group, title = Short(title, 160), body = Short(body, 400), link = Short(link, 300), tag = Short(tag, 300), acts });
             var message = new { message = new { token = d.Endpoint[Prefix.Length..], data = new { e = Seal(text, d.Auth) }, android = new { priority = "HIGH", ttl = group == "calls" ? "60s" : "43200s" } } };
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{_fcm}/v1/projects/{_project}/messages:send") { Content = new StringContent(JsonSerializer.Serialize(message), Encoding.UTF8, "application/json") };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await AccessAsync(ct));

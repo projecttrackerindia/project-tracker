@@ -13,9 +13,10 @@ import { QuoteBox } from './Quote'
 import { type Status, Ticks, WORDS } from './receipts'
 import { Sticker } from './Stickers'
 import { clock, full, MAX_TEXT, when } from './text'
+import { useBlocked } from '../safety'
 
 export interface MessageActions { thread?: (m: Message) => void; remove?: (m: Message) => void; react?: (m: Message, emoji: string) => void; edit?: (m: Message, body: string) => Promise<unknown>; info?: (m: Message) => void; unread?: (m: Message) => void
-  /** Answer with a quote. */ reply?: (m: Message) => void; pin?: (m: Message) => void; forward?: (m: Message) => void; /** Show a message quoted by another one. */ show?: (m: { id: string; parentMessageId: string | null }) => void }
+  /** Answer with a quote. */ reply?: (m: Message) => void; pin?: (m: Message) => void; /** Tell the admins. */ report?: (m: Message) => void; forward?: (m: Message) => void; /** Show a message quoted by another one. */ show?: (m: { id: string; parentMessageId: string | null }) => void }
 /** How far your own message got. `line` stands under your newest one in a group; `retry` and `drop` belong to one that wasn't sent. */
 export interface Progress { status: Status; show: boolean; line?: { text: string; people: string[] }; why?: string; retry?: () => void; drop?: () => void }
 
@@ -29,8 +30,9 @@ export function MessageItem({ m, on, joined, projectId, last, sent }: { /** only
   const row = useRef<HTMLDivElement>(null), anchor = useRef<HTMLElement | null>(null)
   const press = useRef<{ t?: ReturnType<typeof setTimeout>; x: number; y: number; touch: boolean; held: boolean; typing: boolean; pulled?: number }>({ x: 0, y: 0, touch: false, held: false, typing: false })
   const a = byId(m.authorMemberId), mine = m.authorMemberId === me?.memberId, name = a?.name ?? 'Someone'
+  const [unfolded, setUnfolded] = useState(false), blocked = useBlocked().has(m.authorMemberId) && !mine, folded = blocked && !unfolded && !m.deleted
   const waiting = sent?.status === 'sending' || sent?.status === 'failed'
-  const live = !m.deleted && editing === null && !waiting
+  const live = !m.deleted && !folded && editing === null && !waiting
   const names = useMentionNames(m.mentionIds, m.mentionsAll), tome = !mine && (m.mentionsAll || !!m.mentionIds?.includes(me?.memberId ?? ''))
   const editable = mine && !!on.edit && !m.sticker && !m.callUrl && !!m.body
   const open = (what: 'react' | 'more' | 'all', at: HTMLElement) => { anchor.current = at; setPop(p => (p === what ? null : what)) }
@@ -66,6 +68,7 @@ export function MessageItem({ m, on, joined, projectId, last, sent }: { /** only
     !!m.body && can(me, 'tasks.create') && { label: 'Create a task from this message', icon: 'check', go: () => create.task({ title: m.body.split('\n')[0].slice(0, 200), description: m.body.length > 200 || m.body.includes('\n') ? m.body : '', ...(projectId ? { projectId } : {}) }, t => { put(`/messages/${m.id}/task`, { taskId: t.id }).catch(() => {}) /* the task is there either way */ }) },
     mine && on.info && { label: 'Message info', icon: 'help', go: () => on.info!(m) },
     !mine && on.unread && { label: 'Mark as unread', icon: 'chat', go: () => on.unread!(m) },
+    !mine && on.report && { label: 'Report', icon: 'shield', go: () => on.report!(m) },
     mine && on.remove && { label: 'Delete', icon: 'trash', go: () => on.remove!(m), bar: true, danger: true },
   ].filter(x => !!x)
   const more = items.filter(x => !x.bar)
@@ -81,8 +84,8 @@ export function MessageItem({ m, on, joined, projectId, last, sent }: { /** only
       <div className="msg-main">
         {!joined && <div className="msg-by"><b>{name}</b><time title={full(m.createdAt)}>{clock(m.createdAt)}</time></div>}
         {(m.forwarded || m.pinned) && !m.deleted && <div className="msg-note">{m.pinned && <span><Icon name="pin" size={13} />Pinned</span>}{m.forwarded && <span><Icon name="forward" size={13} />Forwarded</span>}</div>}
-        {m.quote && !m.deleted && <QuoteBox q={m.quote} onOpen={on.show && !m.quote.deleted ? () => on.show!(m.quote!) : undefined} />}
-        {m.deleted ? <div className="msg-gone">Message deleted</div> : editing !== null ? (
+        {m.quote && !m.deleted && !folded && <QuoteBox q={m.quote} onOpen={on.show && !m.quote.deleted ? () => on.show!(m.quote!) : undefined} />}
+        {m.deleted ? <div className="msg-gone">Message deleted</div> : folded ? <div className="msg-folded">From someone you blocked<button type="button" className="link-btn" onClick={() => setUnfolded(true)}>Show</button></div> : editing !== null ? (
           <form className="msg-edit" onSubmit={async e => { e.preventDefault(); const t = editing.trim(); if (t === m.body) setEditing(null); else if (t && await on.edit!(m, t)) setEditing(null) }}>
             <textarea className="textarea" autoFocus value={editing} maxLength={MAX_TEXT} onChange={e => setEditing(e.target.value)} aria-label="Edit message"
               onFocus={e => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
@@ -95,7 +98,7 @@ export function MessageItem({ m, on, joined, projectId, last, sent }: { /** only
           {m.attachments.length > 0 && <div className="files">{m.attachments.map(f => <FileCard key={f.id} a={f} />)}</div>}
           {m.editedAt && <span className="msg-edited" title={full(m.editedAt)}>edited</span>}
         </>}
-        {m.sharedTask && <Link to={`/tasks/${m.sharedTask.id}`} className="msg-task"><Icon name="check" size={16} /><span className="muted">{m.sharedTask.key}</span><span>{m.sharedTask.title}</span></Link>}
+        {m.sharedTask && !folded && <Link to={`/tasks/${m.sharedTask.id}`} className="msg-task"><Icon name="check" size={16} /><span className="muted">{m.sharedTask.key}</span><span>{m.sharedTask.title}</span></Link>}
         {!m.deleted && m.reactions.length > 0 && <div className="reactions">{m.reactions.map(r => {
           const who = r.memberIds.map(id => id === me?.memberId ? 'You' : firstName(byId(id)?.name) || 'Someone').join(', ')
           return <button key={r.emoji} type="button" className={r.memberIds.includes(me?.memberId ?? '') ? 'on' : ''} title={who} aria-label={`${r.emoji} ${r.memberIds.length}, ${who}`} disabled={!on.react} onClick={() => on.react?.(m, r.emoji)}>{r.emoji} <span>{r.memberIds.length}</span></button>

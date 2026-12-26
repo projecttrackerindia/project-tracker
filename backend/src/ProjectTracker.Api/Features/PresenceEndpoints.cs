@@ -214,7 +214,7 @@ public static class PresenceEndpoints
         {
             const string title = "Notifications work", body = "You'll hear from Project Tracker like this.", link = "/settings/emails";
             var d = await db.Set<PushDevice>().AsNoTracking().FirstOrDefaultAsync(x => x.MemberId == me.Id && x.Device == req.Device, ct);
-            var sent = d is not null && (PhonePush.Is(d) ? await phone.SendAsync(d, Guid.NewGuid(), "test", "other", title, body, link, "test", ct) == PhonePush.Result.Sent
+            var sent = d is not null && (PhonePush.Is(d) ? await phone.SendAsync(d, Guid.NewGuid(), "test", "other", title, body, link, "test", [], ct) == PhonePush.Result.Sent
                 : await push.SendAsync(d, new { id = Guid.NewGuid(), kind = "test", group = "other", title, body, link, tag = "test" }, "test", "test", ct));
             return Results.Ok(new { sent });
         }).RequireRateLimiting("heavy");

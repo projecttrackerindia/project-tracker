@@ -5,6 +5,7 @@ import { useAi } from '../ai'
 import { h, useRemind } from '../hours'
 import { dueLabel, firstName, fmtDay, can, runsTeam, shortDay, useAction, useAuth, useData, useDirectory } from '../lib'
 import { useCreate } from '../popups'
+import { TodayHours } from '../today-hours'
 import { Page } from '../Shell'
 import { Face } from '../presence'
 import type { Dashboard, Task } from '../types'
@@ -47,6 +48,7 @@ export default function Home() {
   return (
     <Page eyebrow={fmtDay(d.today)} title={noProjects ? "Let's get started" : d.headline}
       subtitle={noProjects ? (starts ? 'Set up your first project and it all starts here.' : 'Your projects will show up here.') : <>{h(d.hours)} of {h(d.capacity)} logged this week{act && <> · {act}</>}</>} actions={actions}>
+      <TodayHours />
       {noProjects ? (starts ? <Empty title="Let's set up your first project" action={<div className="chips">
         <button className="btn" onClick={create.project}><Icon name="plus" />Create a project</button>
         <button className="btn ghost" disabled={busy} onClick={() => run(async () => { const r = await post<{ id: string }>('/sample-project'); nav(`/tasks?project=${r.id}`) }, 'Sample project added. Archive it when you are done.')}>Try a sample project</button>

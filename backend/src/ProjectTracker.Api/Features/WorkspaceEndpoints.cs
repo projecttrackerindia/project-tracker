@@ -151,6 +151,30 @@ public static class WorkspaceEndpoints
             return Results.Ok(created.Select(m => new { m.Id, m.User!.Email, role = m.Role.ToString() }));
         }).RequireRateLimiting("heavy");
 
+        // The same invitation once more, for someone who was given work and never came.
+        g.MapPost("/members/{id:guid}/invite-again", async (Guid id, CurrentMember me, AppDbContext db, BillingService billing, EmailOutbox outbox, EmailLinks links, IConfiguration config, PlatformAdmins platform, Audit audit, CancellationToken ct) =>
+        {
+            if (me.Refuse(Perm.Invite) is { } no) return no;
+            await using var turn = await db.Database.BeginTransactionAsync(ct);
+            await InviteLimits.TakeTurnAsync(db, me.WorkspaceId, ct);
+            var m = await db.Members.Include(x => x.User).FirstOrDefaultAsync(x => x.Id == id && x.Status != MemberStatus.Removed, ct);
+            if (m is null) return Results.NotFound();
+            if (m.Status != MemberStatus.Invited) return Results.Problem("They have already joined.", statusCode: 409, title: "JOINED");
+            if (m.Role > me.Member!.Role) return Results.Problem("You can't do this for someone above you.", statusCode: 403, title: "NOT_ALLOWED");
+            if (SignUpRules.RefuseInvites(me.Workspace!, [m.User!.Email], platform) is { } notThese) return notThese;
+            var last = m.InviteRemindedAt > m.InvitedAt ? m.InviteRemindedAt : m.InvitedAt;
+            if (last > DateTimeOffset.UtcNow.AddHours(-1)) return Results.Problem("An invitation went out less than an hour ago. Ask them to look in their spam folder too.", statusCode: 409, title: "JUST_SENT");
+            if (await InviteLimits.RefuseAsync(db, config, me.WorkspaceId, (await billing.CurrentAsync(me.WorkspaceId, ct)).Plan, [m.User.Email], ct) is { } limit) return limit;
+            m.InvitedAt = DateTimeOffset.UtcNow; m.InvitedByMemberId = me.Id; m.InviteRemindedAt = null;
+            var inviter = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
+            var (subject, html) = EmailTemplates.Invitation(inviter, me.Workspace!.Name, m.Role.ToString(), m.User.Email, links.Invitation(m.Id, m.User.Email), reminder: true);
+            outbox.Queue(m.User.Email, subject, html, "invite");
+            audit.Log(me.UserId, "member.invited", "Member", m.Id, m.Role.ToString());
+            await db.SaveChangesAsync(ct);
+            await turn.CommitAsync(ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("heavy");
+
         g.MapPut("/members/{id:guid}", async (Guid id, UpdateMemberRequest req, CurrentMember me, AppDbContext db, Audit audit, Microsoft.AspNetCore.SignalR.IHubContext<ChatHub> hub, CancellationToken ct) =>
         {
             await using var turn = await db.Database.BeginTransactionAsync(ct);

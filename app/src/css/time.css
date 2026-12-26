@@ -168,7 +168,7 @@ a.tm-row:hover + *, .tm-person:hover + *, a.tm-row:hover, .tm-person:hover { bor
 .tm-alert { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 0 6px 8px; } .tm-inbox .tile-icon { width: 32px; height: 32px; } .tm-inbox .tile-icon svg { width: 16px; height: 16px; } .tm-alert:not(.new) .tile-icon { background: var(--sand-2); }
 .tm-alert:has(a):hover { background: #fff; border-radius: var(--radius-md); } .tm-alert a::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-md); }
 .tm-alert .tm-name b { font-weight: 500; white-space: normal; overflow-wrap: anywhere; } .tm-alert.new .tm-name b { font-weight: 650; }
-.tm-when { flex: none; } .tm-mark { flex: none; width: 40px; height: 40px; }
+.tm-when { flex: none; } .tm-mark { flex: none; display: flex; justify-content: flex-end; width: 80px; height: 40px; }
 .tm-mark button { position: relative; z-index: 1; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; cursor: pointer; } .tm-mark button:hover { background: var(--sand); }
 .tm-mark i { width: 9px; height: 9px; border-radius: 50%; background: var(--coral); }
 

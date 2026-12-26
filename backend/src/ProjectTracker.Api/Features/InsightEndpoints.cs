@@ -202,6 +202,8 @@ public static class InsightEndpoints
                 chats = await db.ConversationMembers.AsNoTracking().Where(c => c.MemberId == me.Id)
                     .Select(c => new { c.ConversationId, alerts = c.Alerts.ToString(), c.MutedUntil, groupAdmin = c.IsAdmin, c.LastReadAt }).ToListAsync(ct),
                 mentions = await db.MessageMentions.AsNoTracking().Where(x => x.MemberId == me.Id).Select(x => new { x.MessageId, x.ConversationId }).ToListAsync(ct),
+                blocked = await db.Set<MemberBlock>().AsNoTracking().Where(b => b.MemberId == me.Id).Select(b => new { b.BlockedMemberId, b.CreatedAt }).ToListAsync(ct),
+                reportsMade = await db.Set<ChatReport>().AsNoTracking().Where(r => r.ReporterMemberId == me.Id).Select(r => new { r.Reason, r.CreatedAt, r.ClosedAt }).ToListAsync(ct),
                 leave, leaveAllowance = allowance, messages, comments, files,
                 devices = (await Sessions.ListAsync(db, me.UserId, ct)).Select(x => new { x.Device, x.SignedInAt, x.LastUsedAt }),
                 // Never the secret or the codes: this file may end up anywhere.

@@ -1,9 +1,10 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { post, put } from './api'
+import { ApiError, post, put } from './api'
 import { useAi } from './ai'
-import { Checkbox, DatePicker, Dot, matches, NumberField, Segmented, Select } from './controls'
-import { askWho, can, canIn, changed, STATUS_LABEL, useAction, useAuth, useData, useDirectory, useToast } from './lib'
+import { Checkbox, DatePicker, Dot, matches, NumberField, Segmented, Select, useConfirm } from './controls'
+import { askWho, Cancelled, can, canIn, changed, STATUS_LABEL, useAction, useAuth, useData, useDirectory, useToast } from './lib'
+import { NotJoined } from './not-joined'
 import { Face } from './presence'
 import type { Priority, Project, Task, Visibility, WorkspaceSettings } from './types'
 import { Empty, Field, Icon, Loading, Modal } from './ui'
@@ -73,6 +74,7 @@ export function TaskForm({ initial, projects, onSubmit, id = 'task-form' }: { in
         <div className="field"><span className="label">Priority</span>
           <Segmented label="Priority" value={v.priority} onChange={priority => set({ priority })} options={[{ value: 'Low', label: 'Low' }, { value: 'Normal', label: 'Normal' }, { value: 'High', label: 'High' }]} /></div>
       </div>
+      <NotJoined id={v.assigneeMemberId} />
       <Field label="Details" hint="Optional. Links, acceptance notes, anything that helps.">{i => <textarea id={i} className="textarea" value={v.description} onChange={e => set({ description: e.target.value })} maxLength={5000} />}</Field>
     </form>
   )
@@ -113,7 +115,23 @@ export const VISIBILITY: [Visibility, string, string][] = [
 ]
 const COLORS: [string, string][] = [['#CDBEFF', 'Lavender'], ['#8DE5BE', 'Mint'], ['#FFD54A', 'Yellow'], ['#FF8A65', 'Coral'], ['#F7A8D0', 'Pink'], ['#9AD0F5', 'Sky']]
 interface ProjectInput { name: string; goal: string; color: string; leadMemberId: string; startDate: string; endDate: string; hoursBudget: string; memberIds: string[]; visibility: Visibility | '' }
-function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectInput>) => void }) {
+/** "Phone Pay API" and "phonepay-api" are the same name. The server compares the same way. */
+const plain = (s: string) => s.normalize('NFKC').replace(/[^\p{L}\p{Nd}]/gu, '').toLowerCase()
+/** Saves, and asks first when the server knows another project by that name. */
+function useSaveProject() {
+  const confirm = useConfirm()
+  return async <T,>(send: (extra: object) => Promise<T>) => {
+    try { return await send({}) }
+    catch (e) {
+      if (!(e instanceof ApiError) || e.code !== 'SAME_NAME') throw e
+      if (await confirm({ title: 'Two projects with this name?', body: `${e.message} With two of them, tasks and hours easily land in the wrong one.`, confirm: 'Use this name anyway', cancel: 'Go back' })) return send({ sameNameOk: true })
+      throw new Cancelled()
+    }
+  }
+}
+function ProjectFields({ v, set, self }: { v: ProjectInput; set: (x: Partial<ProjectInput>) => void; /** the project being edited */ self?: Project }) {
+  const { data: others } = useData<Project[]>('/projects')
+  const name = plain(v.name), twin = name && name !== plain(self?.name ?? '') ? others?.find(p => p.id !== self?.id && plain(p.name) === name) : undefined
   const people = useMemberOptions()
   const { members } = useDirectory()
   const { data: ws } = useData<WorkspaceSettings>(v.visibility ? null : '/workspace')
@@ -126,6 +144,7 @@ function ProjectFields({ v, set }: { v: ProjectInput; set: (x: Partial<ProjectIn
   const team = order.filter(m => m.id !== v.leadMemberId), some = team.slice(0, 40)
   return <>
     <Field label="Project name">{i => <input id={i} className="input big" value={v.name} onChange={e => set({ name: e.target.value })} required maxLength={120} autoFocus placeholder="e.g. Mobile app v2" />}</Field>
+    {twin && <p className="same-name" role="status"><Icon name="folder" size={17} /><span>There is already a project called <b>{twin.name}</b>. Add to that one, or pick a clearer name.</span></p>}
     <Field label="Goal" hint="One sentence: what does done look like?">{i => <textarea id={i} className="textarea short" value={v.goal} onChange={e => set({ goal: e.target.value })} maxLength={300} />}</Field>
     <div className="form-grid two">
       <Field label="Start">{i => <DatePicker id={i} value={v.startDate} onChange={startDate => set({ startDate, ...(v.endDate && startDate > v.endDate ? { endDate: startDate } : {}) })} />}</Field>
@@ -154,6 +173,7 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
   const { on: assistant } = useAi()
   const { run, busy } = useAction()
   const nav = useNavigate()
+  const save = useSaveProject()
   const [v, setV] = useState<ProjectInput>({ name: '', goal: '', color: COLORS[0][0], leadMemberId: me?.memberId ?? '', startDate: '', endDate: '', hoursBudget: '', memberIds: [], visibility: '' })
   if (!can(me, 'projects.create')) return <Modal title="New project" onClose={onClose}><Empty title="Your role can't create projects">{askWho(me, 'to create the project for you')}</Empty></Modal>
   return (
@@ -164,7 +184,7 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
       <form id="project-form" className="stack" style={{ gap: 18 }} onSubmit={e => {
         e.preventDefault()
         const plan = (e.nativeEvent as SubmitEvent).submitter?.id === 'plan-it'
-        run(async () => { const p = await post<Project>('/projects', body(v)); changed(); onClose(); if (plan || window.location.pathname !== '/welcome') nav(plan ? `/assistant?do=plan&project=${p.id}` : `/tasks?project=${p.id}`) /* the welcome page ticks it off and shows the next step */ }, plan ? 'Project created.' : 'Project created. Add its first tasks.')
+        run(async () => { const p = await save(x => post<Project>('/projects', { ...body(v), ...x })); changed(); onClose(); if (plan || window.location.pathname !== '/welcome') nav(plan ? `/assistant?do=plan&project=${p.id}` : `/tasks?project=${p.id}`) /* the welcome page ticks it off and shows the next step */ }, plan ? 'Project created.' : 'Project created. Add its first tasks.')
       }}><ProjectFields v={v} set={x => setV(o => ({ ...o, ...x }))} /></form>
     </Modal>
   )
@@ -172,11 +192,12 @@ export function NewProjectModal({ onClose }: { onClose: () => void }) {
 
 export function EditProjectModal({ project, onClose, onSaved }: { project: Project; onClose: () => void; onSaved?: () => void }) {
   const { run, busy } = useAction()
+  const save = useSaveProject()
   const [v, setV] = useState<ProjectInput>({ name: project.name, goal: project.goal, color: project.color, leadMemberId: project.leadMemberId ?? '', startDate: project.startDate ?? '', endDate: project.endDate ?? '', hoursBudget: project.hoursBudget?.toString() ?? '', memberIds: project.memberIds, visibility: project.visibility })
   return (
     <Modal title="Edit project" onClose={onClose} guard footer={<><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn" form="project-form" disabled={busy || !v.name.trim()}>Save</button></>}>
-      <form id="project-form" className="stack" style={{ gap: 18 }} onSubmit={e => { e.preventDefault(); run(async () => { await put(`/projects/${project.id}`, body(v)); changed(); onSaved?.(); onClose() }, 'Project saved.') }}>
-        <ProjectFields v={v} set={x => setV(o => ({ ...o, ...x }))} /></form>
+      <form id="project-form" className="stack" style={{ gap: 18 }} onSubmit={e => { e.preventDefault(); run(async () => { await save(x => put(`/projects/${project.id}`, { ...body(v), ...x })); changed(); onSaved?.(); onClose() }, 'Project saved.') }}>
+        <ProjectFields self={project} v={v} set={x => setV(o => ({ ...o, ...x }))} /></form>
     </Modal>
   )
 }

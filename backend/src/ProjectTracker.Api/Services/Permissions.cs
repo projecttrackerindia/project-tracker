@@ -206,7 +206,7 @@ public static class Viewer
     public static async Task<IQueryable<Notification>> NoticesAsync(AppDbContext db, CurrentMember me, CancellationToken ct)
     {
         var (id, hidden) = (me.Id, db.HiddenProjects);
-        var q = db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == id
+        var q = db.Notifications.AsNoTracking().Where(n => n.RecipientMemberId == id && n.ClearedAt == null
             && (n.ProjectId == null ? !n.Link.StartsWith("/tasks/") && !n.Link.Contains("project=") : !hidden.Contains(n.ProjectId.Value))
             && (n.ConversationId == null ? !n.Link.Contains("?c=") : db.ConversationMembers.Any(c => c.ConversationId == n.ConversationId && c.MemberId == id)));
         if (me.Can(Perm.ApproveTimesheets) && me.Can(Perm.ApproveLeave) || !await q.AnyAsync(n => n.Kind == "approve-timesheet" || n.Kind == "approve-leave" || n.Kind == "leave-cancelled", ct)) return q;

@@ -24,14 +24,14 @@ public static class AlertRules
         kind == "call" || kind == "message" && title.Contains(" started a call") ? "calls"
         : kind is "message" or "back" ? "messages"
         : kind is "mention" or "comment" ? "mentions"
-        : kind.Contains("timesheet") ? "time"
+        : kind.Contains("timesheet") || kind == "hours" ? "time"
         : kind.Contains("leave") ? "leave"
         : kind is "assigned" or "done" or "project" || kind.StartsWith("task") ? "tasks" : "other";
 
-    /// <summary>For the desktop and lock screens: never message text, a kind of leave, or a note about it.</summary>
+    /// <summary>For the desktop and lock screens: never message text, a kind of leave, or a note about it. Whoever decides sees the days, or they couldn't decide.</summary>
     public static (string Title, string Body) Outside(string kind, string title, string body) =>
-        kind == "approve-leave" && title.IndexOf(" asked ", StringComparison.Ordinal) is > 0 and var at ? (title[..at] + " asked for time off", "")
-        : (title, kind is "assigned" or "done" or "comment" or "approve-timesheet" or "project" ? body : "");
+        kind == "approve-leave" && title.IndexOf(" asked ", StringComparison.Ordinal) is > 0 and var at ? (title[..at] + " asked for time off", body)
+        : (title, kind is "assigned" or "done" or "comment" or "approve-timesheet" or "project" or "hours" ? body : "");
 
     public static bool Has(string list, string group) => list.Split(',').Contains(group);
 
@@ -51,7 +51,7 @@ public static class AlertRules
     }
 }
 
-public sealed record Alert(Guid WorkspaceId, Guid Id, Guid Recipient, string Kind, string Title, string Body, string Link);
+public sealed record Alert(Guid WorkspaceId, Guid Id, Guid Recipient, string Kind, string Title, string Body, string Link, Guid? Task = null, Guid? Chat = null, Guid? Target = null);
 
 public sealed class AlertQueue
 {
@@ -80,7 +80,7 @@ public sealed class LiveChanges(AlertQueue queue, IPresence presence) : SaveChan
                     var group = AlertRules.Group(n.Kind, n.Title);
                     // Switched off in the app: kept in the list, but already read.
                     if ((await presence.FactsAsync(n.WorkspaceId, ct)).Alerts.GetValueOrDefault(n.RecipientMemberId) is { } a && AlertRules.Has(a.AppOff, group)) n.ReadAt ??= DateTimeOffset.UtcNow;
-                    else _alerts.Add(new(n.WorkspaceId, n.Id, n.RecipientMemberId, n.Kind, n.Title, n.Body, n.Link));
+                    else _alerts.Add(new(n.WorkspaceId, n.Id, n.RecipientMemberId, n.Kind, n.Title, n.Body, n.Link, n.TaskId, n.ConversationId, n.TargetId));
                     break;
                 case Message { CallUrlCipher: not null } m when x.State == EntityState.Added: _calls.Add((m.WorkspaceId, m.AuthorMemberId)); break;
                 case LeaveRequest or Member or Holiday or PresenceChoice or AlertChoice or WorkHours or ReturnWatch: _refresh.Add(((ITenantOwned)x.Entity).WorkspaceId); break;
@@ -100,7 +100,7 @@ public sealed class LiveChanges(AlertQueue queue, IPresence presence) : SaveChan
 }
 
 /// <summary>Tells open tabs, and browsers where the app is closed.</summary>
-public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush push, PhonePush phone, IServiceScopeFactory scopes, IHubContext<ChatHub> hub, TimeProvider clock, ILogger<AlertWorker> log) : BackgroundService
+public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush push, PhonePush phone, PressKeys presses, IServiceScopeFactory scopes, IHubContext<ChatHub> hub, TimeProvider clock, ILogger<AlertWorker> log) : BackgroundService
 {
     public static string Room(Guid memberId) => "alerts:" + memberId;
 
@@ -125,8 +125,11 @@ public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush pu
         var quiet = AlertRules.Quiet(facts, a.Recipient, a.Kind, group, clock.GetUtcNow());
         var desktop = !AlertRules.Has(facts.Alerts.GetValueOrDefault(a.Recipient)?.DesktopOff ?? "", group);
         var (title, body) = AlertRules.Outside(a.Kind, a.Title, a.Body);
-        var note = new { id = a.Id, kind = a.Kind, group, title, body, link = a.Link, tag = a.Link.StartsWith("/messages?c=") ? a.Link : a.Id.ToString() };
-        await hub.Clients.Group(Room(a.Recipient)).SendAsync("alert", new { note, quiet, desktop, mute = presence.InCall(a.WorkspaceId, a.Recipient) }, ct);
+        var tag = a.Link.StartsWith("/messages?c=") ? a.Link : a.Id.ToString();
+        var button = PressKeys.For(a);
+        // Open pages press as the person who is signed in there; only a device where the app is closed gets a key.
+        object Note(PressButton[] acts) => new { id = a.Id, kind = a.Kind, group, title, body, link = a.Link, tag, acts };
+        await hub.Clients.Group(Room(a.Recipient)).SendAsync("alert", new { note = Note(button is null ? [] : [button]), quiet, desktop, mute = presence.InCall(a.WorkspaceId, a.Recipient) }, ct);
         if (quiet || !desktop) return;
         using var scope = scopes.CreateScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Set(a.WorkspaceId);
@@ -135,8 +138,8 @@ public sealed class AlertWorker(AlertQueue queue, IPresence presence, WebPush pu
         foreach (var d in await db.Set<PushDevice>().AsNoTracking().Where(d => d.MemberId == a.Recipient && d.LastUsedAt > since).ToListAsync(ct))
             // Phones always get it: Android puts an app to sleep without telling us, and the app itself says nothing while it is in front.
             if (PhonePush.Is(d)
-                ? await phone.SendAsync(d, a.Id, a.Kind, group, title, body, a.Link, note.tag, ct) == PhonePush.Result.Gone
-                : !presence.DeviceOpen(a.WorkspaceId, a.Recipient, d.Device) && !await push.SendAsync(d, note, note.tag, group, ct))
+                ? await phone.SendAsync(d, a.Id, a.Kind, group, title, body, a.Link, tag, presses.On(d, button), ct) == PhonePush.Result.Gone
+                : !presence.DeviceOpen(a.WorkspaceId, a.Recipient, d.Device) && !await push.SendAsync(d, Note(presses.On(d, button)), tag, group, ct))
                 await db.Set<PushDevice>().Where(x => x.Id == d.Id).ExecuteDeleteAsync(ct);
     }
 }

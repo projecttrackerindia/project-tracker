@@ -45,7 +45,7 @@ public sealed class PhonePushTests : IAsyncLifetime
             TimeProvider.System, NullLogger<PhonePush>.Instance);
     }
     private static PushDevice Phone() => new() { Device = "phone-1", Endpoint = PhonePush.Address("abcdefghij:APA91bXyz_-0123456789")!, PublicKey = [], Auth = Key };
-    private static Task<PhonePush.Result> Send(PhonePush p, string title = "Nadia sent a message", string body = "", string group = "messages") => p.SendAsync(Phone(), Guid.NewGuid(), "message", group, title, body, "/messages?c=1", "/messages?c=1", default);
+    private static Task<PhonePush.Result> Send(PhonePush p, string title = "Nadia sent a message", string body = "", string group = "messages") => p.SendAsync(Phone(), Guid.NewGuid(), "message", group, title, body, "/messages?c=1", "/messages?c=1", [], default);
 
     private static string Open(string sealedText)
     {

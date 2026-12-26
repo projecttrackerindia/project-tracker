@@ -182,6 +182,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, TenantContext 
         b.AddChat();
         b.AddAccount();
         b.AddSecurity();
+        b.AddSafety();
 
         // Default-deny multi-tenancy: a tenant row is only visible to queries made in its workspace.
         foreach (var type in b.Model.GetEntityTypes().Where(t => typeof(ITenantOwned).IsAssignableFrom(t.ClrType)))
