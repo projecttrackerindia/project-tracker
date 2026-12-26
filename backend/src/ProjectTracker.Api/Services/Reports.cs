@@ -40,11 +40,16 @@ public sealed class WeeklyReportService(AppDbContext db, HoursCalculator hours)
         DateOnly nextStart = weekStart.AddDays(7), nextEnd = weekStart.AddDays(13);
         var next = open.Where(t => t.DueDate >= nextStart && t.DueDate <= nextEnd);
         var nextWeek = (await next.OrderBy(t => t.DueDate).ThenBy(t => t.SortOrder).Take(8).Select(t => new { t.Title, t.AssigneeMemberId, Due = t.DueDate!.Value }).ToListAsync(ct))
-            .Select(t => new DueItem(t.Title, members.FirstOrDefault(m => m.Id == t.AssigneeMemberId)?.User?.Name ?? "Unassigned", t.Due)).ToList();
-        var lateProjects = await db.Projects.Where(p => p.ArchivedAt == null && p.EndDate < today && open.Any(t => t.ProjectId == p.Id)).OrderBy(p => p.EndDate).Select(p => p.Name).ToListAsync(ct);
+            .ToList();
+        // Also people who were added but haven't signed in yet: the work is theirs all the same.
+        var ids = nextWeek.Where(t => t.AssigneeMemberId != null).Select(t => t.AssigneeMemberId!.Value).Distinct().ToList();
+        var names = await db.Members.AsNoTracking().Where(m => ids.Contains(m.Id)).Select(m => new { m.Id, m.User!.Name }).ToDictionaryAsync(m => m.Id, m => m.Name, ct);
+        var coming = nextWeek.Select(t => new DueItem(t.Title, t.AssigneeMemberId is { } a && names.TryGetValue(a, out var n) ? n : "Unassigned", t.Due)).ToList();
+        var lateProjects = await db.Projects.Where(p => p.ArchivedAt == null && p.EndDate < today && (open.Any(t => t.ProjectId == p.Id) || !tasks.Any(t => t.ProjectId == p.Id))).OrderBy(p => p.EndDate).Select(p => p.Name).ToListAsync(ct);
         var report = new WeeklyReport(ws.Id, ws.Name, weekStart, people.Sum(p => p.Hours), people.Sum(p => p.Expected),
-            people.Sum(p => p.Done), await tasks.CountAsync(t => t.CompletedAt >= before && t.CompletedAt < from, ct), people.Sum(p => p.Late),
-            await next.CountAsync(ct), people, nextWeek, []);
+            // Every task counts, also the ones nobody has yet or whose person hasn't joined. The same numbers as Home and Tasks.
+            await tasks.CountAsync(t => t.CompletedAt >= from && t.CompletedAt < to, ct), await tasks.CountAsync(t => t.CompletedAt >= before && t.CompletedAt < from, ct), await open.CountAsync(t => t.DueDate < today, ct),
+            await next.CountAsync(ct), people, coming, []);
         return report with { Summary = Summarize(report, lateProjects) };
     }
 

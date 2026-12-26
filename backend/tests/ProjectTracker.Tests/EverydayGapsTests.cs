@@ -184,6 +184,23 @@ public sealed class EverydayGapsTests(ApiFactory factory) : IClassFixture<ApiFac
         Assert.EndsWith(" sent their timesheet", Assert.Single(await Notes(team.LeadId, "approve-timesheet")).Title);
     }
 
+    /// <summary>The report once left out the work of people who were added but hadn't signed in yet, so it said 2 late where Home said 7.</summary>
+    [Fact]
+    public async Task The_report_counts_late_work_of_people_who_have_not_joined_and_of_nobody()
+    {
+        var team = await TeamAsync(); var project = await Project(team.Owner);
+        await Ok(team.Owner.PostAsJsonAsync("/api/members/invite", new { emails = new[] { "later@gaps.test" }, role = "Member" }));
+        Guid later;
+        using (var scope = factory.Services.CreateScope())
+            later = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Members.IgnoreQueryFilters().Where(m => m.User!.Email == "later@gaps.test").Select(m => m.Id).FirstAsync();
+        foreach (var who in new Guid?[] { team.DevId, later, null })
+            await Ok(team.Owner.PostAsJsonAsync("/api/tasks", new { projectId = project, title = "Late", assigneeMemberId = who, dueDate = Today.AddDays(-2) }));
+        await Ok(team.Owner.PostAsJsonAsync("/api/tasks", new { projectId = project, title = "Soon", assigneeMemberId = later, dueDate = Week.AddDays(8) }));
+        var report = (await Ok(team.Owner.GetAsync("/api/reports/weekly"))).GetProperty("report");
+        Assert.Equal(3, report.GetProperty("late").GetInt32());
+        Assert.NotEqual("Unassigned", Assert.Single(report.GetProperty("nextWeek").EnumerateArray()).GetProperty("person").GetString());
+    }
+
     [Fact]
     public async Task A_lead_reminds_only_their_people_once_a_day_for_each_week()
     {

@@ -49,7 +49,7 @@
 @keyframes land-smoke { 0% { transform: translateY(0) scale(.4); opacity: 0; } 25% { opacity: .2; } 100% { transform: translate(8px, -30px) scale(1.7); opacity: 0; } }
 
 /* On other days the day's picture stands in the same place, clear of the title and of what is on the right. */
-@media (min-width: 761px) { .day-art svg { right: 15%; -webkit-mask-image: linear-gradient(90deg, transparent 24%, #000 58%, #000 72%, transparent 91%); mask-image: linear-gradient(90deg, transparent 24%, #000 58%, #000 72%, transparent 91%); } }
+@media (min-width: 761px) { .hdr .day-art svg { right: 17%; -webkit-mask-image: linear-gradient(90deg, transparent 24%, #000 56%, #000 70%, transparent 86%); mask-image: linear-gradient(90deg, transparent 24%, #000 56%, #000 70%, transparent 86%); } }
 .day-x { animation-duration: 20s; } .day-y { animation-duration: 9s; } .day-glow { animation-duration: 7s; } .day-turn { animation-duration: 40s; }
 
 /* ---------- Small movements everywhere ----------
