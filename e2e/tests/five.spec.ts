@@ -7,7 +7,7 @@ const shot = async (page: Page, name: string) => { if (process.env.LOOK) { await
 const wide = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 /** Every day is a work day and the day ends at once, so it is always time to ask. */
 const evening = async (ws: string) => {
-  await sql('update "Workspaces" set "WorkDays" = 127 where "Id" = $1', [ws])
+  await sql(`update "Workspaces" set "WorkDays" = 127, "TimesheetDueDay" = 0, "TimesheetDueTime" = '23:59' where "Id" = $1`, [ws])
   await sql('update "Members" set "WeeklyHours" = 56 where "WorkspaceId" = $1', [ws])
   await sql(`insert into "WorkHours" ("WorkspaceId", "Start", "End") values ($1, '00:00', '00:01') on conflict ("WorkspaceId") do update set "Start" = '00:00', "End" = '00:01'`, [ws])
 }

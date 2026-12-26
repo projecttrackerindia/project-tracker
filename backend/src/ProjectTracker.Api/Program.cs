@@ -74,6 +74,7 @@ builder.Services.AddScoped<MeetHost>();
 // ---------- Domain services ----------
 builder.Services.AddScoped<HoursCalculator>();
 builder.Services.AddScoped<HoursToday>();
+builder.Services.AddScoped<WeekSend>();
 builder.Services.AddSingleton<PressKeys>();
 builder.Services.AddScoped<Presses>();
 builder.Services.AddScoped<ApprovalRouter>();

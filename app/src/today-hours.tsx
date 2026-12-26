@@ -7,10 +7,19 @@ import { Icon } from './ui'
 
 /* "Today you worked on these tasks. Right?" One press saves the day. Every number can be changed first. */
 
-interface Item { taskId: string; title: string; projectName: string; projectColor: string; hours: number }
+export interface Item { taskId: string; title: string; projectName: string; projectColor: string; hours: number }
 interface Suggestion { date: string; items: Item[]; logged: number; target: number; ask: boolean }
 const LATER = 'pt:hours-later'
 const later = () => { try { return localStorage.getItem(LATER) } catch { return null } }
+
+/** Less and more, in quarters up to an hour and halves above it. */
+export function HourStep({ title, hours, busy, onSet }: { title: string; hours: number; busy: boolean; onSet: (v: number) => void }) {
+  const go = (v: number) => onSet(Math.min(16, Math.max(0, Math.round(v * 4) / 4)))
+  return <span className="day-step" role="group" aria-label={`Hours on ${title}`}>
+    <button type="button" aria-label={`Less time on ${title}`} disabled={busy || !hours} onClick={() => go(hours - (hours > 1 ? .5 : .25))}><Icon name="minus" size={16} /></button>
+    <output>{num(hours)}h</output>
+    <button type="button" aria-label={`More time on ${title}`} disabled={busy} onClick={() => go(hours + (hours >= 1 ? .5 : .25))}><Icon name="plus" size={16} /></button></span>
+}
 
 export function TodayHours() {
   const { me } = useAuth()
@@ -26,7 +35,7 @@ export function TodayHours() {
 
   const rows = data.items.map(i => ({ ...i, hours: edits[i.taskId] ?? i.hours })), used = rows.filter(r => r.hours > 0)
   const total = used.reduce((a, r) => a + r.hours, 0), n = rows.length
-  const set = (id: string, v: number) => setEdits(e => ({ ...e, [id]: Math.min(16, Math.max(0, Math.round(v * 4) / 4)) }))
+  const set = (id: string, v: number) => setEdits(e => ({ ...e, [id]: v }))
   // The card folds away first and leaves the page after that, so nothing jumps.
   const leave = (then: () => void) => { setDone(true); setTimeout(() => { then(); setDone(false); setEdits({}); if (asked) setParams(p => { p.delete('hours'); return p }, { replace: true }) }, 260) }
   const save = () => run(async () => {
@@ -43,10 +52,7 @@ export function TodayHours() {
         <p>{data.logged > 0 ? `${h(data.logged)} is saved already. ` : ''}Change anything that isn't, then save the day.</p></div></div>
     <ul>{rows.map(r => <li key={r.taskId} className={r.hours ? '' : 'off'}>
       <i className="dot-sq" style={{ background: r.projectColor }} /><span className="tm-name"><b>{r.title}</b><small>{r.projectName}</small></span>
-      <span className="day-step" role="group" aria-label={`Hours on ${r.title}`}>
-        <button type="button" aria-label={`Less time on ${r.title}`} disabled={busy || !r.hours} onClick={() => set(r.taskId, r.hours - (r.hours > 1 ? .5 : .25))}><Icon name="minus" size={16} /></button>
-        <output>{num(r.hours)}h</output>
-        <button type="button" aria-label={`More time on ${r.title}`} disabled={busy} onClick={() => set(r.taskId, r.hours + (r.hours >= 1 ? .5 : .25))}><Icon name="plus" size={16} /></button></span></li>)}</ul>
+      <HourStep title={r.title} hours={r.hours} busy={busy} onSet={v => set(r.taskId, v)} /></li>)}</ul>
     <div className="day-ask-do"><span className="muted">{num(total + data.logged)} of {h(data.target)} today</span>
       <button type="button" className="btn ghost" disabled={busy} onClick={notNow}>Not now</button>
       <button type="button" className="btn" disabled={busy || !used.length} onClick={save}>Yes, save {h(total)}</button></div>

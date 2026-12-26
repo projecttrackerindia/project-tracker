@@ -45,21 +45,27 @@ public sealed class HoursToday(AppDbContext db, TimeProvider clock)
         var since = new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), now.Offset).ToUniversalTime();
         var known = entries.Where(e => e.TaskId != null).Select(e => e.TaskId!.Value).ToHashSet();
         if (timer is not null) known.Add(timer.TaskId);
-        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project)
-            .Where(t => t.AssigneeMemberId == m.Id && !known.Contains(t.Id) && t.Project!.ArchivedAt == null
-                && (t.Status == TaskStatus.InProgress || t.Status == TaskStatus.Done && t.CompletedAt >= since
-                    || db.TaskEvents.Any(e => e.TaskId == t.Id && e.MemberId == m.Id && e.At >= since && e.Field == "status")
-                    || db.Comments.Any(c => c.TaskId == t.Id && c.AuthorMemberId == m.Id && c.CreatedAt >= since)))
-            .Select(t => new { Task = t, Touched = db.TaskEvents.Any(e => e.TaskId == t.Id && e.MemberId == m.Id && e.At >= since) || db.Comments.Any(c => c.TaskId == t.Id && c.AuthorMemberId == m.Id && c.CreatedAt >= since) })
-            .ToListAsync(ct);
-        // Really touched today comes first; a task that has only been in progress for weeks comes last.
-        var pick = tasks.OrderByDescending(x => x.Touched).ThenBy(x => x.Task.DueDate ?? DateOnly.MaxValue).ThenBy(x => x.Task.Id).Take(Math.Min(Most, quarters)).Select(x => x.Task).ToList();
-        if (pick.Count == 0) return null;
-        // Whole quarters of an hour, as even as they go.
-        var items = pick.Select((t, i) => new TodayItem(t.Id, t.Title, t.Project!.Name, t.Project.Color, (quarters / pick.Count + (i < quarters % pick.Count ? 1 : 0)) / 4m)).ToList();
+        var items = await PickAsync(m.Id, since, since.AddDays(1), known, quarters, ct);
+        if (items.Count == 0) return null;
         var end = (await db.Set<WorkHours>().AsNoTracking().FirstOrDefaultAsync(ct) ?? new WorkHours()).End;
         var key = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"{today:O}|{string.Join('|', items.Select(i => $"{i.TaskId:N}:{i.Hours:0.00}"))}")).AsSpan(0, 16));
         return new(today, items, Math.Round(logged, 2), Math.Round(target, 2), now.TimeOfDay >= end.ToTimeSpan() - Before, key);
+    }
+
+    /// <summary>What this person most likely worked on between these two moments, sharing out the given quarters of an hour.</summary>
+    internal async Task<List<TodayItem>> PickAsync(Guid who, DateTimeOffset since, DateTimeOffset until, HashSet<Guid> known, int quarters, CancellationToken ct)
+    {
+        var tasks = await db.Tasks.AsNoTracking().Include(t => t.Project)
+            .Where(t => t.AssigneeMemberId == who && !known.Contains(t.Id) && t.Project!.ArchivedAt == null
+                && (t.Status == TaskStatus.InProgress && t.CreatedAt < until || t.Status == TaskStatus.Done && t.CompletedAt >= since && t.CompletedAt < until
+                    || db.TaskEvents.Any(e => e.TaskId == t.Id && e.MemberId == who && e.At >= since && e.At < until && e.Field == "status")
+                    || db.Comments.Any(c => c.TaskId == t.Id && c.AuthorMemberId == who && c.CreatedAt >= since && c.CreatedAt < until)))
+            .Select(t => new { Task = t, Touched = db.TaskEvents.Any(e => e.TaskId == t.Id && e.MemberId == who && e.At >= since && e.At < until) || db.Comments.Any(c => c.TaskId == t.Id && c.AuthorMemberId == who && c.CreatedAt >= since && c.CreatedAt < until) })
+            .ToListAsync(ct);
+        // Really touched that day comes first; a task that has only been in progress for weeks comes last.
+        var pick = tasks.OrderByDescending(x => x.Touched).ThenBy(x => x.Task.DueDate ?? DateOnly.MaxValue).ThenBy(x => x.Task.Id).Take(Math.Min(Most, quarters)).Select(x => x.Task).ToList();
+        // Whole quarters of an hour, as even as they go.
+        return pick.Select((t, i) => new TodayItem(t.Id, t.Title, t.Project!.Name, t.Project.Color, (quarters / pick.Count + (i < quarters % pick.Count ? 1 : 0)) / 4m)).ToList();
     }
 
     /// <summary>Saves a day in one go: all of it or nothing. Pressed twice, it is saved once.</summary>

@@ -5,7 +5,7 @@ import { useAi } from '../ai'
 import { h, useRemind } from '../hours'
 import { dueLabel, firstName, fmtDay, can, runsTeam, shortDay, useAction, useAuth, useData, useDirectory } from '../lib'
 import { useCreate } from '../popups'
-import { TodayHours } from '../today-hours'
+import { useAskHours } from '../week-card'
 import { Page } from '../Shell'
 import { Face } from '../presence'
 import type { Dashboard, Task } from '../types'
@@ -18,6 +18,7 @@ export default function Home() {
   const { me } = useAuth()
   const { byId } = useDirectory()
   const { data: d, error, reload } = useData<Dashboard>('/dashboard')
+  const ask = useAskHours()
   const { data: late } = useData<Task[]>('/tasks?overdue=true&take=6')
   const { data: soon } = useData<Task[]>('/tasks?dueThisWeek=true&take=6')
   const { run, busy } = useAction()
@@ -33,7 +34,7 @@ export default function Home() {
       : null}
   </>
 
-  if (!d) return <Page title={error ? 'Home' : undefined} actions={actions}>{error ? <ErrorState error={error} retry={reload} /> : <HomeWait />}</Page>
+  if (!d || (!ask.ready && !error)) return <Page title={error ? 'Home' : undefined} actions={actions}>{error ? <ErrorState error={error} retry={reload} /> : <HomeWait />}</Page>
 
   const pct = d.capacity ? Math.round((d.hours / d.capacity) * 100) : 0
   const noProjects = d.projects.length === 0, people = d.teamCount ?? d.team.length, team = people > 1, all = d.projectCount ?? d.projects.length
@@ -49,7 +50,7 @@ export default function Home() {
   return (
     <Page eyebrow={fmtDay(d.today)} title={noProjects ? "Let's get started" : d.headline}
       subtitle={noProjects ? (starts ? 'Set up your first project and it all starts here.' : 'Your projects will show up here.') : <>{h(d.hours)} of {h(d.capacity)} logged this week{act && <> · {act}</>}</>} actions={actions}>
-      <TodayHours />
+      {ask.card}
       {noProjects ? (starts ? <Empty title="Let's set up your first project" action={<div className="chips">
         <button className="btn" onClick={create.project}><Icon name="plus" />Create a project</button>
         <button className="btn ghost" disabled={busy} onClick={() => run(async () => { const r = await post<{ id: string }>('/sample-project'); nav(`/tasks?project=${r.id}`) }, 'Sample project added. Archive it when you are done.')}>Try a sample project</button>

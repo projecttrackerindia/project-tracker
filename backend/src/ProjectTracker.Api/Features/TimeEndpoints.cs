@@ -77,12 +77,39 @@ public static class TimeEndpoints
         var link = ReminderLink(start);
         var since = clock.GetUtcNow().AddHours(-36);
         var reminded = (await db.Notifications.AsNoTracking().Where(n => n.Kind == "timesheet-reminder" && n.CreatedAt > since
-                    && (n.Link == link || (start == thisWeek && n.Link == "/my-work")))
+                    && (n.Link == link || (start == thisWeek && (n.Link == "/my-work" || n.Link == WeekCard))))
                 .Select(n => new { n.RecipientMemberId, n.CreatedAt }).ToListAsync(ct))
             .Where(n => WorkCalendar.LocalDate(ws, n.CreatedAt) == today).Select(n => n.RecipientMemberId).ToHashSet();
         return (missing.Where(m => week[m.Id].Expected > 0 && !reminded.Contains(m.Id)).Select(m => m.Id).ToHashSet(), reminded);
     }
 
+    /// <summary>Sends a week to whoever approves it. Also from the card that shows the whole week (WeekSend).</summary>
+    internal static async Task<IResult> SubmitAsync(DateOnly start, CurrentMember me, Workspace ws, AppDbContext db, ApprovalRouter router, Notifier notify, Audit audit, CancellationToken ct)
+    {
+        var sheet = await db.Timesheets.FirstOrDefaultAsync(s => s.MemberId == me.Id && s.WeekStart == start, ct);
+        if (sheet is { Status: TimesheetStatus.Submitted or TimesheetStatus.Approved }) return Results.Problem("This week is already sent.", statusCode: 409, title: "SENT");
+        if (sheet is null) { sheet = new Timesheet { MemberId = me.Id, WeekStart = start }; db.Timesheets.Add(sheet); }
+        var approver = await router.ApproverForAsync(me.Member!, ws, ct);
+        sheet.ReviewerMemberId = approver.Id;
+        sheet.SubmittedAt = DateTimeOffset.UtcNow;
+        var name = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
+        if (approver.Id == me.Id)
+        {
+            sheet.Status = TimesheetStatus.Approved; sheet.ReviewedAt = DateTimeOffset.UtcNow; sheet.ReviewNote = "Owner's own timesheet";
+        }
+        else
+        {
+            sheet.Status = TimesheetStatus.Submitted;
+            await notify.NotifyAsync(approver.Id, "approve-timesheet", $"{name} sent their timesheet",
+                $"Week of {start:d MMM}", $"/time/review/{sheet.Id}", email: true, about: new(Person: me.Id, Target: sheet.Id), ct: ct);
+        }
+        audit.Log(me.UserId, "timesheet.submitted", "Timesheet", sheet.Id);
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(new { sheet.Id, status = sheet.Status.ToString(), reviewer = approver.Id });
+    }
+
+    /// <summary>Where the automatic reminder leads: the card with the whole week on it.</summary>
+    internal const string WeekCard = "/my-work?week=send";
     internal static string ReminderLink(DateOnly weekStart) => $"/time?week={weekStart:yyyy-MM-dd}";
 
     /// <summary>Also from the button under a notification (Presses).</summary>
@@ -281,29 +308,13 @@ public static class TimeEndpoints
         g.MapPost("/timesheets/submit", async (WeekRequest req, CurrentMember me, AppDbContext db, ApprovalRouter router, Notifier notify, Audit audit, CancellationToken ct) =>
         {
             var start = WorkCalendar.WeekStart(req.WeekStart);
-            var ws = await WsAsync(db, me, ct);
-            var sheet = await db.Timesheets.FirstOrDefaultAsync(s => s.MemberId == me.Id && s.WeekStart == start, ct);
-            if (sheet is { Status: TimesheetStatus.Submitted or TimesheetStatus.Approved }) return Results.Problem("This week is already sent.", statusCode: 409);
-            if (sheet is null) { sheet = new Timesheet { MemberId = me.Id, WeekStart = start }; db.Timesheets.Add(sheet); }
             await db.RunningTimers.Where(r => r.MemberId == me.Id).ExecuteDeleteAsync(ct);
-            var approver = await router.ApproverForAsync(me.Member!, ws, ct);
-            sheet.ReviewerMemberId = approver.Id;
-            sheet.SubmittedAt = DateTimeOffset.UtcNow;
-            var name = await db.Users.Where(u => u.Id == me.UserId).Select(u => u.Name).FirstAsync(ct);
-            if (approver.Id == me.Id)
-            {
-                sheet.Status = TimesheetStatus.Approved; sheet.ReviewedAt = DateTimeOffset.UtcNow; sheet.ReviewNote = "Owner's own timesheet";
-            }
-            else
-            {
-                sheet.Status = TimesheetStatus.Submitted;
-                await notify.NotifyAsync(approver.Id, "approve-timesheet", $"{name} sent their timesheet",
-                    $"Week of {start:d MMM}", $"/time/review/{sheet.Id}", email: true, about: new(Person: me.Id, Target: sheet.Id), ct: ct);
-            }
-            audit.Log(me.UserId, "timesheet.submitted", "Timesheet", sheet.Id);
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(new { sheet.Id, status = sheet.Status.ToString(), reviewer = approver.Id });
+            return await SubmitAsync(start, me, await WsAsync(db, me, ct), db, router, notify, audit, ct);
         });
+
+        // ---------- The whole week in one press ----------
+        g.MapGet("/time/week-check", async (bool? now, CurrentMember me, WeekSend week, CancellationToken ct) => Results.Ok(me.IsGuest ? null : await week.LookAsync(me.Workspace!, me.Member!, now == true, ct)));
+        g.MapPost("/time/week-send", (WeekSendRequest req, CurrentMember me, WeekSend week, CancellationToken ct) => week.SendAsync(req, me, ct));
 
         // A gentle nudge to people who haven't sent this or last week's timesheet: at most one a day about the same week.
         g.MapPost("/timesheets/remind", async (RemindRequest req, CurrentMember me, AppDbContext db, HoursCalculator hours, Notifier notify, Audit audit,

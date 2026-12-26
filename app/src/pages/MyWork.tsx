@@ -12,7 +12,7 @@ import { priorityName } from '../work'
 import { ErrorState, Icon, Section } from '../ui'
 import { TimerCard } from '../timer'
 import { clearTitles } from '../week'
-import { TodayHours } from '../today-hours'
+import { useAskHours } from '../week-card'
 
 const SHEET: Record<string, [string, string]> = {
   Draft: ['Timesheet not sent yet', ''], Submitted: ['Timesheet sent', 'Your hours are locked while they are checked.'],
@@ -25,6 +25,7 @@ export default function MyWork() {
   const { me } = useAuth()
   const { data: d, error, reload } = useData<MyWorkData>('/my-work')
   const { data: open, setData: setOpen, reload: reloadTasks } = useData<Task[]>('/tasks?mine=true&open=true')
+  const ask = useAskHours()
   const { data: timer, setData: setTimer } = useData<Timer | null>('/timer')
   const target = useDailyTarget()
   const create = useCreate()
@@ -44,7 +45,7 @@ export default function MyWork() {
 
   const clear = clearTitles(open)
   const actions = <><button className="btn light" onClick={() => create.time()}><Icon name="clock" />Log time</button></>
-  if (!d || !open) return <Page title={error ? 'My work' : undefined} actions={actions}>{error ? <ErrorState error={error} retry={reload} /> : <div className="tm-cols top" role="group" aria-busy="true" aria-label="Loading"><div className="skeleton" style={{ height: 380 }} /><div className="skeleton" style={{ height: 380 }} /></div>}</Page>
+  if (!d || !open || (!ask.ready && !error)) return <Page title={error ? 'My work' : undefined} actions={actions}>{error ? <ErrorState error={error} retry={reload} /> : <div className="tm-cols top" role="group" aria-busy="true" aria-label="Loading"><div className="skeleton" style={{ height: 380 }} /><div className="skeleton" style={{ height: 380 }} /></div>}</Page>
 
   const tick = (t: Task) => {
     const was = done[t.id]
@@ -65,7 +66,7 @@ export default function MyWork() {
   return (
     <Page eyebrow={fmtDay(d.today)} title={`${greeting()}, ${firstName(me?.name)}.`}
       subtitle={count ? `${count} open task${count === 1 ? '' : 's'}${lateCount ? `, ${lateCount} late` : ''}.` : 'Nothing is waiting for you right now.'} actions={actions}>
-      <TodayHours />
+      {ask.card}
       <div className="tm-cols top">
         <div className="stack tm-side">
           <Section title="My tasks" action={<Link to="/tasks?mine=1" className="tm-all">Open as a list</Link>}>

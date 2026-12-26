@@ -27,8 +27,8 @@ const TABS: { to: string; label: string; icon: string; end?: boolean; also?: str
 const needs = (to: string, lead: boolean): string[] => {
   const week = weekStartOf(todayIso())
   switch (to) {
-    case '/': return ['/dashboard', '/tasks?overdue=true&take=6', '/tasks?dueThisWeek=true&take=6']
-    case '/my-work': return ['/my-work', '/tasks?mine=true&open=true', '/timer', '/workspace']
+    case '/': return ['/dashboard', '/time/week-check', '/tasks?overdue=true&take=6', '/tasks?dueThisWeek=true&take=6']
+    case '/my-work': return ['/my-work', '/time/week-check', '/tasks?mine=true&open=true', '/timer', '/workspace']
     case '/projects': return ['/projects']
     case '/tasks': return ['/tasks/groups?by=status', '/projects']
     case '/calendar': return ['/projects', '/offices']

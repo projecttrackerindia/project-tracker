@@ -202,6 +202,7 @@ public sealed class RolesTests(ApiFactory baseFactory) : IClassFixture<ApiFactor
             R("POST /api/time", Everyone, body: new { projectId = open, date = Week.AddDays(-7), hours = 1 }),
             R("POST /api/time #team-only", sees, body: new { projectId = closed, date = Week.AddDays(-7), hours = 1 }),
             R("DELETE /api/time/{id:guid}", "D", async _ => ($"/api/time/{await Add(new TimeEntry { MemberId = id['D'], Date = Week.AddDays(-7), Minutes = 5 }, e => e.Id)}", null)),
+            R("GET /api/time/week-check", Everyone), R("POST /api/time/week-send", Staff, body: new { weekStart = Week.AddDays(-70), logged = 0, days = Array.Empty<object>() }),
             R("GET /api/time/today", Everyone), R("POST /api/time/today", Everyone, body: new { date = Today, items = Array.Empty<object>() }),
             R("GET /api/time/week", line, $"/api/time/week?memberId={id['D']}"),
             R("GET /api/time/team", Everyone),

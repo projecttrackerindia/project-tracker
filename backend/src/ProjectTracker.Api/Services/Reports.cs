@@ -269,15 +269,17 @@ public sealed class SchedulerWorker(IServiceScopeFactory scopes, TimeProvider cl
     {
         var since = DateTimeOffset.UtcNow.AddHours(-12);
         var link = TimeEndpoints.ReminderLink(weekStart); // a reminder about last week doesn't count
-        var sent = await db.Notifications.Where(n => n.Kind == "timesheet-reminder" && n.CreatedAt > since && (n.Link == "/my-work" || n.Link == link)).Select(n => n.RecipientMemberId).ToListAsync(ct);
+        var sent = await db.Notifications.Where(n => n.Kind == "timesheet-reminder" && n.CreatedAt > since && (n.Link == "/my-work" || n.Link == TimeEndpoints.WeekCard || n.Link == link)).Select(n => n.RecipientMemberId).ToListAsync(ct);
         var done = await db.Timesheets.Where(t => t.WeekStart == weekStart && (t.Status == TimesheetStatus.Submitted || t.Status == TimesheetStatus.Approved))
             .Select(t => t.MemberId).ToListAsync(ct);
         var due = await db.Members.Where(m => m.Status == MemberStatus.Active && !done.Contains(m.Id) && !sent.Contains(m.Id) && m.WeeklyHours > 0).ToListAsync(ct);
         var notify = sp.GetRequiredService<Notifier>();
         var whatsapp = sp.GetRequiredService<IWhatsAppSender>();
+        var week = await sp.GetRequiredService<HoursCalculator>().WeekAsync(ws, due, weekStart, ct);
         foreach (var m in due)
         {
-            await notify.NotifyAsync(m.Id, "timesheet-reminder", $"Your timesheet is due at {ws.TimesheetDueTime:h:mm tt}", "Check your week and send it.", "/my-work", email: true, ct: ct);
+            var w = week[m.Id];
+            await notify.NotifyAsync(m.Id, "timesheet-reminder", $"Your timesheet is due at {ws.TimesheetDueTime:h:mm tt}", w.Expected > 0 ? $"{w.Logged:0.##}h of {w.Expected:0.##}h saved. Check your week and send it." : "Check your week and send it.", TimeEndpoints.WeekCard, email: true, ct: ct);
             if (m.WhatsAppOptIn && m.Phone is { } phone)
                 try { await whatsapp.SendTemplateAsync(phone, "timesheet_reminder", [ws.TimesheetDueTime.ToString("h:mm tt")], ct); }
                 catch { /* WhatsApp is best effort; the in-app reminder is already there */ }
