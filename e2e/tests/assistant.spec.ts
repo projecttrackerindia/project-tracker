@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { Api, ownerIn, seedTeam, signInUI, today } from './helpers'
+import { Api, ownerIn, seedTeam, signInUI, sql, today } from './helpers'
 
 // Claude itself is played by fake-claude.mjs; everything else is the real app and API.
 const plus = (n: number) => { const d = new Date(today() + 'T00:00:00'); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -223,6 +223,7 @@ test('risk scout: change a fix, confirm it, and only then it is applied', async 
 
 test('timesheet helper: a draft to correct, saved only when asked', async ({ page }) => {
   const t = await team('aihours')
+  await sql('delete from "Holidays" where "WorkspaceId" = $1', [t.owner.me.workspaceId]) // five working days, also in the week of Christmas
   await t.dev.call('PATCH', `/tasks/${t.task.id}`, { status: 'InProgress' })
   const d = new Date(today() + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7)
   const monday = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`

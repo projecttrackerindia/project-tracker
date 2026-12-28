@@ -510,6 +510,7 @@ public sealed class AiTests(ApiFactory baseFactory) : IClassFixture<ApiFactory>,
     public async Task The_timesheet_helper_drafts_only_missing_hours_on_tasks_the_person_touched()
     {
         var t = await TeamAsync();
+        await Db(db => db.Holidays.IgnoreQueryFilters().ExecuteDeleteAsync()); // five working days, also in the week of Christmas
         var week = WorkCalendar.WeekStart(DateOnly.Parse(Day(0))).AddDays(-7); string On(int i) => week.AddDays(i).ToString("yyyy-MM-dd");
         var none = await Ok(await t.dev.PostAsJsonAsync("/api/ai/hours", new { weekStart = week }));
         Assert.Equal(5, none.GetProperty("gaps").GetArrayLength()); Assert.Empty(none.GetProperty("lines").EnumerateArray());
