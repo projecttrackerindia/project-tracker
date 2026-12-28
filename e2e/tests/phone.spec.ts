@@ -41,6 +41,35 @@ test('phone: chats open one at a time and the message box is on screen', async (
   await expect(page.locator('button.convo', { hasText: 'Mobile app' })).toBeVisible()
 })
 
+test('phone: a chat far down the list opens on its messages, and Back returns to the same place', async ({ page }) => {
+  const t = await seedTeam('phonelong')
+  for (let i = 1; i <= 25; i++) await t.owner.call('POST', '/projects', { name: `Client work ${String(i).padStart(2, '0')}`, memberIds: [] })
+  const first = (await t.owner.call<any[]>('GET', '/conversations')).find(c => c.title === 'Client work 01')
+  for (let i = 1; i <= 15; i++) await t.owner.call('POST', `/conversations/${first.id}/messages`, { body: `Note ${i} about the release` })
+  await signInUI(page, t.emails.owner)
+  await page.goto('/messages')
+  const row = page.locator('button.convo', { hasText: 'Client work' }).last()
+  const onTop = async () => {
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
+    await expect(page.getByPlaceholder(/^Message /)).toBeInViewport()
+    await expect(page.locator('.pane-head').first()).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(1) // nothing below the chat to get lost in
+  }
+  await page.evaluate(() => { // every painted frame counts: an open chat is never shown partway down, not even for a moment
+    const w = window as any; w.lost = 0
+    const look = () => { if (document.querySelector('.msgr.fit') && scrollY > 0) w.lost++; requestAnimationFrame(look) }; look()
+  })
+  await row.scrollIntoViewIfNeeded(); await page.waitForTimeout(200)
+  const y = await page.evaluate(() => scrollY); expect(y).toBeGreaterThan(300)
+  await row.click(); await onTop()
+  await page.getByRole('button', { name: /All chats/ }).click()
+  await expect(row).toBeInViewport(); expect(Math.abs(await page.evaluate(() => scrollY) - y)).toBeLessThan(3)
+  await row.click(); await onTop()
+  await page.goBack(); await expect(row).toBeInViewport()
+  await page.goForward(); await onTop()
+  expect(await page.evaluate(() => (window as any).lost)).toBe(0)
+})
+
 test('phone: dialogs, search and festival header fit the screen', async ({ page }) => {
   const t = await seedTeam('phonedialogs')
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)

@@ -239,16 +239,20 @@ const Landscape = lazy(() => import('./Landscape').then(m => ({ default: m.Lands
 /* ---------------- Scrolling ---------------- */
 /** Views of the same thing: moving between them keeps your place. */
 const sameThing = (a: string, b: string) => [/^\/settings\/./, /^\/(tasks|board|plan)$/].some(x => x.test(a) && x.test(b))
+/** The chat list and an open chat share an address, but are two pages: a chat always fills the screen, so it never starts partway down. */
+const placeOf = (l: { pathname: string; search: string }) => (l.pathname === '/messages' && new URLSearchParams(l.search).has('c') ? '/messages#chat' : l.pathname)
 /** A new page starts at the top, Back returns to where you were, and a tab, filter or section never moves the page. */
 function useSteadyScroll() {
   const loc = useLocation(), how = useNavigationType()
   const project = new URLSearchParams(loc.search).get('project')
-  const at = useRef({ key: loc.key, path: loc.pathname, project, y: 0 })
+  const path = placeOf(loc)
+  const at = useRef({ key: loc.key, path, project, y: 0 })
   const seen = useRef(new Map<string, number>())
   useEffect(() => {
     history.scrollRestoration = 'manual'
     // The page never gets shorter than what is on screen. Otherwise a shorter list or a refresh would pull everything down.
     const on = () => {
+      if (at.current.path === '/messages#chat') return // the keyboard may push it for a moment; it must be free to slide back
       const y = Math.max(0, Math.min(scrollY, document.documentElement.scrollHeight - innerHeight))
       at.current.y = y; document.body.style.minHeight = y ? `${y + innerHeight}px` : ''
     }
@@ -268,15 +272,16 @@ function useSteadyScroll() {
     if (from.key === loc.key) return
     seen.current.set(from.key, from.y).set(from.path, from.y)
     let y = 0
-    if (how === 'POP') y = seen.current.get(loc.key) ?? 0
-    else if (from.project === project && (from.path === loc.pathname || sameThing(from.path, loc.pathname))) {
-      const side = from.path !== loc.pathname && document.querySelector('.set-page') // a new section starts at its top, beside the menu that stays put
+    if (path === '/messages#chat') y = 0
+    else if (how === 'POP') y = seen.current.get(loc.key) ?? 0
+    else if (from.project === project && (from.path === path || sameThing(from.path, path))) {
+      const side = from.path !== path && document.querySelector('.set-page') // a new section starts at its top, beside the menu that stays put
       y = side ? Math.min(from.y, Math.max(0, side.getBoundingClientRect().top + scrollY - 20)) : from.y
-    } else if ((loc.state as { back?: boolean } | null)?.back) y = seen.current.get(loc.pathname) ?? 0
-    at.current = { key: loc.key, path: loc.pathname, project, y }
+    } else if ((loc.state as { back?: boolean } | null)?.back) y = seen.current.get(path) ?? 0
+    at.current = { key: loc.key, path: path, project, y }
     document.body.style.minHeight = y ? `${y + innerHeight}px` : ''
     if (scrollY !== y) window.scrollTo(0, y)
-  }, [loc, how, project])
+  }, [loc, how, project, path])
 }
 // Presence, alerts, the call ring and receipts. Brings the live connection with it, so it loads after the page itself.
 const LiveApp = lazy(() => import('./live-app'))
