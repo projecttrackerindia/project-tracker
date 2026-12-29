@@ -55,6 +55,8 @@ body:has(.msgr) .up-tray { right: auto; left: max(24px, calc((100vw - var(--page
 .f-thumb { flex: none; width: 44px; height: 44px; border-radius: 12px; overflow: hidden; background: var(--sand); } .f-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .f-place { text-decoration: none; flex: 0 1 260px; min-width: 0; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .f-lines.wide .f-badge { min-width: 92px; justify-content: center; }
+/* Someone else's file has no Remove button: its place stays free, so badges and buttons stand in one line. */
+@media (min-width: 761px) { .f-lines.wide:has(.tiny-btn ~ .tiny-btn) .f-line:not(:has(.tiny-btn ~ .tiny-btn))::after { content: ''; flex: none; width: 36px; } }
 .f-place:hover, .up-to:hover { color: var(--ink); text-decoration: underline; }
 .f-none { padding: 2px 0; }
 .task-main { position: relative; border-radius: var(--radius-xl); }

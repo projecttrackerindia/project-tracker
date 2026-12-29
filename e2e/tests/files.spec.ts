@@ -192,3 +192,14 @@ test('files: a program in an ordinary zip is refused with the way out, and goes 
   await expect(msg).toContainText('api-build.zip'); await expect(msg).toContainText('Be careful', { timeout: 20_000 })
   if (process.env.LOOK) await page.screenshot({ path: '/tmp/look/zip-sent.png' })
 })
+
+test('files: badges and buttons stand in one line, whoever sent the file', async ({ page }) => {
+  const { t, chat } = await setup(page, 'fline')
+  const send = async (p: Page, name: string) => { await upload(p, { name, buffer: Buffer.from('notes') }); await p.getByRole('button', { name: 'Send', exact: true }).click(); await expect(p.locator('.msg', { hasText: name })).toHaveCount(1) }
+  await send(page, 'mine.txt')
+  const other = await newPerson(page.context().browser()!); await signInUI(other, t.emails.dev); await other.goto(`/messages?c=${chat.id}`); await send(other, 'theirs.txt')
+  await other.goto('/files'); await expect(other.locator('.f-line')).toHaveCount(2); await expect(other.locator('.f-line .f-badge')).toHaveCount(2)
+  const x = await other.locator('.f-line').evaluateAll(l => l.map(r => [Math.round(r.querySelector('.f-badge')!.getBoundingClientRect().left), r.querySelectorAll('.tiny-btn').length]))
+  expect(x[0][0]).toBe(x[1][0]); expect(x[0][1]).not.toBe(x[1][1])
+  if (process.env.LOOK) await other.screenshot({ path: '/tmp/look/files-line.png' })
+})
