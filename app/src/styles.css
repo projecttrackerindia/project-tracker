@@ -18,7 +18,7 @@ h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: -0.02em; }
 /* The scrollbar's room is always kept, so pages and popups never shift sideways. */
 html { overflow-y: scroll; }
 html.no-scroll body { overscroll-behavior: contain; }
-.hdr { background: var(--header-bg); color: #fff; border-radius: 0 0 var(--radius-xl) var(--radius-xl); position: relative; z-index: 20; }
+.hdr { border-top: env(safe-area-inset-top) solid var(--paper); /* starts below the clock on a phone's home screen */ background: var(--header-bg); color: #fff; border-radius: 0 0 var(--radius-xl) var(--radius-xl); position: relative; z-index: 20; }
 .hdr-in { max-width: var(--page); margin: 0 auto; padding: 12px var(--side) 14px; display: flex; flex-direction: column; gap: 10px; position: relative; z-index: 3; }
 /* Two rows: the menu, then the title with one line under it. The same height on every page, title filled in or not, so nothing below it moves. */
 .hdr { --h1: var(--t-h1); --h1-box: 36px; }
@@ -202,7 +202,7 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
 /* ---------- Phones first: everything works on a phone browser ---------- */
 @media (max-width: 1100px) {
   .chat, .chat.no-thread { grid-template-columns: 1fr; }
-  .chat .thread-pane { position: fixed; inset: 0; z-index: 70; background: #fff; overflow: auto; padding: 16px; }
+  .chat .thread-pane { position: fixed; inset: 0; z-index: 70; background: #fff; overflow: auto; padding: calc(16px + env(safe-area-inset-top)) 16px 16px; }
 }
 @media (max-width: 760px) {
   .hdr { border-radius: 0 0 22px 22px; }
@@ -215,6 +215,7 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
   .search-box.open .search { min-height: 44px; }
   .search-results { width: auto; left: 0; right: 0; top: 52px; }
   .main { padding: calc(20px + env(safe-area-inset-top)) 16px calc(112px + env(safe-area-inset-bottom)); }
+  .hdr ~ .main { padding-top: 20px; } /* the header above already left room for the clock */
   .panel { padding: 18px; }
   .tile { min-height: 180px; }
   .board { grid-template-columns: repeat(4, 82vw); }
@@ -336,7 +337,7 @@ a.list-row:hover { box-shadow: 0 6px 22px rgba(0,0,0,.07); color: var(--ink); }
   .composer textarea { height: 44px; }
   .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .modal-back { padding: 0; place-items: end stretch; }
-  .modal, .modal.small, .modal.wide { width: 100%; max-height: calc(100dvh - 28px); border-radius: 26px 26px 0 0; animation-name: slide-up; }
+  .modal, .modal.small, .modal.wide { width: 100%; max-height: calc(100dvh - 28px - env(safe-area-inset-top)); border-radius: 26px 26px 0 0; animation-name: slide-up; }
   .modal-head { padding: 18px 18px 10px; } .modal-body { padding: 4px 18px 20px; }
   .modal-foot { padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); }
   .modal-foot .btn { flex: 1 1 auto; }
@@ -593,5 +594,5 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { opacity: .45; cu
 .people-pick .on { background: #efe9ff; border-color: #7b4fe8; }
 @media (max-width: 760px) { .form-grid.two { grid-template-columns: minmax(0, 1fr); } .date-box input, .num-box input, .pop-search input { font-size: 16px; } .option, .menu a, .menu > button { min-height: 46px; } }
 
-/* In the phone app: what scrolls doesn't show through behind the clock and battery. */
-.in-app body::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top); background: var(--paper); z-index: 55; }
+/* In the phone app and on the home screen: what scrolls doesn't show through behind the clock and battery. */
+body::before { content: ''; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top); background: var(--paper); z-index: 55; }

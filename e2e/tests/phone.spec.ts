@@ -178,3 +178,38 @@ test('phone app: notifications are asked for, arrive sealed, and a press opens t
   await t.lead.call('POST', `/conversations/${chat.id}/messages`, { body: 'One more' }); await page.waitForTimeout(1500)
   expect((await got()).length).toBe(2)
 })
+
+test('phone: on the home screen nothing hides behind the clock, and no gap opens under the header', async ({ page }) => {
+  test.setTimeout(180_000)
+  const t = await seedTeam('phoneclock')
+  const clock = 59 // an iPhone with the Dynamic Island
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride' as any, { insets: { top: clock, topMax: clock, bottom: 34, bottomMax: 34 } } as any)
+  await signInUI(page, t.emails.lead)
+  const chat = (await t.lead.call<any[]>('GET', '/conversations'))[0].id
+  const wrong: string[] = []
+  for (const path of ['/', '/my-work', '/tasks', '/projects', '/calendar', '/time', '/messages', '/report', '/assistant', '/leave', '/org', '/holidays', '/help', '/plan', '/settings', '/late', '/files', '/notifications', `/tasks/${t.task.id}`, `/tasks?project=${t.project.id}`, `/messages?c=${chat}`]) {
+    await page.goto(path); await page.waitForLoadState('networkidle'); await page.waitForTimeout(250)
+    const seen = await page.evaluate(clock => {
+      const shown = (e: Element) => { const r = e.getBoundingClientRect(), c = getComputedStyle(e); return r.width > 0 && r.height > 0 && c.visibility !== 'hidden' && c.opacity !== '0' }
+      const hidden = [...document.querySelectorAll('a, button, input, h1, h2')].filter(e => shown(e) && !e.closest('.sr-only, .skip') && !e.matches('.skip') && e.getBoundingClientRect().bottom > 0 && e.getBoundingClientRect().top < clock).map(e => (e.getAttribute('aria-label') || e.textContent || e.tagName).slice(0, 30))
+      const hdr = document.querySelector('.hdr'), main = document.querySelector('.main')
+      const gap = hdr && main && shown(hdr) ? Math.round(parseFloat(getComputedStyle(main).paddingTop)) : 0
+      return { hidden, gap }
+    }, clock)
+    await expect(page.getByText("This page doesn't exist")).toHaveCount(0)
+    if (seen.hidden.length) wrong.push(`${path}: behind the clock: ${seen.hidden.join(', ')}`)
+    if (seen.gap > 24) wrong.push(`${path}: a ${seen.gap}px gap under the header`)
+    if (process.env.LOOK) await page.screenshot({ path: `/tmp/look/clock${path.replace(/\W+/g, '-').slice(0, 14)}.png` })
+  }
+  // Scrolled: what goes up disappears under a plain strip, not behind the time.
+  await page.goto('/'); await page.waitForLoadState('networkidle'); await page.evaluate(() => window.scrollTo(0, 260))
+  expect(await page.evaluate(() => { const c = getComputedStyle(document.body, '::before'); return [c.position, c.height] })).toEqual(['fixed', `${clock}px`])
+  if (process.env.LOOK) await page.screenshot({ path: '/tmp/look/clock-scrolled.png' })
+  // The tallest form, with everything open, stops below the clock too.
+  await page.goto('/tasks'); await page.locator('.tabbar').getByRole('button').first().click()
+  const form = page.locator('.modal, .popover.sheet').first(); await expect(form).toBeVisible(); await page.waitForTimeout(300)
+  await form.evaluate(e => { (e as HTMLElement).style.height = '2000px' })
+  expect((await form.boundingBox())!.y).toBeGreaterThanOrEqual(clock)
+  expect(wrong.join('\n')).toBe('')
+})
