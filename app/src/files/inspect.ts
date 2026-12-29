@@ -142,7 +142,7 @@ class Findings {
   program(kind: Kind, what: string, locked: boolean) {
     const is = kind === 'script' ? 'is a script that runs on a computer' : kind === 'shortcut' ? 'is a shortcut that can start a program' : 'is a program or installer'
     if (this.programs === 'Warn' || (locked && this.programs === 'LockedZipOnly')) this.say('Careful', 'program', `${what} ${is}. Open it only if you know the sender and were expecting it.`)
-    else this.say('Blocked', 'program', `${what} ${is}. To keep everyone safe it can't be sent here. ${this.programs === 'LockedZipOnly' ? 'Put it in a zip with a password if it is really needed.' : 'Share a link to where it can be downloaded instead.'}`)
+    else this.say('Blocked', 'program', `${what} ${is}. Your workspace ${this.programs === 'LockedZipOnly' ? 'allows these only in a zip with a password' : "doesn't allow these, not even in a zip or with a password"}. An admin can change this in Settings, General, Files.`)
   }
   disguised(name: string, really: string, where: string) { this.say('Blocked', 'disguised', `This file is really ${really}, but its name says ${shown(name)}${where}. It was refused.`) }
   macro() { this.say('Careful', 'macro', 'This document has macros in it, which are small programs. Don\'t press “Enable content” unless you know the sender and were expecting it.') }

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.RegularExpressions;
+using ProjectTracker.Api.Domain;
 
 namespace ProjectTracker.Api.Services.Files;
 
@@ -58,6 +59,11 @@ public static partial class FileRules
     public static string SaveAs(string name) => RunsOnDoubleClick.Contains(Ending(name)) ? name + ".txt" : name;
 
     // ---------- Names ----------
+
+    /// <summary>Why a program was refused, and who can change that. The browser says the same (inspect.ts).</summary>
+    public static string WhyNot(ProgramFiles p) => p == ProgramFiles.NotAllowed
+        ? "Your workspace doesn't allow these, not even in a zip or with a password. An admin can change this in Settings, General, Files."
+        : "Your workspace allows these only in a zip with a password. An admin can change this in Settings, General, Files.";
 
     /// <summary>The ending Windows would act on: no path, no trailing dots or spaces, no "::$DATA".</summary>
     public static string Ending(string name)

@@ -97,8 +97,7 @@ public sealed class FileInspector(FileInspector.Limits? limits = null) : IFileIn
         if (run.Policy.Programs == ProgramFiles.Warn || (locked && run.Policy.Programs != ProgramFiles.NotAllowed))
             run.Say(FileVerdict.Careful, "program", $"{what} {is_}. Open it only if you know the sender and were expecting it.");
         else
-            run.Say(FileVerdict.Blocked, "program", $"{what} {is_}. To keep everyone safe it can't be sent here. " +
-                (run.Policy.Programs == ProgramFiles.NotAllowed ? "Share a link to where it can be downloaded instead." : "Put it in a zip with a password if it is really needed."));
+            run.Say(FileVerdict.Blocked, "program", $"{what} {is_}. " + FileRules.WhyNot(run.Policy.Programs));
     }
 
     // ---------- What is it, really? ----------

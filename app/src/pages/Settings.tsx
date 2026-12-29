@@ -127,9 +127,9 @@ function zoneOptions(now: string): Option[] {
 }
 
 const PROGRAMS = [
-  { value: 'NotAllowed', label: 'Not allowed', about: 'Recommended. Installers, programs and scripts that run on a double-click are refused.' },
-  { value: 'LockedZipOnly', label: 'Only inside a locked zip', about: 'Nobody can start one by accident: it needs a password to open.' },
-  { value: 'Warn', label: 'Warn before opening', about: 'People can share them. Everyone sees a warning first.' },
+  { value: 'NotAllowed', label: 'Not allowed', about: 'Recommended. Installers, programs and scripts that run on a double-click are refused, also inside a zip.' },
+  { value: 'LockedZipOnly', label: 'Only inside a locked zip', about: 'The zip must have a password, so nobody starts one by accident. Other zips with programs are refused.' },
+  { value: 'Warn', label: 'Warn before opening', about: 'People can share them, in a zip or not, without a password. Everyone sees a warning first.' },
 ]
 const SEE = [
   ['AdminsOnly', 'Only admins', 'Each person sees their own hours. Admins see all.'],
