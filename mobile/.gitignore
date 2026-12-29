@@ -1,0 +1,9 @@
+node_modules/
+android/
+ios/
+*.apk
+*.aab
+*.keystore
+*.jks
+shots/
+*.idsig

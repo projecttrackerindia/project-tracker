@@ -1,0 +1,16 @@
+{
+  "name": "project-tracker-e2e",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "sweep": "playwright test sweep"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "typescript": "^7.1.2"
+  }
+}

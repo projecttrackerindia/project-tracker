@@ -1,0 +1,86 @@
+name: Phone app
+
+# Builds the Android and iPhone app from mobile/ and opens each once on a simulated phone, with screenshots.
+# Nothing here is signed for the stores and no secret is used.
+on:
+  push:
+    branches: [main, rebuild/v2-foundation]
+    paths: ["mobile/**", ".github/workflows/mobile.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Build
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          command -v convert || (sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick)
+          bash mobile/build-android.sh
+      - name: Open it on a simulated phone
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$(ls -d $ANDROID_HOME/cmdline-tools/*/bin | tail -1):$PATH"
+          ls -l /dev/kvm && sudo chmod 666 /dev/kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          IMAGE="system-images;android-36;google_apis;x86_64"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install platform-tools emulator "$IMAGE" >/dev/null
+          echo no | avdmanager create avd -n phone -k "$IMAGE" -d pixel_7
+          emulator -avd phone -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -30 emulator.log; exit 1; }
+          bash mobile/look-android.sh
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android
+          path: |
+            mobile/shots/
+            mobile/ProjectTracker.apk
+
+  iphone:
+    name: iPhone
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Build
+        run: |
+          bash mobile/prepare-ios.sh
+          cd mobile/ios/App
+          for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project App.xcodeproj -scheme App -derivedDataPath build -quiet && break; rm -rf ~/Library/Caches/org.swift.swiftpm; sleep 10; done
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Open it
+        run: |
+          mkdir -p mobile/shots
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; print(next(d['udid'] for l in json.load(sys.stdin)['devices'].values() for d in l if d['name'].startswith('iPhone')))")
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b
+          xcrun simctl install "$ID" mobile/ios/App/build/Build/Products/Release-iphonesimulator/App.app
+          xcrun simctl launch "$ID" in.projecttracker.app
+          sleep 40
+          xcrun simctl io "$ID" screenshot mobile/shots/iphone.png
+          xcrun simctl listapps "$ID" | grep -q in.projecttracker.app
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: iphone
+          path: mobile/shots/

@@ -1,0 +1,40 @@
+/* ---------- Today's hours in one press ---------- */
+.day-ask { display: grid; grid-template-rows: 1fr; flex: none; }
+.day-ask > section { min-height: 0; overflow: hidden; padding: 20px 22px; border-radius: var(--radius-xl); background: var(--mint-soft); display: flex; flex-direction: column; gap: 14px; }
+.day-ask-head { display: flex; align-items: center; gap: 14px; } .day-ask-head .tile-icon { flex: none; background: var(--mint); }
+.day-ask h2 { font-size: 20px; letter-spacing: -.02em; line-height: 1.25; } .day-ask-head p { margin: 2px 0 0; font-size: 14px; color: var(--ink-soft); }
+.day-ask ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 8px; }
+.day-ask li { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 8px 8px 16px; border-radius: 16px; background: #fff; transition: opacity .15s; }
+.day-ask li.off { opacity: .55; } .day-ask li .tm-name { flex: 1; min-width: 0; } .day-ask li .dot-sq { flex: none; }
+.day-ask li .tm-name b, .day-ask li .tm-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-step { flex: none; display: grid; grid-template-columns: 40px 52px 40px; align-items: center; border-radius: 12px; background: var(--sand); }
+.day-step button { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; color: var(--ink); cursor: pointer; } .day-step button:hover:not(:disabled) { background: var(--sand-2); } .day-step button:disabled { opacity: .35; cursor: default; }
+.day-step output { text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.day-ask-do { display: flex; align-items: center; justify-content: flex-end; gap: 10px; } .day-ask-do .muted { margin-right: auto; font-size: 14px; color: var(--ink-soft); font-variant-numeric: tabular-nums; } .day-ask-do .btn.ghost { background: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .day-ask { transition: grid-template-rows .25s ease, margin .25s ease, opacity .2s; animation: day-in .3s ease-out; }
+  @keyframes day-in { from { grid-template-rows: 0fr; margin-bottom: calc(-1 * var(--s4)); opacity: 0; } }
+}
+.day-ask.gone { grid-template-rows: 0fr; margin-bottom: calc(-1 * var(--s4)); opacity: 0; pointer-events: none; } .day-ask.gone > section { padding-block: 0; }
+@media (max-width: 760px) {
+  .day-ask > section { padding: 18px 16px; border-radius: 24px; } .day-ask-head { align-items: flex-start; } .day-ask h2 { font-size: 18px; }
+  .day-ask li { padding-left: 14px; } .day-ask-do { flex-wrap: wrap; } .day-ask-do .muted { flex: 1 0 100%; } .day-ask-do .btn { flex: 1; }
+}
+
+/* ---------- Given to someone who hasn't joined ---------- */
+.not-joined { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; padding: 12px 14px; border-radius: 16px; background: var(--yellow-soft); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.not-joined > svg { margin-top: 1px; } .not-joined b { font-weight: 600; } .not-joined .link-btn, .nj-sent { grid-column: 2; justify-self: start; min-height: 28px; font-size: 14px; }
+.nj-sent { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.same-name { display: flex; gap: 10px; margin: -8px 0 0; padding: 11px 14px; border-radius: 16px; background: var(--yellow-soft); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; } .same-name svg { flex: none; margin-top: 1px; }
+
+/* ---------- Reporting and blocking ---------- */
+.blocked-line { display: flex; align-items: center; gap: 10px; margin: 0 14px 4px; padding: 12px 12px 12px 16px; border-radius: 16px; background: var(--sand); font-size: 14px; } .blocked-line span { flex: 1; min-width: 0; } .blocked-line svg { flex: none; } .blocked-line .btn { background: #fff; }
+.msg-folded { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); } .msg-folded .link-btn { font-size: 13px; min-height: 28px; }
+.blocked-who { display: flex !important; align-items: center; gap: 12px; }
+.report { gap: 16px; } .report .s-choices { display: flex; flex-direction: column; gap: 6px; } .report .s-choices label { padding: 10px 14px; }
+.report-list { display: flex; flex-direction: column; gap: 12px; }
+.report-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 20px; } .report-card p { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.report-card header { display: flex; align-items: center; gap: 12px; } .report-card header > span:nth-of-type(2) { flex: 1; min-width: 0; } .report-card header small { display: block; font-size: 13px; color: var(--muted); }
+.report-card blockquote { margin: 0; padding: 12px 16px; border-radius: 14px; background: var(--sand); white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-card footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (max-width: 760px) { .report-card header { flex-wrap: wrap; } .report-card header > span:nth-of-type(2) { flex: 1 1 calc(100% - 60px); } .report-card footer .btn { flex: 1; } }

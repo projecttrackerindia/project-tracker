@@ -1,0 +1,55 @@
+# The new Project Tracker beside the current site, on the same server. Lives in /opt/pt2; made by go-live.sh.
+# Service names start with pt2- on purpose: the current site already answers to "api" and "web" on this network.
+x-log: &log
+  driver: gcplogs
+  options: { gcp-log-cmd: "false" }
+x-safe: &safe
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [front]
+  logging: *log
+  pids_limit: 256 # a runaway or hostile process can't fill the server
+
+services:
+  pt2-api:
+    <<: *safe
+    image: ${IMAGES}/pt2-api:${TAG}
+    env_file: [api.env]
+    networks: [front, out, site] # site: only until the database runs here too (docker-compose.db.yml)
+    environment:
+      # Otherwise every outgoing request is logged with its address, and the address of a push service identifies a person's browser.
+      Logging__LogLevel__System.Net.Http.HttpClient: Warning
+    tmpfs: ["/tmp"]
+    pids_limit: 512
+    mem_limit: 700m # never starve the current site
+  pt2-app:
+    <<: *safe
+    image: ${IMAGES}/pt2-app:${TAG}
+    tmpfs: ["/tmp"]
+    mem_limit: 96m
+  pt2-site: # the public website, started only when it is published (SITE=on)
+    <<: *safe
+    image: ${IMAGES}/pt2-site:${TAG}
+    tmpfs: ["/tmp"]
+    mem_limit: 64m
+    profiles: [site]
+  pt2-migrate:
+    <<: *safe
+    image: ${IMAGES}/pt2-migrate:${TAG}
+    restart: "no"
+    env_file: [api.env, { path: owner.env, required: false }] # owner.env: the database's owner, the only one who may change tables
+    networks: [site]
+    tmpfs: ["/tmp:exec"]
+    profiles: [migrate]
+
+networks:
+  # Caddy, the app and the website: no way out, so also no way to Google's metadata server (which gives out the server's own identity).
+  # Made by on-server.sh, because Caddy belongs to the earlier site's set. The name sorts after the earlier network: older releases take the first one they see.
+  front: { name: web-pt2, external: true }
+  # The API's own way out. firewall.sh knows it by this name and lets only this one reach the metadata server.
+  out:
+    name: pt2-out
+    driver_opts: { com.docker.network.bridge.name: pt2-out }
+  site: { name: "${SITE_NETWORK}", external: true }

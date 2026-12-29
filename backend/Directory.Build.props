@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <LangVersion>latest</LangVersion>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- packages.lock.json fixes the exact version of every package, also of those that packages bring along. CI and the Dockerfile
+         refuse anything else. After changing a package: dotnet restore ProjectTracker.slnx (add force-evaluate to update), and commit the lock files. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- The kind of machine the migrations program is built for, so that its restore is locked too. -->
+    <RuntimeIdentifiers>linux-x64</RuntimeIdentifiers>
   </PropertyGroup>
 </Project>

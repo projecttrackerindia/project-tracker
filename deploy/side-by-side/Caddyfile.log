@@ -1,0 +1,12 @@
+	# BEGIN pt2
+	# Caddy's own messages, such as "the app does not answer", repeat the address that was asked for: leave out the part after "?".
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ?-
+				request>headers>Referer delete
+			}
+		}
+	}
+	# END pt2
